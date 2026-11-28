@@ -531,23 +531,52 @@ export async function confirmImportJob(input: {
   })
 }
 
-export async function claimNextQueuedImportJob(targetJobId?: string) {
+const WORKER_LEASE_MS = 2 * 60 * 1000
+
+export async function claimNextQueuedImportJob(
+  targetJobId?: string,
+  customWorkerId?: string,
+) {
+  const now = new Date()
+  const workerId = customWorkerId ?? `import-worker-${process.pid}-${randomUUID().slice(0, 8)}`
+  const leaseExpiresAt = new Date(now.getTime() + WORKER_LEASE_MS)
+
   const candidates = await prisma.importJob.findMany({
     where: {
-      status: 'QUEUED',
       ...(targetJobId ? { id: targetJobId } : {}),
+      OR: [
+        { status: 'QUEUED' },
+        { status: 'PROCESSING', leaseExpiresAt: { lt: now } },
+      ],
     },
     orderBy: { createdAt: 'asc' },
-    take: 5,
+    take: 10,
   })
 
   for (const candidate of candidates) {
+    if (candidate.attemptCount >= candidate.maxAttempts) continue
     const claimed = await prisma.importJob.updateMany({
-      where: { institutionId: candidate.institutionId, id: candidate.id, status: 'QUEUED' },
-      data: { status: 'PROCESSING', startedAt: new Date() },
+      where: {
+        institutionId: candidate.institutionId,
+        id: candidate.id,
+        attemptCount: candidate.attemptCount,
+        OR: [
+          { status: 'QUEUED' },
+          { status: 'PROCESSING', leaseExpiresAt: { lt: now } },
+        ],
+      },
+      data: {
+        status: 'PROCESSING',
+        workerId,
+        heartbeatAt: now,
+        leaseExpiresAt,
+        attemptCount: { increment: 1 },
+        startedAt: candidate.startedAt ?? now,
+        errorMessage: null,
+      },
     })
     if (claimed.count === 1) {
-      return candidate
+      return { ...candidate, workerId, leaseExpiresAt, attemptCount: candidate.attemptCount + 1 }
     }
   }
   return null
@@ -564,13 +593,17 @@ async function resolvePrincipalForJob(institutionId: string, userId: string): Pr
       },
     },
   })
-  if (!user) throw new Error('Import job requester user no longer exists.')
-  return {
+  if (!user || !user.isActive) {
+    throw new AuthorizationError('Import job requester account is disabled or no longer exists.')
+  }
+  const principal: AuthenticatedPrincipal = {
     userId: user.id,
     institutionId: user.institutionId,
     roleId: user.roleId,
     permissions: user.role.rolePermissions.map((rp) => rp.permission.key),
   }
+  assertCanAccessImportCenter(principal)
+  return principal
 }
 
 async function applySingleImportRow(input: {
@@ -1925,22 +1958,55 @@ export async function processImportJob(input: {
   const importType = job.importType
   const trustedProvenance = job.trustProvenance === 'INSTITUTIONAL_TRUSTED'
 
+  if (job.status === 'CANCELLED') {
+    return job
+  }
+
   if (job.status === 'QUEUED') {
     await prisma.importJob.update({
       where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
-      data: { status: 'PROCESSING', startedAt: new Date() },
+      data: {
+        status: 'PROCESSING',
+        startedAt: job.startedAt ?? new Date(),
+        heartbeatAt: new Date(),
+        leaseExpiresAt: new Date(Date.now() + WORKER_LEASE_MS),
+      },
     })
   }
 
-  let createdCount = 0
-  let updatedCount = 0
-  let skippedCount = 0
-  let failedCount = job.invalidRows
-  let processedRows = job.invalidRows
+  // Recompute cumulative counts from persisted ImportJobRow states so crash recovery / resume is exact
+  const statusGroups = await prisma.importJobRow.groupBy({
+    by: ['status'],
+    where: { institutionId: job.institutionId, importJobId: job.id },
+    _count: { _all: true },
+  })
+  const countMap = new Map(statusGroups.map((g) => [g.status, g._count._all]))
+  let createdCount = countMap.get('CREATED') ?? 0
+  let updatedCount = countMap.get('UPDATED') ?? 0
+  let skippedCount = countMap.get('SKIPPED') ?? 0
+  let failedCount = (countMap.get('FAILED') ?? 0) + (countMap.get('INVALID') ?? 0)
+  let processedRows = createdCount + updatedCount + skippedCount + failedCount
 
   try {
     let cursorRowNumber = 0
     while (true) {
+      const currentJobState = await prisma.importJob.findUnique({
+        where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
+        select: { status: true },
+      })
+      if (currentJobState?.status === 'CANCELLED') {
+        return prisma.importJob.update({
+          where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
+          data: {
+            processedRows,
+            createdCount,
+            updatedCount,
+            skippedCount,
+            failedCount,
+            leaseExpiresAt: null,
+          },
+        })
+      }
       const batch = await prisma.importJobRow.findMany({
         where: {
           institutionId: job.institutionId,
@@ -2035,6 +2101,8 @@ export async function processImportJob(input: {
           updatedCount,
           skippedCount,
           failedCount,
+          heartbeatAt: new Date(),
+          leaseExpiresAt: new Date(Date.now() + WORKER_LEASE_MS),
         },
       })
     }
@@ -2057,20 +2125,52 @@ export async function processImportJob(input: {
         updatedCount,
         skippedCount,
         failedCount,
+        leaseExpiresAt: null,
         completedAt: new Date(),
       },
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Import job failed.'
+    const canRetry =
+      !(err instanceof AuthorizationError) &&
+      job.attemptCount < job.maxAttempts
+
     return prisma.importJob.update({
       where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
       data: {
-        status: 'FAILED',
-        errorMessage: message,
-        completedAt: new Date(),
+        status: canRetry ? 'QUEUED' : 'FAILED',
+        errorMessage: message.slice(0, 500),
+        leaseExpiresAt: null,
+        ...(canRetry ? {} : { completedAt: new Date() }),
       },
     })
   }
+}
+
+export async function retryImportJob(input: {
+  principal: AuthenticatedPrincipal
+  jobId: string
+}) {
+  assertCanAccessImportCenter(input.principal)
+  const { institutionId } = input.principal
+  const job = await prisma.importJob.findUnique({
+    where: { institutionId_id: { institutionId, id: input.jobId } },
+  })
+  if (!job) throw new Error('Import job not found.')
+  if (job.status !== 'FAILED' && job.status !== 'PARTIALLY_FAILED' && job.status !== 'CANCELLED') {
+    throw new Error(`Cannot retry import job in status ${job.status}.`)
+  }
+  return prisma.importJob.update({
+    where: { institutionId_id: { institutionId, id: job.id } },
+    data: {
+      status: 'QUEUED',
+      attemptCount: 0,
+      leaseExpiresAt: null,
+      errorMessage: null,
+      cancelledAt: null,
+      completedAt: null,
+    },
+  })
 }
 
 export async function previewImportJobRollback(input: {

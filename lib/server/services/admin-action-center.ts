@@ -346,33 +346,54 @@ export async function runDurableRemindersForInstitution(institutionId: string) {
 
   for (const rule of rules) {
     const dueHorizon = new Date(Date.now() + rule.daysBeforeDue * 24 * 60 * 60 * 1000)
-    const eligibleRequests = await prisma.dataCollectionRequest.findMany({
+    const rawCandidates = await prisma.dataCollectionRequest.findMany({
       where: {
         institutionId,
         status: { notIn: ['COMPLETED', 'CANCELLED'] },
         dueDate: { lte: dueHorizon },
         OR: [{ lastRemindedAt: null }, { lastRemindedAt: { lt: cooldownCutoff } }],
       },
-      select: { id: true },
+      select: { id: true, title: true, targetUserId: true },
       take: 200,
     })
 
-    if (eligibleRequests.length > 0) {
-      await prisma.dataCollectionRequest.updateMany({
-        where: { institutionId, id: { in: eligibleRequests.map((r) => r.id) } },
+    const targetUserIds = rawCandidates
+      .map((r) => r.targetUserId)
+      .filter((uid): uid is string => Boolean(uid))
+    const activeUsers =
+      targetUserIds.length > 0
+        ? await prisma.user.findMany({
+            where: { institutionId, id: { in: targetUserIds }, isActive: true },
+            select: { id: true },
+          })
+        : []
+    const activeSet = new Set(activeUsers.map((u) => u.id))
+    const candidateRequests = rawCandidates.filter(
+      (r) => !r.targetUserId || activeSet.has(r.targetUserId),
+    )
+
+    if (candidateRequests.length > 0) {
+      // Atomic idempotent claim inside cooldown window so concurrent cron runs never double-dispatch
+      const claimResult = await prisma.dataCollectionRequest.updateMany({
+        where: {
+          institutionId,
+          id: { in: candidateRequests.map((r) => r.id) },
+          status: { notIn: ['COMPLETED', 'CANCELLED'] },
+          OR: [{ lastRemindedAt: null }, { lastRemindedAt: { lt: cooldownCutoff } }],
+        },
         data: {
           lastRemindedAt: now,
           reminderCount: { increment: 1 },
         },
       })
-      remindersDispatched += eligibleRequests.length
+      remindersDispatched += claimResult.count
     }
 
     await prisma.adminReminderRule.update({
       where: { institutionId_id: { institutionId, id: rule.id } },
       data: {
         lastRunAt: now,
-        lastNotifiedCount: eligibleRequests.length,
+        lastNotifiedCount: candidateRequests.length,
       },
     })
   }

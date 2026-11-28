@@ -843,6 +843,11 @@ model ExportJob {
   failedFiles       Int             @default(0)
   outputSizeBytes   Int?
   errorMessage      String?
+  workerId          String?
+  leaseExpiresAt    DateTime?
+  heartbeatAt       DateTime?
+  attemptCount      Int             @default(0)
+  maxAttempts       Int             @default(3)
   storageKey        String?
   outputFilename    String?
   outputSha256      String?
@@ -912,6 +917,11 @@ model ImportJob {
   summaryJson            Json?
   errorReportJson        Json?
   errorMessage           String?
+  workerId               String?
+  leaseExpiresAt         DateTime?
+  heartbeatAt            DateTime?
+  attemptCount           Int                @default(0)
+  maxAttempts            Int                @default(3)
   startedAt              DateTime?
   completedAt            DateTime?
   cancelledAt            DateTime?

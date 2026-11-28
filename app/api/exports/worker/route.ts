@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { requirePermission } from '@/lib/server/authorization'
-import { claimNextQueuedExportJob, processExportJob } from '@/lib/server/services/export-jobs'
+import {
+  claimNextQueuedExportJob,
+  cleanupExpiredExportOutputs,
+  processExportJob,
+} from '@/lib/server/services/export-jobs'
 
 export const maxDuration = 300
 
@@ -30,6 +34,7 @@ async function handleWorker(request: NextRequest) {
       }
     }
 
+    await cleanupExpiredExportOutputs().catch(() => 0)
     const claimed = await claimNextQueuedExportJob(targetJobId)
     if (!claimed) {
       return NextResponse.json({ processed: false, reason: 'No queued export jobs found.' }, { status: 200 })

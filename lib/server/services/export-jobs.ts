@@ -1,10 +1,11 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, stat } from 'node:fs/promises'
+import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { get, put } from '@vercel/blob'
+import { del, get, put } from '@vercel/blob'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal, type PermissionKey } from '../authorization'
@@ -236,19 +237,85 @@ async function resolvePrincipalFromUserId(
   }
 }
 
-export async function claimNextQueuedExportJob(targetJobId?: string) {
-  const candidate = targetJobId
-    ? await prisma.exportJob.findFirst({ where: { id: targetJobId, status: 'QUEUED' } })
-    : await prisma.exportJob.findFirst({ where: { status: 'QUEUED' }, orderBy: { createdAt: 'asc' } })
+const EXPORT_LEASE_MS = 2 * 60 * 1000
 
-  if (!candidate) return null
+export async function claimNextQueuedExportJob(targetJobId?: string, customWorkerId?: string) {
+  const now = new Date()
+  const workerId = customWorkerId ?? `export-worker-${process.pid}-${randomUUID().slice(0, 8)}`
+  const leaseExpiresAt = new Date(now.getTime() + EXPORT_LEASE_MS)
 
-  const updated = await prisma.exportJob.updateMany({
-    where: { institutionId: candidate.institutionId, id: candidate.id, status: 'QUEUED' },
-    data: { status: 'PROCESSING', startedAt: new Date(), errorMessage: null },
+  const candidates = await prisma.exportJob.findMany({
+    where: {
+      ...(targetJobId ? { id: targetJobId } : {}),
+      OR: [
+        { status: 'QUEUED' },
+        { status: 'PROCESSING', leaseExpiresAt: { lt: now } },
+      ],
+    },
+    orderBy: { createdAt: 'asc' },
+    take: 10,
   })
-  if (updated.count === 0) return null
-  return candidate
+
+  for (const candidate of candidates) {
+    if (candidate.attemptCount >= candidate.maxAttempts) continue
+    const updated = await prisma.exportJob.updateMany({
+      where: {
+        institutionId: candidate.institutionId,
+        id: candidate.id,
+        attemptCount: candidate.attemptCount,
+        OR: [
+          { status: 'QUEUED' },
+          { status: 'PROCESSING', leaseExpiresAt: { lt: now } },
+        ],
+      },
+      data: {
+        status: 'PROCESSING',
+        workerId,
+        heartbeatAt: now,
+        leaseExpiresAt,
+        attemptCount: { increment: 1 },
+        startedAt: candidate.startedAt ?? now,
+        errorMessage: null,
+      },
+    })
+    if (updated.count === 1) {
+      return { ...candidate, workerId, leaseExpiresAt, attemptCount: candidate.attemptCount + 1 }
+    }
+  }
+  return null
+}
+
+export async function cleanupExpiredExportOutputs(institutionId?: string): Promise<number> {
+  const now = new Date()
+  const expired = await prisma.exportJob.findMany({
+    where: {
+      ...(institutionId ? { institutionId } : {}),
+      expiresAt: { lt: now },
+      storageKey: { not: null },
+    },
+    select: { institutionId: true, id: true, storageKey: true },
+    take: 100,
+  })
+
+  let cleaned = 0
+  for (const job of expired) {
+    if (!job.storageKey) continue
+    try {
+      if (job.storageKey.startsWith('local://')) {
+        await rm(job.storageKey.slice('local://'.length), { force: true })
+      } else if (process.env.BLOB_READ_WRITE_TOKEN) {
+        await del(job.storageKey)
+      }
+    } catch {
+      // Best-effort storage cleanup; still clear expired pointer
+    }
+    await prisma.exportJob.update({
+      where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
+      data: { storageKey: null },
+    })
+    cleaned += 1
+  }
+  return cleaned
 }
 
 async function fetchBlobStreamWithRetry(
@@ -649,6 +716,7 @@ export async function processExportJob(job: { institutionId: string; id: string 
         outputFilename,
         storageKey,
         expiresAt,
+        leaseExpiresAt: null,
         completedAt: new Date(),
       },
     })
@@ -661,10 +729,24 @@ export async function processExportJob(job: { institutionId: string; id: string 
     return { status: 'COMPLETED' }
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'Export job failed unexpectedly.'
+    const existing = await prisma.exportJob
+      .findUnique({
+        where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
+        select: { attemptCount: true, maxAttempts: true },
+      })
+      .catch(() => null)
+    const isAuthError = errorMessage.toLowerCase().includes('inactive') || errorMessage.toLowerCase().includes('permission')
+    const canRetry = !isAuthError && existing && existing.attemptCount < existing.maxAttempts
+
     await prisma.exportJob
       .update({
         where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
-        data: { status: 'FAILED', errorMessage, completedAt: new Date() },
+        data: {
+          status: canRetry ? 'QUEUED' : 'FAILED',
+          errorMessage: errorMessage.slice(0, 500),
+          leaseExpiresAt: null,
+          ...(canRetry ? {} : { completedAt: new Date() }),
+        },
       })
       .catch(() => {})
     return { status: 'FAILED', errorMessage }
