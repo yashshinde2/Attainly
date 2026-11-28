@@ -1,0 +1,66 @@
+name: Attainly CI/CD & Staging Deployment Pipeline
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - name: Install dependencies from lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma Client
+        run: npx prisma generate
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Run automated tests
+        run: npm test
+      - name: Production Next.js build
+        run: npm run build
+
+  migrate-and-deploy-staging:
+    needs: verify
+    if: github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: Validate deployment environment variables (without secret output)
+        env:
+          ATTAINLY_ENV: staging
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          NEXTAUTH_SECRET: ${{ secrets.STAGING_NEXTAUTH_SECRET }}
+          NEXTAUTH_URL: ${{ secrets.STAGING_NEXTAUTH_URL }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.STAGING_BLOB_READ_WRITE_TOKEN }}
+          CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET }}
+        run: npx tsx scripts/validate-env.ts
+      - name: Deploy reviewed Prisma migrations
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: npx prisma migrate deploy
+      - name: Post-deploy health check & smoke verification
+        env:
+          STAGING_URL: ${{ secrets.STAGING_NEXTAUTH_URL }}
+        run: |
+          if [ -n "$STAGING_URL" ]; then
+            curl --fail --silent --show-error "${STAGING_URL}/api/health"
+          fi

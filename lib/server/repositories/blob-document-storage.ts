@@ -24,6 +24,10 @@ export class VercelBlobDocumentStorage implements DocumentStorage {
 
     const key = `institutions/${input.institutionId}/users/${input.ownerId}/${randomUUID()}.${extension}`
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
+      const isProd = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
+      if (isProd) {
+        throw new Error('BLOB_READ_WRITE_TOKEN is required for private document storage in production.')
+      }
       const dest = resolveLocalBlobPath(key)
       await mkdir(dirname(dest), { recursive: true })
       const buf = Buffer.from(await input.file.arrayBuffer())
