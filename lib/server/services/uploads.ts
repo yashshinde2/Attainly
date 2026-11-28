@@ -55,9 +55,14 @@ export async function uploadDocument(input: {
     file: input.file,
   })
 
+  const safeFilename = input.file.name
+    .replace(/[\x00-\x1f\x7f/\\]+/g, '_')
+    .replace(/\.{2,}/g, '.')
+    .slice(0, 180) || 'document'
+
   return {
     fileUrl: uploaded.fileUrl,
-    originalFilename: input.file.name,
+    originalFilename: safeFilename,
     mimeType: input.file.type,
     sizeBytes: input.file.size,
     sha256,

@@ -89,12 +89,22 @@ export async function parseSpreadsheetBuffer(
   const fileSha256 = createHash('sha256').update(buffer).digest('hex')
   const lower = fileName.toLowerCase()
 
-  if (lower.endsWith('.xlsx') || lower.endsWith('.xlsm')) {
+  if (lower.endsWith('.xlsm')) {
+    throw new Error('Macro-enabled .xlsm files are blocked for security. Upload a standard .xlsx or .csv file.')
+  }
+
+  if (lower.endsWith('.xlsx')) {
+    if (buffer.byteLength < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+      throw new Error('Invalid XLSX archive signature.')
+    }
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer)
     const sheet = workbook.worksheets.find((ws) => ws.name !== 'Instructions') ?? workbook.worksheets[0]
     if (!sheet || sheet.rowCount < 2) {
       throw new Error('XLSX workbook must contain a header row and at least one data row.')
+    }
+    if (sheet.rowCount > IMPORT_FILE_LIMITS.MAX_ROWS + 50) {
+      throw new Error(`XLSX worksheet row count (${sheet.rowCount}) exceeds safe parsing limit.`)
     }
 
     const headerRow = sheet.getRow(1)
