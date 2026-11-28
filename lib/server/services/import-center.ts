@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { hash } from 'bcryptjs'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
@@ -33,7 +34,7 @@ import {
 } from './import-rollback'
 import { resolveHistoricalStudentAttribution } from './lifecycle'
 
-const BATCH_SIZE = 100
+const BATCH_SIZE = 250
 export const IMPORT_SYNC_ROW_THRESHOLD = 250
 
 export type ConflictMode = 'CREATE_ONLY' | 'UPDATE_EXISTING' | 'SKIP_EXISTING'
@@ -1624,6 +1625,290 @@ async function applySingleImportRow(input: {
   }
 }
 
+interface BatchRowOutcome {
+  id: string
+  status: 'CREATED' | 'UPDATED' | 'SKIPPED' | 'FAILED'
+  targetModel: string | null
+  targetRecordId: string | null
+  beforeSnapshotJson: Record<string, unknown> | null
+  errorMessage: string | null
+}
+
+async function batchUpdateImportJobRows(
+  institutionId: string,
+  outcomes: BatchRowOutcome[],
+): Promise<void> {
+  if (outcomes.length === 0) return
+  const payload = JSON.stringify(outcomes)
+  await prisma.$executeRaw`
+    UPDATE "ImportJobRow" AS r
+    SET
+      "status" = v."status"::"ImportRowStatus",
+      "targetModel" = v."targetModel",
+      "targetRecordId" = v."targetRecordId",
+      "beforeSnapshotJson" = v."beforeSnapshotJson",
+      "errorMessage" = v."errorMessage",
+      "updatedAt" = NOW()
+    FROM jsonb_to_recordset(${payload}::jsonb) AS v(
+      "id" text,
+      "status" text,
+      "targetModel" text,
+      "targetRecordId" text,
+      "beforeSnapshotJson" jsonb,
+      "errorMessage" text
+    )
+    WHERE r."institution_id" = ${institutionId} AND r."id" = v."id"
+  `
+}
+
+async function tryFastBulkCreateBatch(input: {
+  batch: Array<{ id: string; normalizedJson: Prisma.JsonValue }>
+  ctx: LookupContext
+  principal: AuthenticatedPrincipal
+  importType: ImportTypeKey
+  trustedProvenance: boolean
+}): Promise<BatchRowOutcome[] | null> {
+  const { batch, ctx, principal, importType, trustedProvenance } = input
+  const { institutionId } = principal
+
+  if (importType !== 'ACHIEVEMENT' && importType !== 'SEMESTER_RECORD') {
+    return null
+  }
+
+  const provFields = trustedProvenance
+    ? {
+        verificationStatus: 'VERIFIED' as const,
+        verifiedByUserId: principal.userId,
+        verifiedAt: new Date(),
+      }
+    : {
+        verificationStatus: 'PENDING' as const,
+      }
+
+  if (importType === 'ACHIEVEMENT') {
+    const studentIds = new Set<string>()
+    const titles = new Set<string>()
+    const parsedRows: Array<{
+      rowId: string
+      student: { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null }
+      norm: Record<string, unknown>
+      awardedAt: Date | null
+    }> = []
+    const outcomes: BatchRowOutcome[] = []
+
+    for (const row of batch) {
+      const norm = row.normalizedJson as Record<string, unknown>
+      const enr = String(norm.enrollmentNumber ?? '').toUpperCase()
+      let student
+      try {
+        student = resolveStudentOrThrow(ctx, enr)
+      } catch (err) {
+        outcomes.push({
+          id: row.id,
+          status: 'FAILED',
+          targetModel: null,
+          targetRecordId: null,
+          beforeSnapshotJson: null,
+          errorMessage: err instanceof Error ? err.message : `Student "${enr}" not found in institution.`,
+        })
+        continue
+      }
+      studentIds.add(student.id)
+      titles.add(String(norm.title))
+      parsedRows.push({
+        rowId: row.id,
+        student,
+        norm,
+        awardedAt: norm.awardedAt ? new Date(String(norm.awardedAt)) : null,
+      })
+    }
+
+    if (parsedRows.length === 0) return outcomes
+
+    const [existingRows, transferEvents] = await Promise.all([
+      prisma.achievement.findMany({
+        where: {
+          institutionId,
+          studentProfileId: { in: [...studentIds] },
+          title: { in: [...titles] },
+        },
+        select: { studentProfileId: true, title: true, category: true, awardedAt: true },
+      }),
+      prisma.studentLifecycleEvent.findMany({
+        where: {
+          institutionId,
+          studentProfileId: { in: [...studentIds] },
+          eventType: 'DEPARTMENT_TRANSFER',
+        },
+        orderBy: { effectiveDate: 'asc' },
+        select: { studentProfileId: true, effectiveDate: true, fromDepartmentId: true, fromCourseId: true },
+      }),
+    ])
+
+    const existingKeys = new Set(
+      existingRows.map(
+        (e) =>
+          `${e.studentProfileId}::${e.title}::${e.category}::${e.awardedAt ? e.awardedAt.toISOString() : ''}`,
+      ),
+    )
+    const transfersByStudent = new Map<string, typeof transferEvents>()
+    for (const ev of transferEvents) {
+      const list = transfersByStudent.get(ev.studentProfileId) ?? []
+      list.push(ev)
+      transfersByStudent.set(ev.studentProfileId, list)
+    }
+
+    const toCreate: Prisma.AchievementCreateManyInput[] = []
+    for (const item of parsedRows) {
+      const key = `${item.student.id}::${String(item.norm.title)}::${String(item.norm.category)}::${item.awardedAt ? item.awardedAt.toISOString() : ''}`
+      if (existingKeys.has(key)) {
+        outcomes.push({
+          id: item.rowId,
+          status: 'FAILED',
+          targetModel: 'ACHIEVEMENT',
+          targetRecordId: null,
+          beforeSnapshotJson: null,
+          errorMessage: 'Achievement already exists (CREATE_ONLY mode).',
+        })
+        continue
+      }
+      existingKeys.add(key)
+
+      let departmentId = item.student.departmentId
+      let courseId: string | null = null
+      if (item.awardedAt) {
+        const list = transfersByStudent.get(item.student.id)
+        if (list) {
+          const later = list.find((t) => t.effectiveDate > item.awardedAt!)
+          if (later) {
+            departmentId = later.fromDepartmentId ?? departmentId
+            courseId = later.fromCourseId ?? null
+          }
+        }
+      }
+
+      const newId = randomUUID()
+      toCreate.push({
+        id: newId,
+        institutionId,
+        studentProfileId: item.student.id,
+        departmentId,
+        courseId,
+        title: String(item.norm.title),
+        category: item.norm.category as 'TECHNICAL' | 'NON_TECHNICAL' | 'SPORTS' | 'CULTURAL',
+        status: item.norm.status as 'PARTICIPATION' | 'WINNER',
+        categoryCode: (item.norm.categoryCode as string | null) ?? null,
+        participationLevel: (item.norm.participationLevel as string | null) ?? null,
+        awardedAt: item.awardedAt,
+        organizer: (item.norm.organizer as string | null) ?? null,
+        role: (item.norm.role as string | null) ?? null,
+        result: (item.norm.result as string | null) ?? null,
+        description: (item.norm.description as string | null) ?? null,
+        ...provFields,
+      })
+      outcomes.push({
+        id: item.rowId,
+        status: 'CREATED',
+        targetModel: 'ACHIEVEMENT',
+        targetRecordId: newId,
+        beforeSnapshotJson: null,
+        errorMessage: null,
+      })
+    }
+
+    if (toCreate.length > 0) {
+      await prisma.achievement.createMany({ data: toCreate })
+    }
+    return outcomes
+  }
+
+  // SEMESTER_RECORD fast bulk create
+  const studentIds = new Set<string>()
+  const parsedRows: Array<{
+    rowId: string
+    student: { id: string }
+    norm: Record<string, unknown>
+    semesterNumber: number
+  }> = []
+  const outcomes: BatchRowOutcome[] = []
+
+  for (const row of batch) {
+    const norm = row.normalizedJson as Record<string, unknown>
+    const enr = String(norm.enrollmentNumber ?? '').toUpperCase()
+    let student
+    try {
+      student = resolveStudentOrThrow(ctx, enr)
+    } catch (err) {
+      outcomes.push({
+        id: row.id,
+        status: 'FAILED',
+        targetModel: null,
+        targetRecordId: null,
+        beforeSnapshotJson: null,
+        errorMessage: err instanceof Error ? err.message : `Student "${enr}" not found in institution.`,
+      })
+      continue
+    }
+    studentIds.add(student.id)
+    parsedRows.push({
+      rowId: row.id,
+      student,
+      norm,
+      semesterNumber: Number(norm.semesterNumber),
+    })
+  }
+
+  if (parsedRows.length === 0) return outcomes
+
+  const existingRows = await prisma.studentSemesterRecord.findMany({
+    where: { institutionId, studentProfileId: { in: [...studentIds] } },
+    select: { studentProfileId: true, semesterNumber: true },
+  })
+  const existingKeys = new Set(existingRows.map((e) => `${e.studentProfileId}::${e.semesterNumber}`))
+  const toCreate: Prisma.StudentSemesterRecordCreateManyInput[] = []
+
+  for (const item of parsedRows) {
+    const key = `${item.student.id}::${item.semesterNumber}`
+    if (existingKeys.has(key)) {
+      outcomes.push({
+        id: item.rowId,
+        status: 'FAILED',
+        targetModel: 'StudentSemesterRecord',
+        targetRecordId: null,
+        beforeSnapshotJson: null,
+        errorMessage: `Semester ${item.semesterNumber} record already exists.`,
+      })
+      continue
+    }
+    existingKeys.add(key)
+    const newId = randomUUID()
+    toCreate.push({
+      id: newId,
+      institutionId,
+      studentProfileId: item.student.id,
+      semesterNumber: item.semesterNumber,
+      sgpa: Number(item.norm.sgpa),
+      cgpaAtSemester: Number(item.norm.cgpaAtSemester),
+      backlogCount: Number(item.norm.backlogCount ?? 0),
+      gradingScaleType: String(item.norm.gradingScaleType ?? 'CGPA_10'),
+      gradingScaleMax: Number(item.norm.gradingScaleMax ?? 10),
+    })
+    outcomes.push({
+      id: item.rowId,
+      status: 'CREATED',
+      targetModel: 'StudentSemesterRecord',
+      targetRecordId: newId,
+      beforeSnapshotJson: null,
+      errorMessage: null,
+    })
+  }
+
+  if (toCreate.length > 0) {
+    await prisma.studentSemesterRecord.createMany({ data: toCreate })
+  }
+  return outcomes
+}
+
 export async function processImportJob(input: {
   institutionId: string
   id: string
@@ -1679,46 +1964,67 @@ export async function processImportJob(input: {
 
       const ctx = await buildLookupContext(principal, importType, norms)
 
-      for (const row of batch) {
-        processedRows += 1
-        try {
-          const norm = row.normalizedJson as Record<string, unknown>
-          const result = await applySingleImportRow({
-            ctx,
-            principal,
-            importType,
-            conflictMode: job.conflictMode,
-            trustedProvenance,
-            norm,
-          })
+      let batchOutcomes: BatchRowOutcome[] | null = null
+      if (job.conflictMode === 'CREATE_ONLY') {
+        batchOutcomes = await tryFastBulkCreateBatch({
+          batch,
+          ctx,
+          principal,
+          importType,
+          trustedProvenance,
+        })
+      }
 
-          await prisma.importJobRow.update({
-            where: { institutionId_id: { institutionId: job.institutionId, id: row.id } },
-            data: {
+      if (batchOutcomes) {
+        await batchUpdateImportJobRows(job.institutionId, batchOutcomes)
+        for (const o of batchOutcomes) {
+          processedRows += 1
+          if (o.status === 'CREATED') createdCount += 1
+          else if (o.status === 'UPDATED') updatedCount += 1
+          else if (o.status === 'SKIPPED') skippedCount += 1
+          else failedCount += 1
+        }
+      } else {
+        const rowOutcomes: BatchRowOutcome[] = []
+        for (const row of batch) {
+          processedRows += 1
+          try {
+            const norm = row.normalizedJson as Record<string, unknown>
+            const result = await applySingleImportRow({
+              ctx,
+              principal,
+              importType,
+              conflictMode: job.conflictMode,
+              trustedProvenance,
+              norm,
+            })
+
+            rowOutcomes.push({
+              id: row.id,
               status: result.outcome,
               targetModel: result.targetModel,
               targetRecordId: result.targetRecordId,
-              beforeSnapshotJson: result.beforeSnapshot
-                ? (result.beforeSnapshot as Prisma.InputJsonValue)
-                : Prisma.JsonNull,
+              beforeSnapshotJson: result.beforeSnapshot ?? null,
               errorMessage: null,
-            },
-          })
+            })
 
-          if (result.outcome === 'CREATED') createdCount += 1
-          else if (result.outcome === 'UPDATED') updatedCount += 1
-          else skippedCount += 1
-        } catch (err) {
-          failedCount += 1
-          const message = err instanceof Error ? err.message : 'Row execution failed.'
-          await prisma.importJobRow.update({
-            where: { institutionId_id: { institutionId: job.institutionId, id: row.id } },
-            data: {
+            if (result.outcome === 'CREATED') createdCount += 1
+            else if (result.outcome === 'UPDATED') updatedCount += 1
+            else skippedCount += 1
+          } catch (err) {
+            failedCount += 1
+            const message = err instanceof Error ? err.message : 'Row execution failed.'
+            rowOutcomes.push({
+              id: row.id,
               status: 'FAILED',
+              targetModel: null,
+              targetRecordId: null,
+              beforeSnapshotJson: null,
               errorMessage: message,
-            },
-          })
+            })
+          }
         }
+        await batchUpdateImportJobRows(job.institutionId, rowOutcomes)
       }
 
       await prisma.importJob.update({

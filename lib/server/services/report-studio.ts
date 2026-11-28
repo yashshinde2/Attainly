@@ -154,6 +154,7 @@ export async function runStudioReport(
   let rawRows: Array<Record<string, string | number | boolean>> = []
   let summaryMetrics: ReportSummaryMetric[] = []
   let excludedMissingDateCount = 0
+  let sqlTotalRows: number | null = null
   let columns = registry.columns
     .filter((c) => !filters.selectedColumns?.length || filters.selectedColumns.includes(c.key))
     .map((c) => ({ key: c.key, label: c.label }))
@@ -234,9 +235,86 @@ export async function runStudioReport(
             },
           }
 
+      const canSqlPaginate =
+        !includeMissing &&
+        !filters.groupBy &&
+        !filters.drillDownValue &&
+        !filters.sortBy
+
+      const reqPage = Math.max(1, filters.page ?? 1)
+      const reqPageSize = Math.min(5000, Math.max(1, filters.pageSize ?? 25))
+      const combinedWhere: Prisma.AchievementWhereInput = { ...baseWhere, ...dateWhere }
+
+      if (canSqlPaginate) {
+        const [pagedAch, totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
+          prisma.achievement.findMany({
+            where: combinedWhere,
+            select: {
+              id: true,
+              title: true,
+              category: true,
+              categoryCode: true,
+              teamName: true,
+              participationLevel: true,
+              status: true,
+              awardedAt: true,
+              createdAt: true,
+              verificationStatus: true,
+              departmentId: true,
+              studentProfile: {
+                select: {
+                  enrollmentNumber: true,
+                  user: { select: { firstName: true, lastName: true } },
+                  department: { select: { code: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+            skip: (reqPage - 1) * reqPageSize,
+            take: reqPageSize,
+          }),
+          prisma.achievement.count({ where: combinedWhere }),
+          prisma.achievement
+            .groupBy({ by: ['studentProfileId'], where: combinedWhere })
+            .then((g) => g.length),
+          prisma.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
+        ])
+
+        excludedMissingDateCount += missingAwardedCount
+        sqlTotalRows = totalCount
+        summaryMetrics = [
+          { label: 'Activity Records', value: totalCount },
+          { label: 'Unique Students', value: uniqueGroups },
+          ...(excludedMissingDateCount > 0
+            ? [{ label: 'Excluded (Missing Activity Date)', value: excludedMissingDateCount }]
+            : []),
+        ]
+        rawRows = pagedAch.map((r) => {
+          const resolved = resolveActivityDateWithFlag(r.awardedAt, r.createdAt)
+          return {
+            title: r.title,
+            studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
+            enrollmentNumber: r.studentProfile.enrollmentNumber ?? '—',
+            departmentCode:
+              (r.departmentId ? deptCodeById.get(r.departmentId) : undefined) ??
+              r.studentProfile.department?.code ??
+              'Unassigned',
+            category: r.categoryCode ?? r.category,
+            teamName: r.teamName ?? 'Individual',
+            participationLevel: r.participationLevel ?? '—',
+            status: r.status,
+            activityDate: resolved.isFallbackCreatedAt
+              ? `${resolved.date.toISOString().slice(0, 10)} (fallback)`
+              : resolved.date.toISOString().slice(0, 10),
+            verificationStatus: r.verificationStatus,
+          }
+        })
+        break
+      }
+
       const [rows, missingAwardedCount] = await Promise.all([
         prisma.achievement.findMany({
-          where: { ...baseWhere, ...dateWhere },
+          where: combinedWhere,
           include: {
             studentProfile: {
               include: {
@@ -1070,7 +1148,15 @@ export async function runStudioReport(
   const grouped = !isDrillDown ? applyGrouping(rawRows, filters.groupBy) : null
   const effectiveColumns = grouped ? grouped.columns : columns
   const effectiveRows = grouped ? grouped.rows : drillFilteredRows
-  const { pagedRows, totalRows, page, pageSize } = applySortAndPaginate(effectiveRows, filters)
+  const { pagedRows, totalRows, page, pageSize } =
+    sqlTotalRows !== null
+      ? {
+          pagedRows: effectiveRows,
+          totalRows: sqlTotalRows,
+          page: Math.max(1, filters.page ?? 1),
+          pageSize: Math.min(5000, Math.max(1, filters.pageSize ?? 25)),
+        }
+      : applySortAndPaginate(effectiveRows, filters)
 
   return {
     entityType,

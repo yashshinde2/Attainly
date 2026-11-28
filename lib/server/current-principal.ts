@@ -1,4 +1,5 @@
 import 'server-only'
+import { cache } from 'react'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/server/db'
@@ -40,10 +41,10 @@ export function resolveActivePrincipalFromRecord(
   }
 }
 
-export async function getCurrentPrincipal(options?: {
-  allowMustChangePassword?: boolean
-}): Promise<AuthenticatedPrincipal> {
-  const session = await getServerSession(authOptions)
+const getCachedSession = cache(async () => getServerSession(authOptions))
+
+const getCachedPrincipalInner = cache(async (allowMustChangePassword: boolean): Promise<AuthenticatedPrincipal> => {
+  const session = await getCachedSession()
   const user = session?.user
   if (!user?.id || !user.institutionId) throw new AuthenticationRequiredError()
 
@@ -73,5 +74,11 @@ export async function getCurrentPrincipal(options?: {
     },
   })
 
-  return resolveActivePrincipalFromRecord(dbUser, options)
+  return resolveActivePrincipalFromRecord(dbUser, { allowMustChangePassword })
+})
+
+export async function getCurrentPrincipal(options?: {
+  allowMustChangePassword?: boolean
+}): Promise<AuthenticatedPrincipal> {
+  return getCachedPrincipalInner(Boolean(options?.allowMustChangePassword))
 }

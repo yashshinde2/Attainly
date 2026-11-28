@@ -514,9 +514,17 @@ export async function generateReportPackage(
       pageSize: 200,
     }
 
-    for (const sec of def.sections) {
-      if (!selectedIds.has(sec.id) || !sec.reportEntityType) continue
-      const studioRes = await runStudioReport(principal, sec.reportEntityType, filters)
+    const activeSections = def.sections.filter(
+      (sec) => selectedIds.has(sec.id) && Boolean(sec.reportEntityType),
+    )
+    const studioResults = await Promise.all(
+      activeSections.map(async (sec) => ({
+        sec,
+        studioRes: await runStudioReport(principal, sec.reportEntityType!, filters),
+      })),
+    )
+
+    for (const { sec, studioRes } of studioResults) {
       for (const row of studioRes.rows) {
         const record = row as Record<string, unknown>
         for (const key of ['documentUrl', 'evidenceUrl', 'fileUrl']) {

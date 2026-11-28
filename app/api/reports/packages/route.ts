@@ -3,11 +3,6 @@ import { z } from 'zod'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { requirePermission } from '@/lib/server/authorization'
 import { generateReportPackage } from '@/lib/server/services/report-packages'
-import {
-  buildReportPackagePdfBuffer,
-  buildReportPackageXlsxBuffer,
-  buildReportPackageZipBuffer,
-} from '@/lib/server/services/report-package-renderers'
 import { isReportPackageKey } from '@/lib/report-packages'
 
 const requestSchema = z.object({
@@ -53,9 +48,10 @@ export async function POST(request: Request) {
     }
 
     const baseFilename = `attainly-${pkg.packageKey.toLowerCase()}-${pkg.snapshotId.slice(-8)}`
+    const renderers = await import('@/lib/server/services/report-package-renderers')
 
     if (body.action === 'export_pdf') {
-      const pdf = await buildReportPackagePdfBuffer(pkg)
+      const pdf = await renderers.buildReportPackagePdfBuffer(pkg)
       return new NextResponse(new Uint8Array(pdf), {
         status: 200,
         headers: {
@@ -67,7 +63,7 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'export_xlsx') {
-      const xlsx = await buildReportPackageXlsxBuffer(pkg)
+      const xlsx = await renderers.buildReportPackageXlsxBuffer(pkg)
       return new NextResponse(new Uint8Array(xlsx), {
         status: 200,
         headers: {
@@ -78,7 +74,7 @@ export async function POST(request: Request) {
       })
     }
 
-    const zip = await buildReportPackageZipBuffer(principal.institutionId, pkg)
+    const zip = await renderers.buildReportPackageZipBuffer(principal.institutionId, pkg)
     return new NextResponse(new Uint8Array(zip), {
       status: 200,
       headers: {
