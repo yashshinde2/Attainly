@@ -92,6 +92,17 @@ export function validateSafeRegexPattern(pattern: string | null | undefined): st
   if (trimmed.length > 120) {
     throw new Error('Validation regex cannot exceed 120 characters.')
   }
+  // Reject common ReDoS / catastrophic backtracking constructs (nested quantifiers, backreferences)
+  if (
+    /\([^)]*[+*?]\)[+*{]/.test(trimmed) ||
+    /([+*?])\1/.test(trimmed) ||
+    /\\[1-9]/.test(trimmed) ||
+    /\.\*.*\.\*/.test(trimmed)
+  ) {
+    throw new Error(
+      'Validation regex contains unsafe nested quantifiers or backreferences and was rejected.',
+    )
+  }
   try {
     // Validate compilation; never use eval or Function
     new RegExp(trimmed)
@@ -157,6 +168,10 @@ export function validateCustomFieldValue(
   }
 
   if (def.validationRegex) {
+    if (val.length > 500) {
+      throw new Error(`${def.displayName} exceeds maximum length (500 characters) for regex validation.`)
+    }
+    validateSafeRegexPattern(def.validationRegex)
     const re = new RegExp(def.validationRegex)
     if (!re.test(val)) {
       throw new Error(`${def.displayName} does not match the required format.`)

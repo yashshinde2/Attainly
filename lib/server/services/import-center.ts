@@ -24,6 +24,14 @@ import {
   applyColumnMapping,
   validateImportRow,
 } from '@/lib/server/import-validators'
+import { getInstitutionConfigOrDefault } from './institution-config'
+import { resolveGradingPolicy } from '@/lib/grading-policy'
+import {
+  executeConflictAwareRollback,
+  previewImportRollback,
+  snapshotTargetRecord,
+} from './import-rollback'
+import { resolveHistoricalStudentAttribution } from './lifecycle'
 
 const BATCH_SIZE = 100
 export const IMPORT_SYNC_ROW_THRESHOLD = 250
@@ -328,12 +336,15 @@ export async function stageImportJob(input: {
 
   const validNorms: Array<Record<string, unknown>> = []
 
+  const instConfig = await getInstitutionConfigOrDefault(input.principal.institutionId)
+  const gradingPolicy = resolveGradingPolicy(instConfig)
+
   for (let i = 0; i < parsed.rows.length; i += 1) {
     const rowNumber = i + 2 // 1-indexed header + row
     const rawPayload = parsed.rows[i]
     try {
       const mapped = applyColumnMapping(rawPayload, columnMapping, importType)
-      const validated = validateImportRow(importType, mapped)
+      const validated = validateImportRow(importType, mapped, { gradingPolicy })
       const priorRow = seenMatchKeys.get(validated.matchKey)
       if (priorRow !== undefined) {
         throw new Error(`Duplicate record identifier within file (matches row ${priorRow}).`)
@@ -568,7 +579,12 @@ async function applySingleImportRow(input: {
   conflictMode: ConflictMode
   trustedProvenance: boolean
   norm: Record<string, unknown>
-}): Promise<{ outcome: 'CREATED' | 'UPDATED' | 'SKIPPED'; targetModel: string; targetRecordId: string }> {
+}): Promise<{
+  outcome: 'CREATED' | 'UPDATED' | 'SKIPPED'
+  targetModel: string
+  targetRecordId: string
+  beforeSnapshot?: Record<string, unknown> | null
+}> {
   const { ctx, principal, importType, conflictMode, trustedProvenance, norm } = input
   const { institutionId } = ctx
   const provFields = trustedProvenance
@@ -867,6 +883,7 @@ async function applySingleImportRow(input: {
       if (existing) {
         if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'StudentSemesterRecord', targetRecordId: existing.id }
         if (conflictMode === 'CREATE_ONLY') throw new Error(`Semester ${semesterNumber} record already exists.`)
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'StudentSemesterRecord', existing.id)
         await prisma.studentSemesterRecord.update({
           where: { institutionId_id: { institutionId, id: existing.id } },
           data: {
@@ -875,7 +892,12 @@ async function applySingleImportRow(input: {
             backlogCount: Number(norm.backlogCount ?? 0),
           },
         })
-        return { outcome: 'UPDATED', targetModel: 'StudentSemesterRecord', targetRecordId: existing.id }
+        return {
+          outcome: 'UPDATED',
+          targetModel: 'StudentSemesterRecord',
+          targetRecordId: existing.id,
+          beforeSnapshot,
+        }
       }
       const created = await prisma.studentSemesterRecord.create({
         data: {
@@ -885,6 +907,8 @@ async function applySingleImportRow(input: {
           sgpa: Number(norm.sgpa),
           cgpaAtSemester: Number(norm.cgpaAtSemester),
           backlogCount: Number(norm.backlogCount ?? 0),
+          gradingScaleType: String(norm.gradingScaleType ?? 'CGPA_10'),
+          gradingScaleMax: Number(norm.gradingScaleMax ?? 10),
         },
       })
       return { outcome: 'CREATED', targetModel: 'StudentSemesterRecord', targetRecordId: created.id }
@@ -893,6 +917,13 @@ async function applySingleImportRow(input: {
     case 'ACHIEVEMENT': {
       const student = resolveStudentOrThrow(ctx, String(norm.enrollmentNumber))
       const awardedAt = norm.awardedAt ? new Date(String(norm.awardedAt)) : null
+      const attr = await resolveHistoricalStudentAttribution({
+        institutionId,
+        studentProfileId: student.id,
+        activityDate: awardedAt,
+        fallbackDepartmentId: student.departmentId,
+        fallbackCourseId: null,
+      })
       const existing = await prisma.achievement.findFirst({
         where: {
           institutionId,
@@ -911,6 +942,8 @@ async function applySingleImportRow(input: {
             data: {
               institutionId,
               studentProfileId: student.id,
+              departmentId: attr.departmentId,
+              courseId: attr.courseId,
               title: String(norm.title),
               category: norm.category as 'TECHNICAL' | 'NON_TECHNICAL' | 'SPORTS' | 'CULTURAL',
               status: norm.status as 'PARTICIPATION' | 'WINNER',
@@ -1665,6 +1698,9 @@ export async function processImportJob(input: {
               status: result.outcome,
               targetModel: result.targetModel,
               targetRecordId: result.targetRecordId,
+              beforeSnapshotJson: result.beforeSnapshot
+                ? (result.beforeSnapshot as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
               errorMessage: null,
             },
           })
@@ -1731,103 +1767,20 @@ export async function processImportJob(input: {
   }
 }
 
+export async function previewImportJobRollback(input: {
+  principal: AuthenticatedPrincipal
+  jobId: string
+}) {
+  assertCanAccessImportCenter(input.principal)
+  return previewImportRollback(input)
+}
+
 export async function rollbackImportJob(input: {
   principal: AuthenticatedPrincipal
   jobId: string
 }) {
   assertCanAccessImportCenter(input.principal)
-  const { institutionId } = input.principal
-  const job = await prisma.importJob.findUnique({
-    where: { institutionId_id: { institutionId, id: input.jobId } },
-  })
-  if (!job) throw new Error('Import job not found.')
-  if (job.status !== 'COMPLETED' && job.status !== 'PARTIALLY_FAILED') {
-    throw new Error(`Cannot roll back job in status ${job.status}.`)
-  }
-
-  const createdRows = await prisma.importJobRow.findMany({
-    where: { institutionId, importJobId: job.id, status: 'CREATED' },
-    select: { id: true, targetModel: true, targetRecordId: true },
-  })
-
-  let rolledBackCount = 0
-  for (const r of createdRows) {
-    if (!r.targetModel || !r.targetRecordId) continue
-    const id = r.targetRecordId
-    switch (r.targetModel) {
-      case 'StudentProfile':
-        await prisma.studentProfile.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FacultyProfile':
-        await prisma.facultyProfile.deleteMany({ where: { institutionId, id } })
-        break
-      case 'StudentEducation':
-        await prisma.studentEducation.deleteMany({ where: { institutionId, id } })
-        break
-      case 'StudentSemesterRecord':
-        await prisma.studentSemesterRecord.deleteMany({ where: { institutionId, id } })
-        break
-      case 'ACHIEVEMENT':
-        await prisma.achievement.deleteMany({ where: { institutionId, id } })
-        break
-      case 'CERTIFICATION':
-        await prisma.studentCertification.deleteMany({ where: { institutionId, id } })
-        break
-      case 'StudentProject':
-        await prisma.studentProject.deleteMany({ where: { institutionId, id } })
-        break
-      case 'INTERNSHIP':
-        await prisma.studentInternship.deleteMany({ where: { institutionId, id } })
-        break
-      case 'PLACEMENT_OFFER':
-        await prisma.studentPlacementOffer.deleteMany({ where: { institutionId, id } })
-        break
-      case 'GRADUATE_OUTCOME':
-        await prisma.studentGraduateOutcome.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FacultyEducation':
-        await prisma.facultyEducation.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FacultyExperience':
-        await prisma.facultyExperience.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FACULTY_FDP':
-        await prisma.facultyDevelopmentProgram.deleteMany({ where: { institutionId, id } })
-        break
-      case 'CANONICAL_PUBLICATION':
-        await prisma.canonicalPublication.deleteMany({ where: { institutionId, id } })
-        break
-      case 'PATENT':
-        await prisma.studentPatent.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FACULTY_PATENT':
-        await prisma.facultyPatent.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FACULTY_CONSULTANCY':
-        await prisma.facultyConsultancy.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FACULTY_CONTRIBUTION':
-        await prisma.facultyContribution.deleteMany({ where: { institutionId, id } })
-        break
-      case 'FacultyTeachingLoad':
-        await prisma.facultyTeachingLoad.deleteMany({ where: { institutionId, id } })
-        break
-    }
-    rolledBackCount += 1
-  }
-
-  await prisma.importJobRow.updateMany({
-    where: { institutionId, importJobId: job.id, status: 'CREATED' },
-    data: { status: 'ROLLED_BACK' },
-  })
-
-  invalidateInstitutionOverviewCache(institutionId)
-
-  const updated = await prisma.importJob.update({
-    where: { institutionId_id: { institutionId, id: job.id } },
-    data: { status: 'ROLLED_BACK', rolledBackAt: new Date() },
-  })
-  return { job: updated, rolledBackCount }
+  return executeConflictAwareRollback(input)
 }
 
 export async function listImportJobs(principal: AuthenticatedPrincipal, limit = 25) {

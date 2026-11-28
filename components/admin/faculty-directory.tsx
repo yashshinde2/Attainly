@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import type { FacultyDirectoryItem } from '@/lib/server/services/admin-command'
 import type { DepartmentWithCourseCount } from '@/lib/server/repositories/department-repository'
@@ -20,6 +21,55 @@ export function AdminFacultyDirectoryClient({
   filters: Record<string, string>
 }) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+
+  const toggleSelect = (userId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
+    )
+  }
+
+  const toggleAllVisible = () => {
+    const visibleIds = items.map((i) => i.userId)
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id))
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)))
+    } else {
+      setSelectedIds((prev) => [...new Set([...prev, ...visibleIds])])
+    }
+  }
+
+  const exportSelectedDossiers = async () => {
+    if (selectedIds.length === 0) return
+    setExporting(true)
+    setExportError('')
+    try {
+      const res = await fetch('/api/admin/dossiers/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetType: 'FACULTY', userIds: selectedIds }),
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error ?? 'Faculty dossier export failed.')
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `attainly-faculty-dossiers-${selectedIds.length}.zip`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Faculty dossier export failed.')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const buildPageHref = (nextPage: number) => {
     const p = new URLSearchParams(filters)
@@ -37,10 +87,29 @@ export function AdminFacultyDirectoryClient({
               {total} {total === 1 ? 'faculty member' : 'faculty members'} matched &bull; Server-filtered &amp; paginated
             </p>
           </div>
-          <Link href="/admin/people" prefetch={true} className="rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
-            Account Provisioning &rarr;
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={exportSelectedDossiers}
+                className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {exporting
+                  ? 'Exporting PDF Dossiers…'
+                  : `Export Selected Dossiers (${selectedIds.length})`}
+              </button>
+            )}
+            <Link href="/admin/people" prefetch={true} className="rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
+              Account Provisioning &rarr;
+            </Link>
+          </div>
         </div>
+        {exportError && (
+          <p role="alert" className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {exportError}
+          </p>
+        )}
 
         <form action="/admin/faculty" method="GET" className="grid gap-3 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
           <input
@@ -105,6 +174,15 @@ export function AdminFacultyDirectoryClient({
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border font-semibold uppercase tracking-wider text-muted-foreground">
+                  <th className="pb-3 pr-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible faculty"
+                      checked={items.length > 0 && items.every((i) => selectedIds.includes(i.userId))}
+                      onChange={toggleAllVisible}
+                      className="accent-indigo-600"
+                    />
+                  </th>
                   <th className="pb-3 pr-3">Faculty Member</th>
                   <th className="pb-3 pr-3">Employee ID</th>
                   <th className="pb-3 pr-3">Department / Designation</th>
@@ -117,6 +195,15 @@ export function AdminFacultyDirectoryClient({
               <tbody className="divide-y divide-border">
                 {items.map((f) => (
                   <tr key={f.userId} className="hover:bg-muted/30">
+                    <td className="py-3 pr-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${f.name}`}
+                        checked={selectedIds.includes(f.userId)}
+                        onChange={() => toggleSelect(f.userId)}
+                        className="accent-indigo-600"
+                      />
+                    </td>
                     <td className="py-3 pr-3">
                       <p className="font-semibold text-foreground">{f.name}</p>
                       <p className="text-muted-foreground">{f.email}</p>

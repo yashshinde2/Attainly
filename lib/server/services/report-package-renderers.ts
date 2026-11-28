@@ -213,6 +213,12 @@ export async function buildReportPackagePdfBuffer(
     ['Verification Scope', pkg.metadata.verificationScope],
     ['Exactness Note', pkg.metadata.exactnessNote],
     ['Excluded Missing Dates', String(pkg.metadata.excludedMissingDateCount)],
+    [
+      'Truncation Disclosure',
+      pkg.metadata.truncationWarnings?.length
+        ? pkg.metadata.truncationWarnings.join(' | ')
+        : 'None (all matched rows included up to PDF cap of 150 rows/section)',
+    ],
     ['Generated At', pkg.metadata.generatedAt],
     ['Snapshot ID', pkg.metadata.snapshotId],
   ]
@@ -400,6 +406,12 @@ export async function buildReportPackageXlsxBuffer(
     ['Verification Scope', pkg.metadata.verificationScope],
     ['Exactness Note', pkg.metadata.exactnessNote],
     ['Excluded Missing Dates', String(pkg.metadata.excludedMissingDateCount)],
+    [
+      'Truncation Disclosure',
+      pkg.metadata.truncationWarnings?.length
+        ? pkg.metadata.truncationWarnings.join(' | ')
+        : 'None (all matched rows included up to PDF cap of 150 rows/section)',
+    ],
     ['Generated At', pkg.metadata.generatedAt],
     ['Snapshot ID', pkg.metadata.snapshotId],
     ['Disclaimer', pkg.metadata.disclaimer],

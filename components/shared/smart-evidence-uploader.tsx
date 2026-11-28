@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useSession } from 'next-auth/react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -649,26 +650,70 @@ export function SmartMultiDocumentField({
   )
 }
 
+const DRAFT_PREFIX = 'attainly-draft:'
+const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const SENSITIVE_FIELD_RE = /password|token|secret|aadhaar|pan|ssn|cvv|pin/i
+
+export function clearAllAttainlyDrafts(): void {
+  try {
+    const keysToDelete: string[] = []
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(DRAFT_PREFIX)) keysToDelete.push(k)
+    }
+    for (const k of keysToDelete) {
+      localStorage.removeItem(k)
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 export function FormDraftBanner({
   draftKey,
+  recordId,
+  institutionId,
+  userId,
   formRef,
   clearWhenSuccess,
 }: {
   draftKey: string
+  recordId?: string
+  institutionId?: string
+  userId?: string
   formRef: RefObject<HTMLFormElement | null>
   clearWhenSuccess?: boolean
 }) {
-  const storageKey = `attainly-draft:${draftKey}`
+  const { data: session } = useSession()
+  const resolvedInstId = institutionId ?? (session?.user as { institutionId?: string } | undefined)?.institutionId ?? 'anon-inst'
+  const resolvedUserId = userId ?? session?.user?.id ?? 'anon-user'
+  const isAuthenticatedScope = resolvedInstId !== 'anon-inst' && resolvedUserId !== 'anon-user'
+  const storageKey = `${DRAFT_PREFIX}${resolvedInstId}:${resolvedUserId}:${draftKey}${recordId ? `:${recordId}` : ''}`
   const [hasSavedDraft, setHasSavedDraft] = useState(false)
   const [statusMsg, setStatusMsg] = useState('')
 
   useEffect(() => {
-    try {
-      setHasSavedDraft(Boolean(localStorage.getItem(storageKey)))
-    } catch {
-      // Ignore storage restrictions
+    if (!isAuthenticatedScope) {
+      setHasSavedDraft(false)
+      return
     }
-  }, [storageKey])
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (!raw) {
+        setHasSavedDraft(false)
+        return
+      }
+      const parsed = JSON.parse(raw) as { savedAt?: number }
+      if (!parsed.savedAt || Date.now() - parsed.savedAt > DRAFT_TTL_MS) {
+        localStorage.removeItem(storageKey)
+        setHasSavedDraft(false)
+        return
+      }
+      setHasSavedDraft(true)
+    } catch {
+      setHasSavedDraft(false)
+    }
+  }, [storageKey, isAuthenticatedScope])
 
   useEffect(() => {
     if (!clearWhenSuccess) return
@@ -681,17 +726,20 @@ export function FormDraftBanner({
   }, [clearWhenSuccess, storageKey])
 
   const saveDraft = () => {
+    if (!isAuthenticatedScope) return
     const form = formRef.current
     if (!form) return
     const data: Record<string, string> = {}
     const fd = new FormData(form)
     fd.forEach((val, key) => {
-      if (typeof val === 'string') data[key] = val
+      if (typeof val === 'string' && !SENSITIVE_FIELD_RE.test(key)) {
+        data[key] = val
+      }
     })
     try {
       localStorage.setItem(storageKey, JSON.stringify({ savedAt: Date.now(), data }))
       setHasSavedDraft(true)
-      setStatusMsg('Draft saved locally.')
+      setStatusMsg('Draft saved locally (isolated to your account, 7-day expiry).')
       setTimeout(() => setStatusMsg(''), 2500)
     } catch {
       // Ignore
@@ -699,13 +747,21 @@ export function FormDraftBanner({
   }
 
   const restoreDraft = () => {
+    if (!isAuthenticatedScope) return
     const form = formRef.current
     if (!form) return
     try {
       const raw = localStorage.getItem(storageKey)
       if (!raw) return
-      const parsed = JSON.parse(raw) as { data: Record<string, string> }
+      const parsed = JSON.parse(raw) as { savedAt?: number; data: Record<string, string> }
+      if (!parsed.savedAt || Date.now() - parsed.savedAt > DRAFT_TTL_MS) {
+        localStorage.removeItem(storageKey)
+        setHasSavedDraft(false)
+        setStatusMsg('Saved draft expired.')
+        return
+      }
       for (const [k, v] of Object.entries(parsed.data ?? {})) {
+        if (SENSITIVE_FIELD_RE.test(k)) continue
         const el = form.elements.namedItem(k)
         if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
           if (el.type !== 'file' && el.type !== 'hidden') {

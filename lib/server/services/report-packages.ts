@@ -24,6 +24,12 @@ export interface ReportPackageSectionResult {
   totalRows: number
 }
 
+export interface EvidenceVersionRef {
+  pathname: string
+  documentId: string | null
+  version: number | null
+}
+
 export interface GeneratedReportPackage {
   snapshotId: string
   packageKey: ReportPackageKey
@@ -39,12 +45,14 @@ export interface GeneratedReportPackage {
     verificationScope: string
     exactnessNote: string
     excludedMissingDateCount: number
+    truncationWarnings: string[]
     generatedAt: string
     snapshotId: string
     disclaimer: string
   }
   sections: ReportPackageSectionResult[]
   evidencePaths: string[]
+  evidenceVersions: EvidenceVersionRef[]
 }
 
 export interface GenerateReportPackageInput {
@@ -509,6 +517,22 @@ export async function generateReportPackage(
     for (const sec of def.sections) {
       if (!selectedIds.has(sec.id) || !sec.reportEntityType) continue
       const studioRes = await runStudioReport(principal, sec.reportEntityType, filters)
+      for (const row of studioRes.rows) {
+        const record = row as Record<string, unknown>
+        for (const key of ['documentUrl', 'evidenceUrl', 'fileUrl']) {
+          const val = record[key]
+          if (typeof val === 'string' && val.startsWith(`institutions/${institutionId}/`)) {
+            evidencePaths.add(val)
+          }
+        }
+        if (Array.isArray(record.documentUrls)) {
+          for (const val of record.documentUrls) {
+            if (typeof val === 'string' && val.startsWith(`institutions/${institutionId}/`)) {
+              evidencePaths.add(val)
+            }
+          }
+        }
+      }
       sections.push({
         id: sec.id,
         title: sec.label,
@@ -524,6 +548,40 @@ export async function generateReportPackage(
   }
 
   const totalExcludedMissing = sections.reduce((acc, s) => acc + s.excludedMissingDateCount, 0)
+  const truncationWarnings: string[] = []
+  for (const s of sections) {
+    if (s.totalRows > s.rows.length) {
+      truncationWarnings.push(
+        `${s.title}: showing ${s.rows.length} of ${s.totalRows} matched rows (section query limit).`,
+      )
+    }
+    if (s.rows.length > 150) {
+      truncationWarnings.push(
+        `${s.title}: PDF export caps tables at 150 rows (full dataset available in XLSX).`,
+      )
+    }
+  }
+
+  const evidencePathList = [...evidencePaths].filter((p) =>
+    p.startsWith(`institutions/${institutionId}/`),
+  )
+  const docVersionRows =
+    evidencePathList.length > 0
+      ? await prisma.document.findMany({
+          where: { institutionId, pathname: { in: evidencePathList } },
+          select: { id: true, pathname: true, version: true },
+        })
+      : []
+  const docByUrl = new Map(docVersionRows.map((d) => [d.pathname, d]))
+  const evidenceVersions: EvidenceVersionRef[] = evidencePathList.map((pathname) => {
+    const doc = docByUrl.get(pathname)
+    return {
+      pathname,
+      documentId: doc?.id ?? null,
+      version: doc?.version ?? null,
+    }
+  })
+
   const generatedAt = new Date().toISOString()
 
   const payloadWithoutId = {
@@ -544,13 +602,15 @@ export async function generateReportPackage(
       verificationScope,
       exactnessNote: 'Exact institutional database counts (non-sampled)',
       excludedMissingDateCount: totalExcludedMissing,
+      truncationWarnings,
       generatedAt,
       snapshotId: 'PREVIEW',
       disclaimer:
         'Attainly compiles institutional records and verified counts. Templates do not fabricate accreditation scores or guarantee full NAAC/NBA/AICTE compliance.',
     },
     sections,
-    evidencePaths: [...evidencePaths],
+    evidencePaths: evidencePathList,
+    evidenceVersions,
   }
 
   let snapshotId = `SNAP-${Date.now()}`

@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { signOut } from 'next-auth/react'
+import { clearAllAttainlyDrafts } from '@/components/shared/smart-evidence-uploader'
 import {
   ArrowRightLeft,
   Award,
@@ -272,7 +273,10 @@ export function AppShell({
           </Link>
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: '/login' })}
+            onClick={() => {
+              clearAllAttainlyDrafts()
+              void signOut({ callbackUrl: '/login' })
+            }}
             title={isCompact ? 'Sign out' : undefined}
             className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${isCompact ? 'justify-center px-2' : ''}`}
           >
@@ -436,7 +440,10 @@ export function AppShell({
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={() => signOut({ callbackUrl: '/login' })}
+                        onClick={() => {
+              clearAllAttainlyDrafts()
+              void signOut({ callbackUrl: '/login' })
+            }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-destructive hover:bg-destructive/10"
                       >
                         <LogOut size={13} />

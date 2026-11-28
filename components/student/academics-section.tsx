@@ -14,6 +14,12 @@ import {
 } from '@/app/actions/student'
 import type { StudentEducation, StudentSemesterRecord } from '@/generated/prisma/client'
 import {
+  formatGradeWithScale,
+  normalizeGradeForChart,
+  resolveGradingPolicy,
+  type GradingPolicy,
+} from '@/lib/grading-policy'
+import {
   ActionMessage,
   ConfirmDeleteForm,
   StudentSectionHeader,
@@ -26,10 +32,13 @@ const initialState: StudentActionState = { status: 'idle', message: '' }
 export function StudentAcademicsSection({
   semesters,
   education,
+  gradingPolicy,
 }: {
   semesters: StudentSemesterRecord[]
   education: StudentEducation[]
+  gradingPolicy?: GradingPolicy
 }) {
+  const policy = gradingPolicy ?? resolveGradingPolicy()
   const [semAddState, semAddAction, semAddPending] = useActionState(addStudentSemesterRecord, initialState)
   const [semEditState, semEditAction, semEditPending] = useActionState(updateStudentSemesterRecord, initialState)
   const [semDelState, semDelAction] = useActionState(deleteStudentSemesterRecord, initialState)
@@ -70,16 +79,18 @@ export function StudentAcademicsSection({
               {sortedSemesters.map((s) => (
                 <div key={s.id} className="flex min-w-[60px] flex-1 flex-col items-center gap-1">
                   <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
-                    {s.sgpa.toFixed(2)}
+                    {formatGradeWithScale(s.sgpa, s.gradingScaleType, s.gradingScaleMax)}
                   </span>
                   <div className="flex h-24 w-full items-end justify-center rounded-lg bg-background p-1">
                     <div
                       className="w-full max-w-[26px] rounded bg-gradient-to-t from-indigo-600 to-teal-500"
-                      style={{ height: `${Math.max(10, (s.sgpa / 10) * 100)}%` }}
+                      style={{ height: `${normalizeGradeForChart(s.sgpa, s.gradingScaleMax)}%` }}
                     />
                   </div>
                   <span className="text-[11px] text-muted-foreground">Sem {s.semesterNumber}</span>
-                  <span className="text-[10px] text-teal-600 dark:text-teal-400">CGPA {s.cgpaAtSemester.toFixed(2)}</span>
+                  <span className="text-[10px] text-teal-600 dark:text-teal-400">
+                    CGPA {formatGradeWithScale(s.cgpaAtSemester, s.gradingScaleType, s.gradingScaleMax)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -93,12 +104,12 @@ export function StudentAcademicsSection({
             <input id="sem-num" name="semesterNumber" type="number" min={1} max={12} required className={studentFieldClass} placeholder="1" />
           </div>
           <div>
-            <label htmlFor="sem-sgpa" className={studentLabelClass}>SGPA (0-10)</label>
-            <input id="sem-sgpa" name="sgpa" type="number" step="0.01" min={0} max={10} required className={studentFieldClass} placeholder="8.75" />
+            <label htmlFor="sem-sgpa" className={studentLabelClass}>SGPA (0–{policy.scaleMax})</label>
+            <input id="sem-sgpa" name="sgpa" type="number" step={policy.step} min={0} max={policy.scaleMax} required className={studentFieldClass} placeholder={policy.scaleMax === 4 ? '3.75' : policy.scaleMax === 100 ? '85.50' : '8.75'} />
           </div>
           <div>
-            <label htmlFor="sem-cgpa" className={studentLabelClass}>CGPA (0-10)</label>
-            <input id="sem-cgpa" name="cgpaAtSemester" type="number" step="0.01" min={0} max={10} required className={studentFieldClass} placeholder="8.60" />
+            <label htmlFor="sem-cgpa" className={studentLabelClass}>CGPA (0–{policy.scaleMax})</label>
+            <input id="sem-cgpa" name="cgpaAtSemester" type="number" step={policy.step} min={0} max={policy.scaleMax} required className={studentFieldClass} placeholder={policy.scaleMax === 4 ? '3.60' : policy.scaleMax === 100 ? '84.20' : '8.60'} />
           </div>
           <div>
             <label htmlFor="sem-backlogs" className={studentLabelClass}>Backlogs</label>
@@ -123,8 +134,8 @@ export function StudentAcademicsSection({
               <form key={sem.id} action={semEditAction} className="grid gap-3 py-3 sm:grid-cols-4">
                 <input type="hidden" name="id" value={sem.id} />
                 <input name="semesterNumber" type="number" min={1} max={12} defaultValue={sem.semesterNumber} required className={studentFieldClass} />
-                <input name="sgpa" type="number" step="0.01" min={0} max={10} defaultValue={sem.sgpa} required className={studentFieldClass} />
-                <input name="cgpaAtSemester" type="number" step="0.01" min={0} max={10} defaultValue={sem.cgpaAtSemester} required className={studentFieldClass} />
+                <input name="sgpa" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.sgpa} required className={studentFieldClass} />
+                <input name="cgpaAtSemester" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.cgpaAtSemester} required className={studentFieldClass} />
                 <input name="backlogCount" type="number" min={0} defaultValue={sem.backlogCount ?? 0} className={studentFieldClass} />
                 <div className="sm:col-span-4 flex items-center gap-2">
                   <button type="submit" disabled={semEditPending} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">

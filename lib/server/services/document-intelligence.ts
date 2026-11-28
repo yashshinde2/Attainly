@@ -304,6 +304,24 @@ async function resetLinkedRecordVerificationOnEvidenceReplace(input: {
         if (rec.verificationStatus === 'VERIFIED') await logReset('FACULTY_CONSULTANCY')
         break
       }
+      case 'FACULTY_CERTIFICATION': {
+        const rec = await tx.facultyCertification.findUnique({
+          where: { institutionId_id: { institutionId, id: entityId } },
+          select: { id: true, verificationStatus: true },
+        })
+        if (!rec) break
+        await tx.facultyCertification.update({
+          where: { institutionId_id: { institutionId, id: entityId } },
+          data: {
+            fileUrl: newPathname,
+            ...(rec.verificationStatus === 'VERIFIED'
+              ? { verificationStatus: 'PENDING', verifiedByUserId: null, verifiedAt: null, version: { increment: 1 } }
+              : { version: { increment: 1 } }),
+          },
+        })
+        if (rec.verificationStatus === 'VERIFIED') await logReset('FACULTY_CERTIFICATION')
+        break
+      }
       default:
         break
     }
@@ -486,6 +504,52 @@ export async function getExpiringCertificationsForStudent(input: {
     where: {
       institutionId: input.institutionId,
       studentProfileId: profile.id,
+      expiresAt: { not: null, lte: cutoff },
+    },
+    orderBy: { expiresAt: 'asc' },
+    select: { id: true, name: true, issuer: true, expiresAt: true, verificationStatus: true },
+  })
+
+  const now = Date.now()
+  const expired: ExpiringCredentialItem[] = []
+  const expiringSoon: ExpiringCredentialItem[] = []
+
+  for (const c of certs) {
+    if (!c.expiresAt) continue
+    const daysRemaining = Math.ceil((c.expiresAt.getTime() - now) / (24 * 60 * 60 * 1000))
+    const item: ExpiringCredentialItem = {
+      id: c.id,
+      name: c.name,
+      issuer: c.issuer,
+      expiresAt: c.expiresAt,
+      daysRemaining,
+      isExpired: daysRemaining < 0,
+      verificationStatus: c.verificationStatus,
+    }
+    if (daysRemaining < 0) expired.push(item)
+    else expiringSoon.push(item)
+  }
+
+  return { expired, expiringSoon }
+}
+
+export async function getExpiringCredentialsForFaculty(input: {
+  institutionId: string
+  userId: string
+  daysAhead?: number
+}): Promise<{ expired: ExpiringCredentialItem[]; expiringSoon: ExpiringCredentialItem[] }> {
+  const daysAhead = input.daysAhead ?? 60
+  const profile = await prisma.facultyProfile.findUnique({
+    where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
+    select: { id: true },
+  })
+  if (!profile) return { expired: [], expiringSoon: [] }
+
+  const cutoff = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000)
+  const certs = await prisma.facultyCertification.findMany({
+    where: {
+      institutionId: input.institutionId,
+      facultyProfileId: profile.id,
       expiresAt: { not: null, lte: cutoff },
     },
     orderBy: { expiresAt: 'asc' },

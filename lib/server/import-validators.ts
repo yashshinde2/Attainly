@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IMPORT_CATALOG, type ImportTypeKey } from '@/lib/import-types'
+import { resolveGradingPolicy, type GradingPolicy } from '@/lib/grading-policy'
 
 export function parseStrictDate(raw: string | undefined | null): Date | null {
   const value = (raw ?? '').trim()
@@ -135,6 +136,7 @@ export interface ValidatedImportRow {
 export function validateImportRow(
   importType: ImportTypeKey,
   mapped: Record<string, string>,
+  options?: { gradingPolicy?: GradingPolicy },
 ): ValidatedImportRow {
   switch (importType) {
     case 'STUDENT_IDENTITY': {
@@ -239,17 +241,26 @@ export function validateImportRow(
     }
 
     case 'SEMESTER_RECORD': {
+      const policy = options?.gradingPolicy ?? resolveGradingPolicy()
       const enrollmentNumber = requireStr(mapped.enrollmentNumber, 'Enrollment Number', 80).toUpperCase()
       const semesterNumber = parseStrictInt(mapped.semesterNumber, 'Semester Number', 1, 12)
       if (semesterNumber === null) throw new Error('Semester Number is required.')
-      const sgpa = parseStrictFloat(mapped.sgpa, 'SGPA', 0, 10)
+      const sgpa = parseStrictFloat(mapped.sgpa, 'SGPA', 0, policy.scaleMax)
       if (sgpa === null) throw new Error('SGPA is required.')
-      const cgpaAtSemester = parseStrictFloat(mapped.cgpaAtSemester, 'CGPA at Semester', 0, 10)
+      const cgpaAtSemester = parseStrictFloat(mapped.cgpaAtSemester, 'CGPA at Semester', 0, policy.scaleMax)
       if (cgpaAtSemester === null) throw new Error('CGPA at Semester is required.')
       const backlogCount = parseStrictInt(mapped.backlogCount, 'Backlog Count', 0, 50) ?? 0
       return {
         matchKey: `SEM:${enrollmentNumber}:${semesterNumber}`,
-        normalized: { enrollmentNumber, semesterNumber, sgpa, cgpaAtSemester, backlogCount },
+        normalized: {
+          enrollmentNumber,
+          semesterNumber,
+          sgpa,
+          cgpaAtSemester,
+          backlogCount,
+          gradingScaleType: policy.scaleType,
+          gradingScaleMax: policy.scaleMax,
+        },
       }
     }
 

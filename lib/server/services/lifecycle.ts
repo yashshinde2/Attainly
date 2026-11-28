@@ -55,6 +55,62 @@ export interface TransitionPreviewItem {
   reason?: string
 }
 
+export async function resolveHistoricalStudentAttribution(input: {
+  institutionId: string
+  studentProfileId: string
+  activityDate: Date | null | undefined
+  fallbackDepartmentId: string | null
+  fallbackCourseId: string | null
+}): Promise<{ departmentId: string | null; courseId: string | null }> {
+  if (!input.activityDate) {
+    return { departmentId: input.fallbackDepartmentId, courseId: input.fallbackCourseId }
+  }
+  const laterTransfer = await prisma.studentLifecycleEvent.findFirst({
+    where: {
+      institutionId: input.institutionId,
+      studentProfileId: input.studentProfileId,
+      eventType: 'DEPARTMENT_TRANSFER',
+      effectiveDate: { gt: input.activityDate },
+    },
+    orderBy: { effectiveDate: 'asc' },
+    select: { fromDepartmentId: true, fromCourseId: true },
+  })
+  if (!laterTransfer) {
+    return { departmentId: input.fallbackDepartmentId, courseId: input.fallbackCourseId }
+  }
+  return {
+    departmentId: laterTransfer.fromDepartmentId ?? input.fallbackDepartmentId,
+    courseId: laterTransfer.fromCourseId ?? input.fallbackCourseId,
+  }
+}
+
+export async function resolveHistoricalFacultyAttribution(input: {
+  institutionId: string
+  facultyProfileId: string
+  activityDate: Date | null | undefined
+  fallbackDepartmentId: string | null
+}): Promise<{ departmentId: string | null }> {
+  if (!input.activityDate) {
+    return { departmentId: input.fallbackDepartmentId }
+  }
+  const laterTransfer = await prisma.facultyLifecycleEvent.findFirst({
+    where: {
+      institutionId: input.institutionId,
+      facultyProfileId: input.facultyProfileId,
+      eventType: 'DEPARTMENT_TRANSFER',
+      effectiveDate: { gt: input.activityDate },
+    },
+    orderBy: { effectiveDate: 'asc' },
+    select: { fromDepartmentId: true },
+  })
+  if (!laterTransfer) {
+    return { departmentId: input.fallbackDepartmentId }
+  }
+  return {
+    departmentId: laterTransfer.fromDepartmentId ?? input.fallbackDepartmentId,
+  }
+}
+
 export async function setCurrentAcademicYear(
   principal: AuthenticatedPrincipal,
   academicYearId: string,
@@ -98,7 +154,7 @@ export async function previewStudentLifecycleTransition(
   })
   const byId = new Map(profiles.map((p) => [p.id, p]))
 
-  const existingAyPromotions =
+  const existingTransitions =
     params.transitionType === 'SEMESTER_ADVANCE' && params.academicYearId
       ? new Set(
           (
@@ -109,9 +165,9 @@ export async function previewStudentLifecycleTransition(
                 eventType: 'SEMESTER_ADVANCE',
                 academicYearId: params.academicYearId,
               },
-              select: { studentProfileId: true },
+              select: { studentProfileId: true, fromSemester: true, toSemester: true },
             })
-          ).map((e) => e.studentProfileId),
+          ).map((e) => `${e.studentProfileId}:${e.fromSemester ?? ''}->${e.toSemester ?? ''}`),
         )
       : new Set<string>()
 
@@ -135,15 +191,20 @@ export async function previewStudentLifecycleTransition(
         if (p.academicStatus !== 'ACTIVE') {
           return { profileId: id, name, identifier, eligibility: 'SKIPPED', summary: p.academicStatus, reason: `Student status is ${p.academicStatus}, not ACTIVE.` }
         }
-        if (
-          params.academicYearId &&
-          (p.lastPromotedAcademicYearId === params.academicYearId || existingAyPromotions.has(p.id))
-        ) {
-          return { profileId: id, name, identifier, eligibility: 'SKIPPED', summary: `Sem ${p.currentSemester ?? 1}`, reason: 'Already promoted in this academic year (duplicate promotion blocked).' }
-        }
         const curSem = p.currentSemester ?? 1
         if (curSem >= 12) {
           return { profileId: id, name, identifier, eligibility: 'SKIPPED', summary: `Sem ${curSem}`, reason: 'Already at maximum semester (12).' }
+        }
+        const transitionKey = `${p.id}:${curSem}->${curSem + 1}`
+        if (params.academicYearId && existingTransitions.has(transitionKey)) {
+          return {
+            profileId: id,
+            name,
+            identifier,
+            eligibility: 'SKIPPED',
+            summary: `Sem ${curSem}`,
+            reason: `Transition Sem ${curSem} -> Sem ${curSem + 1} already recorded for this academic year.`,
+          }
         }
         return { profileId: id, name, identifier, eligibility: 'WILL_APPLY', summary: `Sem ${curSem} -> Sem ${curSem + 1}` }
       }

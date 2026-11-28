@@ -507,6 +507,8 @@ model StudentSemesterRecord {
   semesterNumber   Int
   sgpa             Float
   cgpaAtSemester   Float
+  gradingScaleType String         @default("CGPA_10")
+  gradingScaleMax  Float          @default(10)
   backlogCount     Int?           @default(0)
   createdAt        DateTime       @default(now())
   institution      Institution    @relation(fields: [institutionId], references: [id], onDelete: Cascade)
@@ -618,6 +620,7 @@ model FacultyCertification {
   issuer             String?
   fileUrl            String?
   issuedAt           DateTime?
+  expiresAt          DateTime?
   verificationStatus VerificationStatus @default(PENDING)
   verifiedByUserId   String?
   verifiedAt         DateTime?
@@ -933,9 +936,10 @@ model ImportJobRow {
   matchKey       String?
   targetModel    String?
   targetRecordId String?
-  rawPayloadJson Json
-  normalizedJson Json?
-  errorMessage   String?
+  rawPayloadJson     Json
+  normalizedJson     Json?
+  beforeSnapshotJson Json?
+  errorMessage       String?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   importJob      ImportJob       @relation(fields: [institutionId, importJobId], references: [institutionId, id], onDelete: Cascade)

@@ -5,6 +5,8 @@ import { requirePermission, type AuthenticatedPrincipal } from '@/lib/server/aut
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { allocateUniqueArchivePath, StreamingZipWriter } from '@/lib/server/streaming-zip'
 import { escapeCsvCell } from '@/lib/csv'
+import { generateReportPackage } from './report-packages'
+import { buildReportPackagePdfBuffer } from './report-package-renderers'
 
 export async function buildBulkDossierZip(input: {
   principal: AuthenticatedPrincipal
@@ -60,12 +62,30 @@ export async function buildBulkDossierZip(input: {
             .map(escapeCsvCell)
             .join(','),
         )
-        const entryName = allocateUniqueArchivePath(
-          ['students'],
+        const jsonEntry = allocateUniqueArchivePath(
+          ['students', 'json'],
           `${p.enrollmentNumber ?? p.userId}.json`,
           usedPaths,
         )
-        await writer.addBuffer(entryName, Buffer.from(JSON.stringify(p, null, 2), 'utf8'))
+        await writer.addBuffer(jsonEntry, Buffer.from(JSON.stringify(p, null, 2), 'utf8'))
+
+        try {
+          const pkg = await generateReportPackage(input.principal, {
+            packageKey: 'STUDENT_ACADEMIC_PORTFOLIO',
+            targetUserId: p.userId,
+            includeUnverified: true,
+            persistSnapshot: false,
+          })
+          const pdfBuf = await buildReportPackagePdfBuffer(pkg)
+          const pdfEntry = allocateUniqueArchivePath(
+            ['students', 'pdf'],
+            `${p.enrollmentNumber ?? p.userId}-dossier.pdf`,
+            usedPaths,
+          )
+          await writer.addBuffer(pdfEntry, pdfBuf)
+        } catch {
+          // Keep JSON + CSV export resilient if PDF rendering fails for an individual record
+        }
         exportedCount += 1
       }
       await writer.addBuffer('students-summary.csv', Buffer.from(csvLines.join('\n'), 'utf8'))
@@ -104,12 +124,30 @@ export async function buildBulkDossierZip(input: {
             .map(escapeCsvCell)
             .join(','),
         )
-        const entryName = allocateUniqueArchivePath(
-          ['faculty'],
+        const jsonEntry = allocateUniqueArchivePath(
+          ['faculty', 'json'],
           `${p.employeeId ?? p.userId}.json`,
           usedPaths,
         )
-        await writer.addBuffer(entryName, Buffer.from(JSON.stringify(p, null, 2), 'utf8'))
+        await writer.addBuffer(jsonEntry, Buffer.from(JSON.stringify(p, null, 2), 'utf8'))
+
+        try {
+          const pkg = await generateReportPackage(input.principal, {
+            packageKey: 'FACULTY_ACADEMIC_PORTFOLIO',
+            targetUserId: p.userId,
+            includeUnverified: true,
+            persistSnapshot: false,
+          })
+          const pdfBuf = await buildReportPackagePdfBuffer(pkg)
+          const pdfEntry = allocateUniqueArchivePath(
+            ['faculty', 'pdf'],
+            `${p.employeeId ?? p.userId}-dossier.pdf`,
+            usedPaths,
+          )
+          await writer.addBuffer(pdfEntry, pdfBuf)
+        } catch {
+          // Keep JSON + CSV export resilient if PDF rendering fails for an individual record
+        }
         exportedCount += 1
       }
       await writer.addBuffer('faculty-summary.csv', Buffer.from(csvLines.join('\n'), 'utf8'))

@@ -453,6 +453,19 @@ export function ReportPackagesCenter({
                     <dd className="text-slate-900">{previewPkg.evidencePaths.length} authorized document(s)</dd>
                   </div>
                 </dl>
+                {previewPkg.metadata.truncationWarnings && previewPkg.metadata.truncationWarnings.length > 0 && (
+                  <div
+                    role="status"
+                    className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                  >
+                    <p className="font-semibold">Truncation &amp; Row-Cap Disclosure</p>
+                    <ul className="mt-1 list-disc pl-4">
+                      {previewPkg.metadata.truncationWarnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-5">

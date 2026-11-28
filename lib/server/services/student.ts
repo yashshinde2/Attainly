@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { prisma } from '@/lib/server/db'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
+import { getInstitutionConfigOrDefault } from './institution-config'
+import { resolveGradingPolicy, validateGradeValue } from '@/lib/grading-policy'
 
 const documentRepository = new PrismaDocumentRepository()
 
@@ -669,10 +671,12 @@ export async function deleteOwnStudentSkill<TSkill>(input: {
 
 // ---------------- Semester Records (Academic Performance) ----------------
 const semesterInput = z.object({
-  semesterNumber: z.coerce.number().int().min(1).max(8),
-  sgpa: z.coerce.number().min(0, 'SGPA must be between 0 and 10').max(10, 'SGPA must be between 0 and 10'),
-  cgpaAtSemester: z.coerce.number().min(0, 'CGPA must be between 0 and 10').max(10, 'CGPA must be between 0 and 10'),
+  semesterNumber: z.coerce.number().int().min(1).max(12),
+  sgpa: z.coerce.number().min(0, 'SGPA must be 0 or higher').max(100, 'SGPA exceeds maximum'),
+  cgpaAtSemester: z.coerce.number().min(0, 'CGPA must be 0 or higher').max(100, 'CGPA exceeds maximum'),
   backlogCount: z.coerce.number().int().min(0).max(50).nullable().optional(),
+  gradingScaleType: z.string().optional(),
+  gradingScaleMax: z.number().optional(),
 })
 
 export type StudentSemesterInput = z.infer<typeof semesterInput>
@@ -701,27 +705,54 @@ export async function addOwnStudentSemester<TSemester>(input: {
   data: unknown
 }): Promise<TSemester> {
   checkPerm(input.principal, 'student_semester:create_own', 'student_profile:edit_own')
-  const data = semesterInput.parse(input.data)
+  const parsed = semesterInput.parse(input.data)
+  const config = await getInstitutionConfigOrDefault(input.principal.institutionId)
+  const policy = resolveGradingPolicy(config)
+  validateGradeValue(parsed.sgpa, 'SGPA', policy)
+  validateGradeValue(parsed.cgpaAtSemester, 'CGPA', policy)
   return input.repository.createByUser({
     institutionId: input.principal.institutionId,
     userId: input.principal.userId,
-    data,
+    data: {
+      ...parsed,
+      gradingScaleType: policy.scaleType,
+      gradingScaleMax: policy.scaleMax,
+    },
   })
 }
 
-export async function updateOwnStudentSemester<TSemester>(input: {
+export async function updateOwnStudentSemester<
+  TSemester extends { id?: string; gradingScaleType?: string | null; gradingScaleMax?: number | null },
+>(input: {
   principal: AuthenticatedPrincipal
   repository: StudentSemesterRepository<TSemester>
   id: string
   data: unknown
 }): Promise<TSemester> {
   checkPerm(input.principal, 'student_semester:edit_own', 'student_profile:edit_own')
-  const data = semesterInput.parse(input.data)
+  const parsed = semesterInput.parse(input.data)
+  const existingRows = await input.repository.listByUser({
+    institutionId: input.principal.institutionId,
+    userId: input.principal.userId,
+  })
+  const existing = existingRows.find((r) => r.id === input.id)
+  const policy = existing?.gradingScaleType
+    ? resolveGradingPolicy({
+        gradingScaleType: existing.gradingScaleType,
+        gradingScaleMax: existing.gradingScaleMax,
+      })
+    : resolveGradingPolicy(await getInstitutionConfigOrDefault(input.principal.institutionId))
+  validateGradeValue(parsed.sgpa, 'SGPA', policy)
+  validateGradeValue(parsed.cgpaAtSemester, 'CGPA', policy)
   return input.repository.updateByUser({
     institutionId: input.principal.institutionId,
     userId: input.principal.userId,
     id: input.id,
-    data,
+    data: {
+      ...parsed,
+      gradingScaleType: policy.scaleType,
+      gradingScaleMax: policy.scaleMax,
+    },
   })
 }
 
