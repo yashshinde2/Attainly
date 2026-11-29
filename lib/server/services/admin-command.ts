@@ -433,45 +433,91 @@ export async function listAdminStudentsDirectory(input: {
         ? { admissionYear: input.sortDir ?? 'desc' }
         : { user: { firstName: input.sortDir ?? 'asc' } }
 
-  const rows = await prisma.studentProfile.findMany({
-    where,
-    orderBy,
-    select: {
-      phone: true,
-      enrollmentNumber: true,
-      departmentId: true,
-      admissionYear: true,
-      currentSemester: true,
-      academicStatus: true,
-      department: { select: { name: true } },
-      course: { select: { name: true } },
-      graduateOutcome: { select: { outcomeType: true } },
-      user: {
+  const rows = await (input.completenessBand
+    ? prisma.studentProfile.findMany({
+        where,
+        orderBy,
         select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          email: true,
-          isActive: true,
-          _count: { select: { eventEntries: true } },
+          phone: true,
+          enrollmentNumber: true,
+          departmentId: true,
+          admissionYear: true,
+          currentSemester: true,
+          academicStatus: true,
+          department: { select: { name: true } },
+          course: { select: { name: true } },
+          graduateOutcome: { select: { outcomeType: true } },
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              isActive: true,
+              _count: { select: { eventEntries: true } },
+            },
+          },
+          _count: {
+            select: {
+              education: true,
+              semesterRecords: true,
+              achievements: true,
+              certifications: true,
+              researchPapers: true,
+              patents: true,
+              projects: true,
+              internships: true,
+              skills: true,
+              placementOffers: true,
+            },
+          },
         },
-      },
-      _count: {
+      })
+    : prisma.studentProfile.findMany({
+        where,
+        orderBy,
+        skip: (page - 1) * pageSize,
+        take: pageSize,
         select: {
-          education: true,
-          semesterRecords: true,
-          achievements: true,
-          certifications: true,
-          researchPapers: true,
-          patents: true,
-          projects: true,
-          internships: true,
-          skills: true,
-          placementOffers: true,
+          phone: true,
+          enrollmentNumber: true,
+          departmentId: true,
+          admissionYear: true,
+          currentSemester: true,
+          academicStatus: true,
+          department: { select: { name: true } },
+          course: { select: { name: true } },
+          graduateOutcome: { select: { outcomeType: true } },
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              isActive: true,
+              _count: { select: { eventEntries: true } },
+            },
+          },
+          _count: {
+            select: {
+              education: true,
+              semesterRecords: true,
+              achievements: true,
+              certifications: true,
+              researchPapers: true,
+              patents: true,
+              projects: true,
+              internships: true,
+              skills: true,
+              placementOffers: true,
+            },
+          },
         },
-      },
-    },
-  })
+      }))
+
+  const sqlTotalCount = input.completenessBand
+    ? null
+    : await prisma.studentProfile.count({ where })
 
   let mapped: StudentDirectoryItem[] = rows.map((r) => {
     const comp = calculateStudentCompleteness({
@@ -511,6 +557,10 @@ export async function listAdminStudentsDirectory(input: {
     mapped = mapped.filter((m) => m.completenessPercentage >= 50 && m.completenessPercentage <= 80)
   } else if (input.completenessBand === 'above80') {
     mapped = mapped.filter((m) => m.completenessPercentage > 80)
+  }
+
+  if (sqlTotalCount !== null) {
+    return { items: mapped, total: sqlTotalCount, page, pageSize }
   }
 
   const total = mapped.length

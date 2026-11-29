@@ -32,7 +32,10 @@ import {
   previewImportRollback,
   snapshotTargetRecord,
 } from './import-rollback'
-import { resolveHistoricalStudentAttribution } from './lifecycle'
+import {
+  resolveHistoricalFacultyAttribution,
+  resolveHistoricalStudentAttribution,
+} from './lifecycle'
 
 const BATCH_SIZE = 250
 export const IMPORT_SYNC_ROW_THRESHOLD = 250
@@ -636,7 +639,12 @@ async function applySingleImportRow(input: {
     existing: { id: string; verificationStatus: string; version: number } | null,
     createFn: () => Promise<string>,
     updateFn: (id: string, version: number) => Promise<number>,
-  ): Promise<{ outcome: 'CREATED' | 'UPDATED' | 'SKIPPED'; targetModel: string; targetRecordId: string }> => {
+  ): Promise<{
+    outcome: 'CREATED' | 'UPDATED' | 'SKIPPED'
+    targetModel: string
+    targetRecordId: string
+    beforeSnapshot?: Record<string, unknown> | null
+  }> => {
     if (!existing) {
       const id = await createFn()
       if (trustedProvenance) {
@@ -664,6 +672,7 @@ async function applySingleImportRow(input: {
       throw new Error('Skipped/protected: existing VERIFIED record cannot be silently overwritten.')
     }
 
+    const beforeSnapshot = await snapshotTargetRecord(institutionId, modelName, existing.id)
     const updatedCount = await updateFn(existing.id, existing.version)
     if (updatedCount === 0) {
       throw new Error('Optimistic concurrency conflict: record was modified during import.')
@@ -678,7 +687,7 @@ async function applySingleImportRow(input: {
         comment: 'Updated via bulk import',
       },
     })
-    return { outcome: 'UPDATED', targetModel: modelName, targetRecordId: existing.id }
+    return { outcome: 'UPDATED', targetModel: modelName, targetRecordId: existing.id, beforeSnapshot }
   }
 
   switch (importType) {
@@ -704,6 +713,7 @@ async function applySingleImportRow(input: {
         if (conflictMode === 'CREATE_ONLY') {
           throw new Error(`Student "${enrollmentNumber}" already exists.`)
         }
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'StudentProfile', existing.id)
         await prisma.$transaction(async (tx) => {
           await tx.user.update({
             where: { institutionId_id: { institutionId, id: existing.userId } },
@@ -727,7 +737,7 @@ async function applySingleImportRow(input: {
             },
           })
         })
-        return { outcome: 'UPDATED', targetModel: 'StudentProfile', targetRecordId: existing.id }
+        return { outcome: 'UPDATED', targetModel: 'StudentProfile', targetRecordId: existing.id, beforeSnapshot }
       }
 
       const studentRoleId = ctx.roleIdByKey.get('STUDENT')
@@ -790,6 +800,7 @@ async function applySingleImportRow(input: {
         if (conflictMode === 'CREATE_ONLY') {
           throw new Error(`Faculty "${employeeId}" already exists.`)
         }
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'FacultyProfile', existing.id)
         await prisma.$transaction(async (tx) => {
           await tx.user.update({
             where: { institutionId_id: { institutionId, id: existing.userId } },
@@ -813,7 +824,7 @@ async function applySingleImportRow(input: {
             },
           })
         })
-        return { outcome: 'UPDATED', targetModel: 'FacultyProfile', targetRecordId: existing.id }
+        return { outcome: 'UPDATED', targetModel: 'FacultyProfile', targetRecordId: existing.id, beforeSnapshot }
       }
 
       const facultyRoleId = ctx.roleIdByKey.get('FACULTY')
@@ -874,6 +885,7 @@ async function applySingleImportRow(input: {
       if (existing) {
         if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'StudentEducation', targetRecordId: existing.id }
         if (conflictMode === 'CREATE_ONLY') throw new Error('Student education record already exists.')
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'StudentEducation', existing.id)
         await prisma.studentEducation.update({
           where: { institutionId_id: { institutionId, id: existing.id } },
           data: {
@@ -883,7 +895,7 @@ async function applySingleImportRow(input: {
             startYear: (norm.startYear as number | null) ?? null,
           },
         })
-        return { outcome: 'UPDATED', targetModel: 'StudentEducation', targetRecordId: existing.id }
+        return { outcome: 'UPDATED', targetModel: 'StudentEducation', targetRecordId: existing.id, beforeSnapshot }
       }
       const created = await prisma.studentEducation.create({
         data: {
@@ -1014,6 +1026,14 @@ async function applySingleImportRow(input: {
 
     case 'CERTIFICATION': {
       const student = resolveStudentOrThrow(ctx, String(norm.enrollmentNumber))
+      const issuedAt = norm.issuedAt ? new Date(String(norm.issuedAt)) : null
+      const attr = await resolveHistoricalStudentAttribution({
+        institutionId,
+        studentProfileId: student.id,
+        activityDate: issuedAt,
+        fallbackDepartmentId: student.departmentId,
+        fallbackCourseId: null,
+      })
       const existing = await prisma.studentCertification.findFirst({
         where: {
           institutionId,
@@ -1030,6 +1050,8 @@ async function applySingleImportRow(input: {
             data: {
               institutionId,
               studentProfileId: student.id,
+              departmentId: attr.departmentId,
+              courseId: attr.courseId,
               name: String(norm.name),
               issuer: (norm.issuer as string | null) ?? null,
               credentialId: (norm.credentialId as string | null) ?? null,
@@ -1074,6 +1096,7 @@ async function applySingleImportRow(input: {
         if (existing) {
           if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'StudentProject', targetRecordId: existing.id }
           if (conflictMode === 'CREATE_ONLY') throw new Error('Project already exists.')
+          const beforeSnapshot = await snapshotTargetRecord(institutionId, 'StudentProject', existing.id)
           await prisma.studentProject.update({
             where: { institutionId_id: { institutionId, id: existing.id } },
             data: {
@@ -1084,7 +1107,7 @@ async function applySingleImportRow(input: {
               endDate,
             },
           })
-          return { outcome: 'UPDATED', targetModel: 'StudentProject', targetRecordId: existing.id }
+          return { outcome: 'UPDATED', targetModel: 'StudentProject', targetRecordId: existing.id, beforeSnapshot }
         }
         const created = await prisma.studentProject.create({
           data: {
@@ -1246,11 +1269,12 @@ async function applySingleImportRow(input: {
       if (existing) {
         if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'FacultyEducation', targetRecordId: existing.id }
         if (conflictMode === 'CREATE_ONLY') throw new Error('Faculty qualification already exists.')
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'FacultyEducation', existing.id)
         await prisma.facultyEducation.update({
           where: { institutionId_id: { institutionId, id: existing.id } },
           data: { fieldOfStudy: (norm.fieldOfStudy as string | null) ?? null },
         })
-        return { outcome: 'UPDATED', targetModel: 'FacultyEducation', targetRecordId: existing.id }
+        return { outcome: 'UPDATED', targetModel: 'FacultyEducation', targetRecordId: existing.id, beforeSnapshot }
       }
       const created = await prisma.facultyEducation.create({
         data: {
@@ -1283,11 +1307,12 @@ async function applySingleImportRow(input: {
       if (existing) {
         if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'FacultyExperience', targetRecordId: existing.id }
         if (conflictMode === 'CREATE_ONLY') throw new Error('Faculty experience already exists.')
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'FacultyExperience', existing.id)
         await prisma.facultyExperience.update({
           where: { institutionId_id: { institutionId, id: existing.id } },
           data: { endDate, description: (norm.description as string | null) ?? null },
         })
-        return { outcome: 'UPDATED', targetModel: 'FacultyExperience', targetRecordId: existing.id }
+        return { outcome: 'UPDATED', targetModel: 'FacultyExperience', targetRecordId: existing.id, beforeSnapshot }
       }
       const created = await prisma.facultyExperience.create({
         data: {
@@ -1308,6 +1333,12 @@ async function applySingleImportRow(input: {
       const faculty = resolveFacultyOrThrow(ctx, String(norm.employeeId))
       const startDate = new Date(String(norm.startDate))
       const endDate = new Date(String(norm.endDate))
+      const attr = await resolveHistoricalFacultyAttribution({
+        institutionId,
+        facultyProfileId: faculty.id,
+        activityDate: startDate,
+        fallbackDepartmentId: faculty.departmentId,
+      })
       const existing = await prisma.facultyDevelopmentProgram.findFirst({
         where: {
           institutionId,
@@ -1326,6 +1357,7 @@ async function applySingleImportRow(input: {
             data: {
               institutionId,
               facultyProfileId: faculty.id,
+              departmentId: attr.departmentId,
               programType: String(norm.programType),
               title: String(norm.title),
               organizer: String(norm.organizer),
@@ -1430,6 +1462,7 @@ async function applySingleImportRow(input: {
       if (existingPub.verificationStatus === 'VERIFIED') {
         throw new Error('Skipped/protected: existing VERIFIED publication cannot be silently overwritten.')
       }
+      const beforeSnapshot = await snapshotTargetRecord(institutionId, 'CANONICAL_PUBLICATION', existingPub.id)
       const res = await prisma.canonicalPublication.updateMany({
         where: { institutionId, id: existingPub.id, version: existingPub.version },
         data: {
@@ -1440,7 +1473,7 @@ async function applySingleImportRow(input: {
         },
       })
       if (res.count === 0) throw new Error('Concurrency conflict updating publication.')
-      return { outcome: 'UPDATED', targetModel: 'CANONICAL_PUBLICATION', targetRecordId: existingPub.id }
+      return { outcome: 'UPDATED', targetModel: 'CANONICAL_PUBLICATION', targetRecordId: existingPub.id, beforeSnapshot }
     }
 
     case 'PATENT': {
@@ -1631,6 +1664,7 @@ async function applySingleImportRow(input: {
       if (existing) {
         if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id }
         if (conflictMode === 'CREATE_ONLY') throw new Error('Teaching load entry already exists.')
+        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'FacultyTeachingLoad', existing.id)
         await prisma.facultyTeachingLoad.update({
           where: { institutionId_id: { institutionId, id: existing.id } },
           data: {
@@ -1639,7 +1673,7 @@ async function applySingleImportRow(input: {
             studentCount: (norm.studentCount as number | null) ?? null,
           },
         })
-        return { outcome: 'UPDATED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id }
+        return { outcome: 'UPDATED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id, beforeSnapshot }
       }
       const created = await prisma.facultyTeachingLoad.create({
         data: {

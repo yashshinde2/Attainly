@@ -1001,6 +1001,8 @@ model Document {
   entityId           String?
   version            Int         @default(1)
   parentDocumentId   String?
+  scanStatus         String      @default("NOT_SCANNED")
+  scannedAt          DateTime?
   createdAt          DateTime    @default(now())
   institution      Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   owner            User        @relation(fields: [institutionId, ownerUserId], references: [institutionId, id], onDelete: Cascade)
@@ -1434,6 +1436,13 @@ model AdminReminderRule {
 
   @@id([institutionId, id])
   @@index([institutionId, isActive])
+}
+
+model RateLimitBucket {
+  key       String   @id
+  count     Int      @default(1)
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
 }
 
 model InstitutionConfig {

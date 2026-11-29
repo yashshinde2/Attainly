@@ -2,6 +2,7 @@ import 'server-only'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
 import { calculateFacultyCompleteness, type CompletenessResult } from '@/lib/completeness'
+import { getExpiringCredentialsForFaculty } from './document-intelligence'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
 import {
@@ -445,6 +446,28 @@ export async function getFacultyNotifications(principal: AuthenticatedPrincipal)
         timestamp: new Date().toISOString(),
       })
     }
+  }
+
+  const expiry = await getExpiringCredentialsForFaculty({ institutionId, userId })
+  for (const exp of expiry.expired) {
+    items.push({
+      id: `fac-expired-${exp.id}`,
+      severity: 'action_required',
+      title: `Expired credential: ${exp.name}`,
+      message: `Expired ${Math.abs(exp.daysRemaining)} day(s) ago (${exp.expiresAt.toISOString().slice(0, 10)}). Renew or upload updated evidence.`,
+      href: '/faculty/development',
+      timestamp: exp.expiresAt.toISOString(),
+    })
+  }
+  for (const soon of expiry.expiringSoon) {
+    items.push({
+      id: `fac-expiring-${soon.id}`,
+      severity: 'action_required',
+      title: `Credential expiring soon: ${soon.name}`,
+      message: `Expires in ${soon.daysRemaining} day(s) (${soon.expiresAt.toISOString().slice(0, 10)}).`,
+      href: '/faculty/development',
+      timestamp: new Date().toISOString(),
+    })
   }
 
   return items.sort((a, b) => b.timestamp.localeCompare(a.timestamp))

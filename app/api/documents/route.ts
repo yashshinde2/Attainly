@@ -151,6 +151,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'You do not have permission to access this document.' }, { status: 403 })
     }
 
+    if ((docRecord as { scanStatus?: string } | null)?.scanStatus === 'QUARANTINED') {
+      return NextResponse.json(
+        { error: 'This document is quarantined pending security review and cannot be downloaded.' },
+        { status: 403 },
+      )
+    }
+
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
       const localPath = resolveLocalBlobPath(pathname)
       try {

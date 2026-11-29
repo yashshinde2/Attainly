@@ -2,6 +2,7 @@ import 'server-only'
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
+import { logOperationalEvent } from '@/lib/server/logger'
 
 export type StudentTransitionType =
   | 'SEMESTER_ADVANCE'
@@ -61,26 +62,40 @@ export async function resolveHistoricalStudentAttribution(input: {
   activityDate: Date | null | undefined
   fallbackDepartmentId: string | null
   fallbackCourseId: string | null
-}): Promise<{ departmentId: string | null; courseId: string | null }> {
+}): Promise<{ departmentId: string | null; courseId: string | null; ambiguous: boolean }> {
   if (!input.activityDate) {
-    return { departmentId: input.fallbackDepartmentId, courseId: input.fallbackCourseId }
+    return { departmentId: input.fallbackDepartmentId, courseId: input.fallbackCourseId, ambiguous: false }
   }
-  const laterTransfer = await prisma.studentLifecycleEvent.findFirst({
+  const transfers = await prisma.studentLifecycleEvent.findMany({
     where: {
       institutionId: input.institutionId,
       studentProfileId: input.studentProfileId,
       eventType: 'DEPARTMENT_TRANSFER',
-      effectiveDate: { gt: input.activityDate },
     },
     orderBy: { effectiveDate: 'asc' },
-    select: { fromDepartmentId: true, fromCourseId: true },
+    select: { effectiveDate: true, fromDepartmentId: true, fromCourseId: true },
   })
+  const AMBIGUITY_WINDOW_MS = 24 * 60 * 60 * 1000
+  const actMs = input.activityDate.getTime()
+  const nearTransfer = transfers.some((t) => Math.abs(t.effectiveDate.getTime() - actMs) <= AMBIGUITY_WINDOW_MS)
+  const laterTransfer = transfers.find((t) => t.effectiveDate > input.activityDate!)
+
+  if (nearTransfer) {
+    logOperationalEvent('warn', 'attribution.ambiguous', {
+      scope: 'STUDENT',
+      institutionId: input.institutionId,
+      profileId: input.studentProfileId,
+      activityDate: input.activityDate.toISOString(),
+    })
+  }
+
   if (!laterTransfer) {
-    return { departmentId: input.fallbackDepartmentId, courseId: input.fallbackCourseId }
+    return { departmentId: input.fallbackDepartmentId, courseId: input.fallbackCourseId, ambiguous: nearTransfer }
   }
   return {
     departmentId: laterTransfer.fromDepartmentId ?? input.fallbackDepartmentId,
     courseId: laterTransfer.fromCourseId ?? input.fallbackCourseId,
+    ambiguous: nearTransfer,
   }
 }
 
@@ -89,25 +104,39 @@ export async function resolveHistoricalFacultyAttribution(input: {
   facultyProfileId: string
   activityDate: Date | null | undefined
   fallbackDepartmentId: string | null
-}): Promise<{ departmentId: string | null }> {
+}): Promise<{ departmentId: string | null; ambiguous: boolean }> {
   if (!input.activityDate) {
-    return { departmentId: input.fallbackDepartmentId }
+    return { departmentId: input.fallbackDepartmentId, ambiguous: false }
   }
-  const laterTransfer = await prisma.facultyLifecycleEvent.findFirst({
+  const transfers = await prisma.facultyLifecycleEvent.findMany({
     where: {
       institutionId: input.institutionId,
       facultyProfileId: input.facultyProfileId,
       eventType: 'DEPARTMENT_TRANSFER',
-      effectiveDate: { gt: input.activityDate },
     },
     orderBy: { effectiveDate: 'asc' },
-    select: { fromDepartmentId: true },
+    select: { effectiveDate: true, fromDepartmentId: true },
   })
+  const AMBIGUITY_WINDOW_MS = 24 * 60 * 60 * 1000
+  const actMs = input.activityDate.getTime()
+  const nearTransfer = transfers.some((t) => Math.abs(t.effectiveDate.getTime() - actMs) <= AMBIGUITY_WINDOW_MS)
+  const laterTransfer = transfers.find((t) => t.effectiveDate > input.activityDate!)
+
+  if (nearTransfer) {
+    logOperationalEvent('warn', 'attribution.ambiguous', {
+      scope: 'FACULTY',
+      institutionId: input.institutionId,
+      profileId: input.facultyProfileId,
+      activityDate: input.activityDate.toISOString(),
+    })
+  }
+
   if (!laterTransfer) {
-    return { departmentId: input.fallbackDepartmentId }
+    return { departmentId: input.fallbackDepartmentId, ambiguous: nearTransfer }
   }
   return {
     departmentId: laterTransfer.fromDepartmentId ?? input.fallbackDepartmentId,
+    ambiguous: nearTransfer,
   }
 }
 

@@ -1,7 +1,7 @@
 import 'server-only'
 import { compare } from 'bcryptjs'
 import { prisma } from '@/lib/server/db'
-import { checkRateLimit, resetRateLimit } from '@/lib/server/rate-limit'
+import { checkSharedRateLimit, resetSharedRateLimit } from '@/lib/server/rate-limit'
 import { logOperationalEvent } from '@/lib/server/logger'
 import type { AuthenticatedAccount, CredentialAuthenticator } from '../auth-options'
 
@@ -12,7 +12,7 @@ export class PrismaCredentialAuthenticator implements CredentialAuthenticator {
   async authenticate(email: string, password: string): Promise<AuthenticatedAccount | null> {
     const normalizedEmail = email.trim().toLowerCase()
     const rateKey = `login:${normalizedEmail}`
-    const rate = checkRateLimit(rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS)
+    const rate = await checkSharedRateLimit(rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS)
     if (!rate.allowed) {
       logOperationalEvent('warn', 'auth.rate_limited', { retryAfterSeconds: rate.retryAfterSeconds })
       return null
@@ -34,7 +34,7 @@ export class PrismaCredentialAuthenticator implements CredentialAuthenticator {
     const user = matches[0]
     if (!user.passwordHash || !(await compare(password, user.passwordHash))) return null
 
-    resetRateLimit(rateKey)
+    await resetSharedRateLimit(rateKey)
     return {
       userId: user.id,
       email: user.email,

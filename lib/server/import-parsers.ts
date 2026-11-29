@@ -93,10 +93,48 @@ export async function parseSpreadsheetBuffer(
     throw new Error('Macro-enabled .xlsm files are blocked for security. Upload a standard .xlsx or .csv file.')
   }
 
-  if (lower.endsWith('.xlsx')) {
-    if (buffer.byteLength < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
-      throw new Error('Invalid XLSX archive signature.')
+const MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024 // 50 MB
+const MAX_XLSX_EXPANSION_RATIO = 25
+
+function assertSafeXlsxDecompressionBounds(buffer: Buffer): void {
+  if (buffer.byteLength < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+    throw new Error('Invalid XLSX archive signature.')
+  }
+  // Scan PKZIP central directory file headers (0x02014b50) for declared uncompressed sizes
+  let totalUncompressed = 0
+  let entryCount = 0
+  for (let i = 0; i <= buffer.byteLength - 46; i += 1) {
+    if (
+      buffer[i] === 0x50 &&
+      buffer[i + 1] === 0x4b &&
+      buffer[i + 2] === 0x01 &&
+      buffer[i + 3] === 0x02
+    ) {
+      const uncompressedSize = buffer.readUInt32LE(i + 24)
+      const fileNameLen = buffer.readUInt16LE(i + 28)
+      const extraLen = buffer.readUInt16LE(i + 30)
+      const commentLen = buffer.readUInt16LE(i + 32)
+      totalUncompressed += uncompressedSize
+      entryCount += 1
+      if (totalUncompressed > MAX_XLSX_UNCOMPRESSED_BYTES) {
+        throw new Error('XLSX uncompressed content exceeds 50 MB safety limit.')
+      }
+      if (entryCount > 250) {
+        throw new Error('XLSX archive contains too many internal entries.')
+      }
+      i += 45 + fileNameLen + extraLen + commentLen
     }
+  }
+  if (
+    buffer.byteLength > 1024 &&
+    totalUncompressed > buffer.byteLength * MAX_XLSX_EXPANSION_RATIO
+  ) {
+    throw new Error('XLSX compression ratio exceeds safe decompression limit.')
+  }
+}
+
+  if (lower.endsWith('.xlsx')) {
+    assertSafeXlsxDecompressionBounds(buffer)
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer)
     const sheet = workbook.worksheets.find((ws) => ws.name !== 'Instructions') ?? workbook.worksheets[0]
