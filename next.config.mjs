@@ -1,21 +1,27 @@
-import withPWAInit from '@ducanh2912/next-pwa'
+import withPWAInit, { runtimeCaching as defaultRuntimeCaching } from '@ducanh2912/next-pwa'
 
 const withPWA = withPWAInit({
   dest: 'public',
   disable: process.env.NODE_ENV !== 'production',
   fallbacks: { document: '/offline.html' },
-  // Never cache authenticated institutional portals or API responses offline
-  runtimeCaching: [
-    {
-      urlPattern: ({ url }) =>
-        url.pathname.startsWith('/admin') ||
-        url.pathname.startsWith('/student') ||
-        url.pathname.startsWith('/faculty') ||
-        url.pathname.startsWith('/api') ||
-        url.pathname.startsWith('/change-password'),
-      handler: 'NetworkOnly',
-    },
-  ],
+  // Never cache authenticated institutional portals, private documents, or API responses offline
+  workboxOptions: {
+    skipWaiting: true,
+    clientsClaim: true,
+    cleanupOutdatedCaches: true,
+    runtimeCaching: [
+      {
+        urlPattern: ({ url }) =>
+          url.pathname.startsWith('/admin') ||
+          url.pathname.startsWith('/student') ||
+          url.pathname.startsWith('/faculty') ||
+          url.pathname.startsWith('/api') ||
+          url.pathname.startsWith('/change-password'),
+        handler: 'NetworkOnly',
+      },
+      ...defaultRuntimeCaching,
+    ],
+  },
 })
 
 /** @type {import('next').NextConfig} */

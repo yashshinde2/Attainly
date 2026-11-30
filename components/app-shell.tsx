@@ -36,7 +36,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react'
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import {
   PORTAL_META,
@@ -110,6 +110,9 @@ export function AppShell({
   const [globalSearch, setGlobalSearch] = useState('')
   const [searchResults, setSearchResults] = useState<Array<{ id: string; category: string; title: string; subtitle: string; href: string }>>([])
   const [searchOpen, setSearchOpen] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null)
+  const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
+  const wasMobileOpenRef = useRef(false)
   const pathname = usePathname()
   const router = useRouter()
   const meta = PORTAL_META[portal]
@@ -149,11 +152,18 @@ export function AppShell({
   }, [])
 
   useEffect(() => {
-    if (!mobileOpen) return
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prevOverflow
+    if (mobileOpen) {
+      wasMobileOpenRef.current = true
+      drawerCloseRef.current?.focus()
+      const prevOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      return () => {
+        document.body.style.overflow = prevOverflow
+      }
+    }
+    if (wasMobileOpenRef.current) {
+      wasMobileOpenRef.current = false
+      menuButtonRef.current?.focus()
     }
   }, [mobileOpen])
 
@@ -195,9 +205,10 @@ export function AppShell({
           </Link>
           {isMobileDrawer ? (
             <button
+              ref={drawerCloseRef}
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg p-1.5 text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-1.5 text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label="Close navigation"
             >
               <X size={18} />
@@ -326,10 +337,11 @@ export function AppShell({
         {/* Main Content Column */}
         <div className="flex min-w-0 flex-col">
           <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-card/85 px-4 backdrop-blur-md sm:px-7">
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <button
+                ref={menuButtonRef}
                 type="button"
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg p-2 text-muted-foreground hover:bg-muted lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg p-2 text-muted-foreground hover:bg-muted lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Toggle navigation"
                 aria-expanded={mobileOpen}
                 onClick={() => setMobileOpen(true)}
@@ -337,17 +349,17 @@ export function AppShell({
                 <Menu aria-hidden="true" size={19} />
               </button>
 
-              <nav aria-label="Breadcrumb" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+              <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground sm:flex">
                 {pathSegments.map((seg, idx) => {
                   const href = '/' + pathSegments.slice(0, idx + 1).join('/')
                   const isLast = idx === pathSegments.length - 1
                   return (
-                    <span key={href} className="inline-flex items-center gap-1.5">
-                      {idx > 0 && <span className="text-border">/</span>}
+                    <span key={href} className="inline-flex min-w-0 items-center gap-1.5">
+                      {idx > 0 && <span className="shrink-0 text-border">/</span>}
                       {isLast ? (
-                        <span className="font-semibold capitalize text-foreground">{seg.replace(/-/g, ' ')}</span>
+                        <span className="max-w-[130px] truncate font-semibold capitalize text-foreground md:max-w-[220px]">{seg.replace(/-/g, ' ')}</span>
                       ) : (
-                        <Link href={href} className="capitalize transition hover:text-foreground">
+                        <Link href={href} className="shrink-0 capitalize transition hover:text-foreground">
                           {seg.replace(/-/g, ' ')}
                         </Link>
                       )}
@@ -357,7 +369,7 @@ export function AppShell({
               </nav>
             </div>
 
-            <div className="ml-auto flex items-center gap-2.5">
+            <div className="ml-auto flex shrink-0 items-center gap-2.5">
               {academicYearLabel && (
                 <span className="hidden rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground xl:inline-flex">
                   AY {academicYearLabel}
@@ -402,7 +414,7 @@ export function AppShell({
                 href={meta.notificationsHref}
                 aria-label="Notifications"
                 title="Notifications"
-                className="flex size-8 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:min-w-0 sm:size-8"
               >
                 <Bell size={15} />
               </Link>
@@ -413,9 +425,10 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => setProfileMenuOpen((o) => !o)}
+                  aria-label="Account menu"
                   aria-expanded={profileMenuOpen}
                   aria-haspopup="menu"
-                  className="flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-left transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-left transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
                 >
                   <span className="flex size-7 items-center justify-center rounded-full bg-secondary text-[11px] font-bold text-secondary-foreground">
                     {initials}
@@ -443,7 +456,7 @@ export function AppShell({
                         href={`/${portal}`}
                         role="menuitem"
                         onClick={() => setProfileMenuOpen(false)}
-                        className="block rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                        className="flex min-h-11 items-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted sm:min-h-0"
                       >
                         Workspace Overview
                       </Link>
@@ -451,10 +464,10 @@ export function AppShell({
                         type="button"
                         role="menuitem"
                         onClick={() => {
-              clearAllAttainlyDrafts()
-              void signOut({ callbackUrl: '/login' })
-            }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-destructive hover:bg-destructive/10"
+                          clearAllAttainlyDrafts()
+                          void signOut({ callbackUrl: '/login' })
+                        }}
+                        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-destructive hover:bg-destructive/10 sm:min-h-0"
                       >
                         <LogOut size={13} />
                         Sign out
