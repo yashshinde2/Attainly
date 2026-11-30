@@ -7,7 +7,7 @@ import {
   processExportJob,
 } from '@/lib/server/services/export-jobs'
 
-export const maxDuration = 300
+export const maxDuration = 60
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET

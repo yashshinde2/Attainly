@@ -7,7 +7,7 @@ import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../generated/prisma/client'
 
-if (process.env.NODE_ENV === 'production') {
+if (process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production') {
   throw new Error('The Attainly demo seed is disabled in production.')
 }
 

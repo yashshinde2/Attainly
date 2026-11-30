@@ -6,7 +6,7 @@ import {
   processImportJob,
 } from '@/lib/server/services/import-center'
 
-export const maxDuration = 300
+export const maxDuration = 60
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["hnd1"],
+  "crons": [
+    {
+      "path": "/api/exports/worker",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/imports/worker",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/admin/reminders/run",
+      "schedule": "0 * * * *"
+    }
+  ]
+}
