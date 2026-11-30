@@ -3,7 +3,7 @@ import { AdminStudentDirectoryClient } from '@/components/admin/student-director
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
 import { listInstitutionCourses, listInstitutionDepartments } from '@/lib/server/services/department'
-import { listAdminStudentsDirectory } from '@/lib/server/services/admin-command'
+import { listAdminStudentsDirectory, resolveDepartmentScope } from '@/lib/server/services/admin-command'
 
 const departmentRepository = new PrismaDepartmentRepository()
 
@@ -16,6 +16,7 @@ export default async function AdminStudentsPage({
   const principal = await getCurrentPrincipal()
   const page = Math.max(1, Number(params.page) || 1)
 
+  const allowedDeptIds = await resolveDepartmentScope(principal)
   const [directory, departments, courses] = await Promise.all([
     listAdminStudentsDirectory({
       principal,
@@ -30,8 +31,17 @@ export default async function AdminStudentsPage({
       page,
       pageSize: 15,
     }),
-    listInstitutionDepartments({ principal, repository: departmentRepository }),
-    listInstitutionCourses({ principal, repository: departmentRepository }),
+    principal.permissions.includes('department:manage')
+      ? listInstitutionDepartments({ principal, repository: departmentRepository })
+      : departmentRepository
+          .listDepartments({ institutionId: principal.institutionId })
+          .then((ds) => (allowedDeptIds ? ds.filter((d) => allowedDeptIds.includes(d.id)) : ds)),
+    principal.permissions.includes('department:manage')
+      ? listInstitutionCourses({ principal, repository: departmentRepository })
+      : departmentRepository.listCourses({
+          institutionId: principal.institutionId,
+          departmentId: allowedDeptIds?.[0],
+        }),
   ])
 
   const cleanFilters: Record<string, string> = {}
