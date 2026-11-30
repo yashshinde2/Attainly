@@ -394,8 +394,8 @@ export function StudentOverviewDashboard({
       </div>
 
       {/* Recent Activity & Quick Document Access */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <section className="rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)] lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <section className="min-w-0 rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)] lg:col-span-2">
           <h3 className="text-sm font-semibold text-foreground">Recent Activity</h3>
           {recentActivity.length === 0 ? (
             <p className="mt-4 text-xs text-muted-foreground">No recent submissions yet.</p>
@@ -406,9 +406,9 @@ export function StudentOverviewDashboard({
                   key={act.id}
                   href={act.href}
                   prefetch={false}
-                  className="flex items-center justify-between gap-3 py-2.5 text-xs transition hover:bg-muted/30"
+                  className="flex min-w-0 items-center justify-between gap-3 py-2.5 text-xs transition hover:bg-muted/30"
                 >
-                  <div className="min-w-0 truncate">
+                  <div className="min-w-0 flex-1 truncate">
                     <span className="font-semibold text-foreground">{act.title}</span>
                     <span className="ml-2 text-muted-foreground">&bull; {act.type}</span>
                   </div>
@@ -419,7 +419,7 @@ export function StudentOverviewDashboard({
           )}
         </section>
 
-        <section className="flex flex-col justify-between rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)]">
+        <section className="flex min-w-0 flex-col justify-between rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)]">
           <div>
             <div className="flex items-center gap-2">
               <FolderOpen size={16} className="text-primary" />

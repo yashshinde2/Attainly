@@ -275,7 +275,7 @@ export function AdminVerificationCenterClient({
       <section className="rounded-2xl border border-border bg-card p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold">Centralized Verification Center</h2>
+            <h1 className="text-lg font-semibold">Centralized Verification Center</h1>
             <p className="text-xs text-muted-foreground">
               {items.length} pending {items.length === 1 ? 'claim' : 'claims'} &bull; Self-verification is blocked
             </p>

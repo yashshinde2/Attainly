@@ -94,6 +94,30 @@ export interface AppShellProps {
   children: ReactNode
 }
 
+const LEGACY_SENSITIVE_CACHES = [
+  'apis',
+  'pages',
+  'pages-rsc',
+  'pages-rsc-prefetch',
+  'next-data',
+  'static-data-assets',
+  'start-url',
+]
+
+async function purgeSensitiveRuntimeCaches() {
+  if (typeof window === 'undefined' || !('caches' in window)) return
+  try {
+    const keys = await window.caches.keys()
+    await Promise.all(
+      keys
+        .filter((k) => LEGACY_SENSITIVE_CACHES.includes(k))
+        .map((k) => window.caches.delete(k)),
+    )
+  } catch {
+    // Ignore CacheStorage errors in restricted browser contexts
+  }
+}
+
 export function AppShell({
   portal,
   navGroups,
@@ -113,6 +137,10 @@ export function AppShell({
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
   const wasMobileOpenRef = useRef(false)
+
+  useEffect(() => {
+    void purgeSensitiveRuntimeCaches()
+  }, [])
   const pathname = usePathname()
   const router = useRouter()
   const meta = PORTAL_META[portal]
@@ -294,8 +322,9 @@ export function AppShell({
           </Link>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               clearAllAttainlyDrafts()
+              await purgeSensitiveRuntimeCaches()
               void signOut({ callbackUrl: '/login' })
             }}
             title={isCompact ? 'Sign out' : undefined}
@@ -463,8 +492,9 @@ export function AppShell({
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={() => {
+                        onClick={async () => {
                           clearAllAttainlyDrafts()
+                          await purgeSensitiveRuntimeCaches()
                           void signOut({ callbackUrl: '/login' })
                         }}
                         className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-destructive hover:bg-destructive/10 sm:min-h-0"

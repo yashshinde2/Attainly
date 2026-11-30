@@ -83,7 +83,7 @@ export function AdminStudentDossierView({
           <Link href="/admin/students" className="text-xs font-medium text-indigo-600 hover:underline">
             &larr; Back to Student Directory
           </Link>
-          <h2 className="mt-2 text-2xl font-bold">{studentName}</h2>
+          <h1 className="mt-2 text-2xl font-bold">{studentName}</h1>
           <p className="text-xs text-muted-foreground">
             {profile.user.email} &bull; Enrollment: {profile.enrollmentNumber ?? 'Unassigned'} &bull;{' '}
             {profile.department?.name ?? 'No Department'} &bull; {profile.academicStatus}

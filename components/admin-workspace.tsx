@@ -195,7 +195,7 @@ export function DepartmentManagement({
     <section aria-labelledby="departments-heading" className="rounded-2xl border border-border bg-card p-5 sm:p-6">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="departments-heading" className="text-lg font-semibold">Academic Departments</h2>
+          <h1 id="departments-heading" className="text-lg font-semibold">Academic Departments</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Manage academic departments, HOD / coordinator assignments, and faculties across the institution.
           </p>
@@ -365,7 +365,7 @@ export function CoursesManagement({
     <section aria-labelledby="courses-heading" className="rounded-2xl border border-border bg-card p-5 sm:p-6">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="courses-heading" className="text-lg font-semibold">Academic Courses &amp; Programs</h2>
+          <h1 id="courses-heading" className="text-lg font-semibold">Academic Courses &amp; Programs</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Manage degree programs, curricula, and courses offered by departments.
           </p>
@@ -764,7 +764,7 @@ export function UserManagement({
     <section aria-labelledby="users-heading" className="rounded-2xl border border-border bg-card p-5 sm:p-6">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="users-heading" className="text-lg font-semibold">Institution Users</h2>
+          <h1 id="users-heading" className="text-lg font-semibold">Institution Users</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Provision and manage students, faculty, and administrative staff accounts.
           </p>
@@ -1188,7 +1188,7 @@ export function InstitutionSettingsManagement({
     <div className="space-y-8">
       {/* Institution Profile */}
       <section aria-labelledby="inst-profile-heading" className="rounded-2xl border border-border bg-card p-5 sm:p-6">
-        <h2 id="inst-profile-heading" className="text-lg font-semibold">Institution Profile</h2>
+        <h1 id="inst-profile-heading" className="text-lg font-semibold">Institution Profile</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Configure institutional identity, branding, and name.
         </p>

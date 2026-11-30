@@ -83,7 +83,7 @@ export function AdminFacultyPortfolioView({
           <Link href="/admin/faculty" className="text-xs font-medium text-indigo-600 hover:underline">
             &larr; Back to Faculty Directory
           </Link>
-          <h2 className="mt-2 text-2xl font-bold">{facultyName}</h2>
+          <h1 className="mt-2 text-2xl font-bold">{facultyName}</h1>
           <p className="text-xs text-muted-foreground">
             {profile.user.email} &bull; Employee ID: {profile.employeeId ?? 'Unassigned'} &bull;{' '}
             {profile.designation ?? 'No Designation'} &bull; {profile.department?.name ?? 'No Department'}
