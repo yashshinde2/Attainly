@@ -83,8 +83,8 @@ export function AdminCommandOverviewClient({
 
       {/* Command Filters */}
       <section className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-[var(--shadow-card)]">
-        <div className="flex flex-wrap gap-4">
-          <div>
+        <div className="flex w-full min-w-0 flex-wrap gap-4 sm:w-auto">
+          <div className="w-full min-w-0 sm:w-auto">
             <label htmlFor="cmd-dept" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Department Scope
             </label>
@@ -92,7 +92,7 @@ export function AdminCommandOverviewClient({
               id="cmd-dept"
               value={selectedDepartmentId ?? ''}
               onChange={(e) => applyFilter(e.target.value, selectedAcademicYear ?? '')}
-              className="mt-1 block rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+              className="mt-1 block w-full min-w-0 max-w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 sm:w-auto"
             >
               <option value="">All Departments</option>
               {departments.map((d) => (
@@ -103,7 +103,7 @@ export function AdminCommandOverviewClient({
             </select>
           </div>
 
-          <div>
+          <div className="w-full min-w-0 sm:w-auto">
             <label htmlFor="cmd-ay" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Academic Year
             </label>
@@ -111,7 +111,7 @@ export function AdminCommandOverviewClient({
               id="cmd-ay"
               value={selectedAcademicYear ?? ''}
               onChange={(e) => applyFilter(selectedDepartmentId ?? '', e.target.value)}
-              className="mt-1 block rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+              className="mt-1 block w-full min-w-0 max-w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 sm:w-auto"
             >
               <option value="">All Academic Years</option>
               {academicYears.map((ay) => (

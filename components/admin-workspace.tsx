@@ -370,11 +370,11 @@ export function CoursesManagement({
             Manage degree programs, curricula, and courses offered by departments.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto">
           <select
             value={filterDept}
             onChange={(e) => setFilterDept(e.target.value)}
-            className="rounded-xl border border-input bg-background px-3 py-1.5 text-xs text-foreground outline-none"
+            className="w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-1.5 text-xs text-foreground outline-none sm:w-auto"
           >
             <option value="">All Departments</option>
             {departments.map((d) => (
@@ -1232,13 +1232,13 @@ export function InstitutionSettingsManagement({
                   No Logo
                 </div>
               )}
-              <div className="space-y-1">
+              <div className="min-w-0 flex-1 space-y-1">
                 <input
                   type="file"
                   accept="image/*"
                   disabled={uploadingLogo}
                   onChange={handleLogoUpload}
-                  className="block text-xs text-muted-foreground file:mr-3 file:rounded-xl file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
+                  className="block w-full min-w-0 max-w-full text-xs text-muted-foreground file:mr-3 file:rounded-xl file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
                 />
                 <p className="text-[11px] text-muted-foreground">PNG, JPG, or SVG recommended</p>
                 {uploadingLogo && <p className="text-xs text-primary animate-pulse">Uploading logo…</p>}

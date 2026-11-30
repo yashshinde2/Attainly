@@ -141,11 +141,21 @@ export function AppShell({
       if (e.key === 'Escape') {
         setMobileOpen(false)
         setProfileMenuOpen(false)
+        setSearchOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [mobileOpen])
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -187,7 +197,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg p-1.5 text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label="Close navigation"
             >
               <X size={18} />
@@ -291,12 +301,12 @@ export function AppShell({
   return (
     <PortalShellContext.Provider value={true}>
       <div
-        className={`min-h-screen bg-background ${
+        className={`min-h-dvh w-full bg-background ${
           collapsed ? 'lg:grid lg:grid-cols-[72px_minmax(0,1fr)]' : 'lg:grid lg:grid-cols-[248px_minmax(0,1fr)]'
         }`}
       >
         {/* Desktop Persistent Sidebar */}
-        <aside className="hidden border-r border-sidebar-border bg-sidebar lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+        <aside className="hidden border-r border-sidebar-border bg-sidebar lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col">
           {renderNavContent(false)}
         </aside>
 
@@ -319,7 +329,7 @@ export function AppShell({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                className="rounded-lg p-2 text-muted-foreground hover:bg-muted lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg p-2 text-muted-foreground hover:bg-muted lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Toggle navigation"
                 aria-expanded={mobileOpen}
                 onClick={() => setMobileOpen(true)}
@@ -456,7 +466,7 @@ export function AppShell({
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-7 sm:py-8">
+          <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-5 sm:px-7 sm:py-8">
             {children}
           </main>
         </div>

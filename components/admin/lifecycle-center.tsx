@@ -311,8 +311,8 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
 
       {/* STUDENT LIFECYCLE TAB */}
       {tab === 'students' && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <section className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <section className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
             <h2 className="text-base font-semibold text-foreground">Configure Student Transition</h2>
             <div>
               <label htmlFor="stuTransitionType" className="text-xs font-semibold">Transition Action</label>
@@ -520,7 +520,7 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
             )}
           </section>
 
-          <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
+          <section className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold">Select Students ({filteredStudents.length})</h2>
               <div className="flex flex-wrap gap-2">
@@ -604,8 +604,8 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
 
       {/* FACULTY LIFECYCLE TAB */}
       {tab === 'faculty' && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <section className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <section className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
             <h2 className="text-base font-semibold text-foreground">Configure Faculty Transition</h2>
             <div>
               <label htmlFor="facTransitionType" className="text-xs font-semibold">Transition Action</label>
@@ -731,7 +731,7 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
             )}
           </section>
 
-          <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
+          <section className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold">Select Faculty ({filteredFaculties.length})</h2>
               <select
@@ -798,7 +798,7 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
       {/* ACADEMIC YEARS & BATCHES TAB */}
       {tab === 'academic-years' && (
         <div className="grid gap-6 md:grid-cols-2">
-          <section className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <section className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
             <h2 className="text-base font-semibold">Academic Years</h2>
             <div className="grid gap-2 sm:grid-cols-3">
               <input value={ayLabel} onChange={(e) => setAyLabel(e.target.value)} placeholder="2026-27" className="rounded-lg border border-input bg-background px-3 py-2 text-xs" />
@@ -846,7 +846,7 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
             </ul>
           </section>
 
-          <section className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <section className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
             <h2 className="text-base font-semibold">Student Batches</h2>
             <div className="grid gap-2 sm:grid-cols-3">
               <input value={batchName} onChange={(e) => setBatchName(e.target.value)} placeholder="2026-2030 CSE" className="rounded-lg border border-input bg-background px-3 py-2 text-xs" />

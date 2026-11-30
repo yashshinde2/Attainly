@@ -669,7 +669,70 @@ export function ImportCenter({
         {jobs.length === 0 ? (
           <p className="mt-4 text-xs text-muted-foreground">No bulk import jobs recorded yet.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+          <>
+            <div className="mt-4 flex flex-col gap-3 md:hidden">
+              {jobs.map((job) => (
+                <article key={job.id} className="rounded-xl border border-border bg-background p-3.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-foreground">
+                        {IMPORT_CATALOG[job.importType as ImportTypeKey]?.label ?? job.importType}
+                      </p>
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {job.fileName} ({job.fileFormat})
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        STATUS_BADGE[job.status] ?? STATUS_BADGE.QUEUED
+                      }`}
+                    >
+                      {job.status}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11px]">
+                    <span className="font-mono">
+                      <span className="text-emerald-600">{job.createdCount}</span> /{' '}
+                      <span className="text-sky-600">{job.updatedCount}</span> /{' '}
+                      <span className="text-muted-foreground">{job.skippedCount}</span> /{' '}
+                      <span className="text-destructive">{job.failedCount}</span>
+                    </span>
+                    <span className="text-muted-foreground">
+                      {new Date(job.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  {(job.failedCount > 0 ||
+                    ((job.status === 'COMPLETED' || job.status === 'PARTIALLY_FAILED') &&
+                      job.createdCount > 0)) && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-2.5">
+                      {job.failedCount > 0 && (
+                        <a
+                          href={`/api/imports/${job.id}/errors`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-muted"
+                        >
+                          <Download size={12} />
+                          <span>Errors</span>
+                        </a>
+                      )}
+                      {(job.status === 'COMPLETED' || job.status === 'PARTIALLY_FAILED') &&
+                        job.createdCount > 0 && (
+                          <button
+                            type="button"
+                            disabled={rollingBackId === job.id}
+                            onClick={() => handleRollback(job.id)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-destructive/30 px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
+                          >
+                            <RotateCcw size={12} />
+                            <span>Rollback</span>
+                          </button>
+                        )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+
+            <div className="mt-4 hidden overflow-x-auto rounded-xl border border-border md:block">
             <table className="w-full text-left text-xs">
               <thead className="bg-muted/60 text-muted-foreground">
                 <tr>
@@ -738,6 +801,7 @@ export function ImportCenter({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
     </div>
