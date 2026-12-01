@@ -18,6 +18,7 @@ export async function GET() {
         latencyMs,
         environment: envCheck.environment,
         missingEnvCount: envCheck.missing.length,
+        missingEnvKeys: envCheck.missing,
         timestamp: new Date().toISOString(),
       },
       { status: 200 },

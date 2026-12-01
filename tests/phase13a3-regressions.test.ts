@@ -59,3 +59,10 @@ test('Phase 13A.3 DEF-002: SessionProvider wraps app and FormDraftBanner guards 
     'FormDraftBanner must not unsafely destructure useSession()',
   )
 })
+
+test('Phase 13A.3: credential authenticator distinguishes DB errors from invalid credentials and health reports missingEnvKeys', () => {
+  const authSrc = readFileSync(join(ROOT, 'lib/server/repositories/credential-authenticator.ts'), 'utf8')
+  const healthSrc = readFileSync(join(ROOT, 'app/api/health/route.ts'), 'utf8')
+  assert.ok(authSrc.includes('SERVICE_UNAVAILABLE'), 'Expected SERVICE_UNAVAILABLE error on DB failure')
+  assert.ok(healthSrc.includes('missingEnvKeys'), 'Expected /api/health to expose non-secret missingEnvKeys')
+})

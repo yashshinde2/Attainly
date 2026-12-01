@@ -22,6 +22,7 @@ export function LoginForm() {
       if (!targetUrl) {
         const lower = email.toLowerCase()
         if (lower.includes('admin')) targetUrl = '/admin'
+        else if (lower.includes('coord')) targetUrl = '/admin/verifications'
         else if (lower.includes('faculty')) targetUrl = '/faculty'
         else targetUrl = '/student'
       }
@@ -34,16 +35,19 @@ export function LoginForm() {
       })
 
       if (!result || result.error) {
-        setError('Email or password was not recognized.')
+        setError(
+          result?.error === 'SERVICE_UNAVAILABLE'
+            ? 'Authentication service is temporarily busy. Please try again in a moment.'
+            : 'Email or password was not recognized.',
+        )
         setPending(false)
         setActiveRole(null)
         return
       }
 
-      // Use relative same-origin path so login works on localhost, 127.0.0.1, LAN IPs, and custom ports
-      // even when NEXTAUTH_URL is unset or differs from the browser origin.
+      // Use relative same-origin App Router navigation for fast, smooth transition without redundant double-render
       const safeTarget = targetUrl.startsWith('/') ? targetUrl : '/student'
-      window.location.assign(safeTarget)
+      router.replace(safeTarget)
     } catch {
       setError('Sign-in is temporarily unavailable. Please try again.')
       setPending(false)

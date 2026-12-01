@@ -12,29 +12,62 @@ export class PrismaCredentialAuthenticator implements CredentialAuthenticator {
   async authenticate(email: string, password: string): Promise<AuthenticatedAccount | null> {
     const normalizedEmail = email.trim().toLowerCase()
     const rateKey = `login:${normalizedEmail}`
-    const rate = await checkSharedRateLimit(rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS)
+
+    let rate: Awaited<ReturnType<typeof checkSharedRateLimit>>
+    let matches: Array<{
+      id: string
+      email: string
+      firstName: string
+      lastName: string
+      institutionId: string
+      roleId: string
+      passwordHash: string | null
+      mustChangePassword: boolean
+      role: { key: string; rolePermissions: Array<{ permission: { key: string } }> }
+    }>
+
+    try {
+      ;[rate, matches] = await Promise.all([
+        checkSharedRateLimit(rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS),
+        prisma.user.findMany({
+          where: { email: normalizedEmail, isActive: true },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            institutionId: true,
+            roleId: true,
+            passwordHash: true,
+            mustChangePassword: true,
+            role: {
+              select: {
+                key: true,
+                rolePermissions: { select: { permission: { select: { key: true } } } },
+              },
+            },
+          },
+          take: 2,
+        }),
+      ])
+    } catch (err) {
+      logOperationalEvent('error', 'auth.db_unavailable', {
+        code: (err as { code?: string } | null)?.code ?? 'UNKNOWN',
+      })
+      throw new Error('SERVICE_UNAVAILABLE')
+    }
+
     if (!rate.allowed) {
       logOperationalEvent('warn', 'auth.rate_limited', { retryAfterSeconds: rate.retryAfterSeconds })
       return null
     }
 
-    const matches = await prisma.user.findMany({
-      where: { email: normalizedEmail, isActive: true },
-      include: {
-        role: {
-          include: {
-            rolePermissions: { include: { permission: true } },
-          },
-        },
-      },
-      take: 2,
-    })
-
     if (matches.length !== 1) return null
     const user = matches[0]
     if (!user.passwordHash || !(await compare(password, user.passwordHash))) return null
 
-    await resetSharedRateLimit(rateKey)
+    // Reset rate limit asynchronously so successful sign-in does not wait an extra DB round-trip
+    void resetSharedRateLimit(rateKey).catch(() => {})
     return {
       userId: user.id,
       email: user.email,
