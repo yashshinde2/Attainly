@@ -20,12 +20,21 @@ test('Phase 13A.5-P0.2: resolvePgConnectionConfig enforces strict TLS on remote 
   assert.equal(localCfg.isLoopback, true)
   assert.equal(localCfg.ssl, undefined)
 
-  for (const mode of ['disable', 'allow', 'prefer', 'no-verify']) {
+  for (const mode of ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'no-verify']) {
     assert.throws(
       () => resolvePgConnectionConfig(`postgresql://postgres:pw@aws-1-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=${mode}`),
-      /forbidden for remote host/i,
+      /sslmode=verify-full/i,
     )
   }
+
+  assert.throws(
+    () =>
+      resolvePgConnectionConfig('postgresql://postgres@127.0.0.1:5432/postgres', {
+        ...process.env,
+        VERCEL: '1',
+      }),
+    /Loopback database host/i,
+  )
 
   const remoteCfg = resolvePgConnectionConfig(
     'postgresql://postgres:pw@aws-1-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=verify-full&sslrootcert=C:/fake/path.crt',

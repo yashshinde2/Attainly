@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ConnectionOptions } from 'node:tls'
 
-const INSECURE_SSL_MODES = new Set(['disable', 'allow', 'prefer', 'no-verify'])
 const SSL_QUERY_PARAMS = ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslcrl', 'uselibpqcompat']
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
@@ -70,6 +69,9 @@ export function resolvePgConnectionConfig(
   const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase() ?? null
 
   if (loopback) {
+    if (env.VERCEL === '1' || env.VERCEL_ENV === 'production') {
+      throw new Error(`Loopback database host "${hostname}" is forbidden in Vercel production runtime.`)
+    }
     return {
       connectionString: rawConnectionString,
       hostname,
@@ -79,9 +81,9 @@ export function resolvePgConnectionConfig(
     }
   }
 
-  if (sslMode && INSECURE_SSL_MODES.has(sslMode)) {
+  if (sslMode && sslMode !== 'verify-full') {
     throw new Error(
-      `Insecure PostgreSQL sslmode="${sslMode}" is forbidden for remote host "${hostname}". Use verified TLS (verify-full).`,
+      `Unsupported or insecure PostgreSQL sslmode="${sslMode}" for remote host "${hostname}". Only sslmode=verify-full is permitted.`,
     )
   }
 
