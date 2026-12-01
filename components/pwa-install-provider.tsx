@@ -77,6 +77,40 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
         .catch(() => {})
     }
 
+    // Purge legacy/obsolete private or auth entries from upgraded service worker caches
+    if ('caches' in window) {
+      void (async () => {
+        try {
+          const keys = await window.caches.keys()
+          for (const key of keys) {
+            if (key === 'apis' || key === 'pages') {
+              await window.caches.delete(key)
+              continue
+            }
+            if (key.includes('pages')) {
+              const cache = await window.caches.open(key)
+              const reqs = await cache.keys()
+              for (const req of reqs) {
+                const p = new URL(req.url).pathname
+                if (
+                  p.startsWith('/student') ||
+                  p.startsWith('/faculty') ||
+                  p.startsWith('/admin') ||
+                  p.startsWith('/login') ||
+                  p.startsWith('/change-password') ||
+                  p.startsWith('/api')
+                ) {
+                  await cache.delete(req)
+                }
+              }
+            }
+          }
+        } catch {
+          // Ignore cache cleanup errors in restricted browsing modes
+        }
+      })()
+    }
+
     return () => {
       standaloneQuery.removeEventListener?.('change', onDisplayChange)
       window.removeEventListener('beforeinstallprompt', onBeforeInstall)

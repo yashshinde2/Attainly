@@ -1,19 +1,38 @@
 'use client'
 
-import { signIn } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Loader2 } from 'lucide-react'
 import { resolvePostLoginDestination } from '@/lib/auth-redirect'
 
 const AUTH_TIMEOUT_MS = 20_000
+const NAV_FALLBACK_MS = 12_000
 
 export function LoginForm() {
   const searchParams = useSearchParams()
   const submittingRef = useRef(false)
+  const attemptIdRef = useRef(0)
+  const csrfTokenRef = useRef<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const navTimerRef = useRef<number | null>(null)
   const [pending, setPending] = useState(false)
   const [activeRole, setActiveRole] = useState<'admin' | 'faculty' | 'student' | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    // Warm CSRF token in background while user reads/types so submit skips 2 sequential Auth.js GETs
+    void fetch('/api/auth/csrf', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { csrfToken?: string } | null) => {
+        if (data?.csrfToken) csrfTokenRef.current = data.csrfToken
+      })
+      .catch(() => {})
+
+    return () => {
+      abortRef.current?.abort()
+      if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current)
+    }
+  }, [])
 
   const resetPending = () => {
     submittingRef.current = false
@@ -24,25 +43,59 @@ export function LoginForm() {
   async function handleLogin(email: string, password: string, role?: 'admin' | 'faculty' | 'student') {
     if (submittingRef.current) return
     submittingRef.current = true
+    const attemptId = ++attemptIdRef.current
     setPending(true)
     if (role) setActiveRole(role)
     setError('')
 
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const timeoutId = window.setTimeout(() => controller.abort('AUTH_TIMEOUT'), AUTH_TIMEOUT_MS)
+
     try {
-      const result = await Promise.race([
-        signIn('credentials', {
+      let csrfToken = csrfTokenRef.current
+      if (!csrfToken) {
+        const csrfRes = await fetch('/api/auth/csrf', { cache: 'no-store', signal: controller.signal })
+        const csrfJson = (await csrfRes.json().catch(() => null)) as { csrfToken?: string } | null
+        csrfToken = csrfJson?.csrfToken ?? null
+        if (csrfToken) csrfTokenRef.current = csrfToken
+      }
+
+      if (!csrfToken) {
+        throw new Error('CSRF_UNAVAILABLE')
+      }
+
+      const authRes = await fetch('/api/auth/callback/credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfToken,
           email,
           password,
-          redirect: false,
-        }),
-        new Promise<never>((_, reject) =>
-          window.setTimeout(() => reject(new Error('AUTH_TIMEOUT')), AUTH_TIMEOUT_MS),
-        ),
-      ])
+          callbackUrl: '/',
+          json: 'true',
+        }).toString(),
+        signal: controller.signal,
+      })
 
-      if (!result || result.error || result.ok === false) {
+      if (attemptId !== attemptIdRef.current) return
+
+      const authJson = (await authRes.json().catch(() => null)) as { url?: string } | null
+      let authError: string | null = null
+      if (authJson?.url) {
+        try {
+          authError = new URL(authJson.url, window.location.origin).searchParams.get('error')
+        } catch {
+          authError = null
+        }
+      }
+
+      if (!authRes.ok || authError) {
+        // Refresh CSRF token in case token rotated
+        csrfTokenRef.current = null
         setError(
-          result?.error === 'SERVICE_UNAVAILABLE'
+          authError === 'SERVICE_UNAVAILABLE'
             ? 'Authentication service is temporarily busy. Please try again in a moment.'
             : 'Email or password was not recognized.',
         )
@@ -50,8 +103,10 @@ export function LoginForm() {
         return
       }
 
-      // Confirm session establishment from server-signed JWT cookie before navigating
-      const sessionRes = await fetch('/api/auth/session', { cache: 'no-store' })
+      // Single authoritative session confirmation before navigating
+      const sessionRes = await fetch('/api/auth/session', { cache: 'no-store', signal: controller.signal })
+      if (attemptId !== attemptIdRef.current) return
+
       const session = (await sessionRes.json().catch(() => null)) as {
         user?: { id?: string; roleKey?: string; mustChangePassword?: boolean }
       } | null
@@ -69,16 +124,24 @@ export function LoginForm() {
         origin: window.location.origin,
       })
 
-      // Guard against browser-aborted navigation leaving button stuck
-      window.setTimeout(resetPending, 12_000)
+      if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current)
+      navTimerRef.current = window.setTimeout(() => {
+        if (attemptId === attemptIdRef.current) resetPending()
+      }, NAV_FALLBACK_MS)
       window.location.assign(destination)
     } catch (err) {
+      if (attemptId !== attemptIdRef.current) return
+      const isTimeout = controller.signal.aborted && controller.signal.reason === 'AUTH_TIMEOUT'
       setError(
-        err instanceof Error && err.message === 'AUTH_TIMEOUT'
+        isTimeout
           ? 'Sign-in timed out. Please check your connection and try again.'
-          : 'Sign-in is temporarily unavailable. Please try again.',
+          : err instanceof Error && err.message === 'CSRF_UNAVAILABLE'
+            ? 'Security token could not be verified. Please refresh and try again.'
+            : 'Sign-in is temporarily unavailable. Please try again.',
       )
       resetPending()
+    } finally {
+      window.clearTimeout(timeoutId)
     }
   }
 
