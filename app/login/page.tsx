@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { getServerSession } from 'next-auth/next'
 import { Layers3 } from 'lucide-react'
 import { LoginForm } from '@/components/login-form'
+import { InstallPrompt } from '@/components/install-prompt'
 import { SessionSwitchPrompt } from '@/components/session-switch-prompt'
 import { authOptions } from '@/lib/auth'
 
@@ -25,12 +26,15 @@ export default async function LoginPage({
   return (
     <main className="grid min-h-screen place-items-center bg-background px-5 py-12">
       <div className="w-full max-w-md rounded-[1.75rem] border border-border bg-card p-7 shadow-sm sm:p-9">
-        <Link href="/" className="inline-flex items-center gap-3">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Layers3 aria-hidden="true" size={19} />
-          </span>
-          <span className="text-xl font-semibold tracking-tight">attainly</span>
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link href="/" className="inline-flex items-center gap-3">
+            <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <Layers3 aria-hidden="true" size={19} />
+            </span>
+            <span className="text-xl font-semibold tracking-tight">attainly</span>
+          </Link>
+          <InstallPrompt />
+        </div>
         <div className="mt-8">
           <p className="text-xs font-semibold uppercase tracking-[.16em] text-primary">Your campus workspace</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">Welcome back</h1>

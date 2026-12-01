@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
+    id: '/',
     name: 'Attainly — Engineering College Portal',
     short_name: 'Attainly',
     description: 'A connected workspace for engineering college communities.',
@@ -14,7 +15,6 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: '/icon-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: '/icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
       { src: '/icon-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-      { src: '/icon.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
     ],
   }
 }

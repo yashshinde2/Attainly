@@ -38,6 +38,7 @@ import {
 } from 'lucide-react'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { InstallPrompt } from '@/components/install-prompt'
 import {
   PORTAL_META,
   type NavGroupConfig,
@@ -475,6 +476,7 @@ export function AppShell({
                 <Bell size={15} />
               </Link>
 
+              <InstallPrompt compact />
               <ThemeToggle />
 
               <div className="relative">

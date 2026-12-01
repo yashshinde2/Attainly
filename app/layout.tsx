@@ -22,6 +22,11 @@ export const metadata: Metadata = {
   applicationName: 'Attainly',
   manifest: '/manifest.webmanifest',
   generator: 'Next.js',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'Attainly',
+  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: '16x16 32x32 48x48' },
