@@ -54,9 +54,28 @@ export function LoginForm() {
     const timeoutId = window.setTimeout(() => controller.abort('AUTH_TIMEOUT'), AUTH_TIMEOUT_MS)
 
     try {
+      const postCredentials = async (token: string) =>
+        fetch('/api/auth/callback/credentials', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            csrfToken: token,
+            email,
+            password,
+            callbackUrl: '/',
+            json: 'true',
+          }).toString(),
+          signal: controller.signal,
+        })
+
       let csrfToken = csrfTokenRef.current
       if (!csrfToken) {
-        const csrfRes = await fetch('/api/auth/csrf', { cache: 'no-store', signal: controller.signal })
+        const csrfRes = await fetch('/api/auth/csrf', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          signal: controller.signal,
+        })
         const csrfJson = (await csrfRes.json().catch(() => null)) as { csrfToken?: string } | null
         csrfToken = csrfJson?.csrfToken ?? null
         if (csrfToken) csrfTokenRef.current = csrfToken
@@ -66,45 +85,61 @@ export function LoginForm() {
         throw new Error('CSRF_UNAVAILABLE')
       }
 
-      const authRes = await fetch('/api/auth/callback/credentials', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          csrfToken,
-          email,
-          password,
-          callbackUrl: '/',
-          json: 'true',
-        }).toString(),
-        signal: controller.signal,
-      })
-
+      let authRes = await postCredentials(csrfToken)
       if (attemptId !== attemptIdRef.current) return
 
-      const authJson = (await authRes.json().catch(() => null)) as { url?: string } | null
-      let authError: string | null = null
+      let authJson = (await authRes.json().catch(() => null)) as { url?: string } | null
+      let parsedUrl: URL | null = null
       if (authJson?.url) {
         try {
-          authError = new URL(authJson.url, window.location.origin).searchParams.get('error')
+          parsedUrl = new URL(authJson.url, window.location.origin)
         } catch {
-          authError = null
+          parsedUrl = null
         }
       }
 
-      if (!authRes.ok || authError) {
-        // Refresh CSRF token in case token rotated
+      // If NextAuth rejected a stale/missing CSRF token, refresh once and retry
+      if (authRes.status === 403 || parsedUrl?.searchParams.get('csrf') === 'true') {
+        const csrfRes = await fetch('/api/auth/csrf', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          signal: controller.signal,
+        })
+        const csrfJson = (await csrfRes.json().catch(() => null)) as { csrfToken?: string } | null
+        if (!csrfJson?.csrfToken) throw new Error('CSRF_UNAVAILABLE')
+        csrfTokenRef.current = csrfJson.csrfToken
+        authRes = await postCredentials(csrfJson.csrfToken)
+        if (attemptId !== attemptIdRef.current) return
+        authJson = (await authRes.json().catch(() => null)) as { url?: string } | null
+        try {
+          parsedUrl = authJson?.url ? new URL(authJson.url, window.location.origin) : null
+        } catch {
+          parsedUrl = null
+        }
+      }
+
+      const authError = parsedUrl?.searchParams.get('error') ?? null
+      const csrfFailed = parsedUrl?.searchParams.get('csrf') === 'true'
+
+      if (!authRes.ok || authError || csrfFailed) {
         csrfTokenRef.current = null
         setError(
           authError === 'SERVICE_UNAVAILABLE'
             ? 'Authentication service is temporarily busy. Please try again in a moment.'
-            : 'Email or password was not recognized.',
+            : csrfFailed
+              ? 'Security token expired. Please try signing in again.'
+              : 'Email or password was not recognized.',
         )
         resetPending()
         return
       }
 
       // Single authoritative session confirmation before navigating
-      const sessionRes = await fetch('/api/auth/session', { cache: 'no-store', signal: controller.signal })
+      const sessionRes = await fetch('/api/auth/session', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: controller.signal,
+      })
       if (attemptId !== attemptIdRef.current) return
 
       const session = (await sessionRes.json().catch(() => null)) as {
