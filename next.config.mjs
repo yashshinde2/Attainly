@@ -15,8 +15,21 @@ const withPWA = withPWAInit({
           url.pathname.startsWith('/admin') ||
           url.pathname.startsWith('/student') ||
           url.pathname.startsWith('/faculty') ||
-          url.pathname.startsWith('/api') ||
           url.pathname.startsWith('/change-password'),
+        handler: 'NetworkOnly',
+        options: {
+          plugins: [
+            {
+              handlerDidError: async ({ request }) =>
+                request.mode === 'navigate'
+                  ? (await caches.match('/offline.html')) || Response.error()
+                  : Response.error(),
+            },
+          ],
+        },
+      },
+      {
+        urlPattern: ({ url }) => url.pathname.startsWith('/api'),
         handler: 'NetworkOnly',
       },
       ...defaultRuntimeCaching,

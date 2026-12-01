@@ -94,6 +94,15 @@ export interface AppShellProps {
   children: ReactNode
 }
 
+const HEAVY_PREFETCH_DISABLED_HREFS = new Set([
+  '/admin/reports',
+  '/admin/packages',
+  '/admin/imports',
+  '/admin/inspections',
+  '/admin/documents',
+  '/admin/verifications',
+])
+
 const LEGACY_SENSITIVE_CACHES = [
   'apis',
   'pages',
@@ -134,6 +143,7 @@ export function AppShell({
   const [globalSearch, setGlobalSearch] = useState('')
   const [searchResults, setSearchResults] = useState<Array<{ id: string; category: string; title: string; subtitle: string; href: string }>>([])
   const [searchOpen, setSearchOpen] = useState(false)
+  const [pendingHref, setPendingHref] = useState<string | null>(null)
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
   const wasMobileOpenRef = useRef(false)
@@ -141,10 +151,15 @@ export function AppShell({
   useEffect(() => {
     void purgeSensitiveRuntimeCaches()
   }, [])
+
   const pathname = usePathname()
   const router = useRouter()
   const meta = PORTAL_META[portal]
   const pathSegments = pathname.split('/').filter(Boolean)
+
+  useEffect(() => {
+    setPendingHref(null)
+  }, [pathname])
 
   useEffect(() => {
     const q = globalSearch.trim()
@@ -279,18 +294,24 @@ export function AppShell({
                   const active =
                     pathname === item.href ||
                     (item.href !== `/${portal}` && pathname.startsWith(`${item.href}/`))
+                  const isPending = pendingHref === item.href && !active
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
-                      prefetch={false}
-                      onClick={() => setMobileOpen(false)}
+                      prefetch={HEAVY_PREFETCH_DISABLED_HREFS.has(item.href) ? false : undefined}
+                      onClick={() => {
+                        setMobileOpen(false)
+                        if (pathname !== item.href) setPendingHref(item.href)
+                      }}
                       title={isCompact ? item.label : undefined}
                       aria-current={active ? 'page' : undefined}
                       className={`group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${
                         active
                           ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
-                          : 'text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+                          : isPending
+                            ? 'bg-primary/10 text-primary font-medium'
+                            : 'text-muted-foreground hover:bg-muted/80 hover:text-foreground'
                       } ${isCompact ? 'justify-center px-2' : ''}`}
                     >
                       <Icon aria-hidden="true" size={16} className="shrink-0" />
@@ -365,7 +386,13 @@ export function AppShell({
 
         {/* Main Content Column */}
         <div className="flex min-w-0 flex-col">
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-card/85 px-4 backdrop-blur-md sm:px-7">
+          <header className="sticky top-0 z-30 relative flex h-16 items-center justify-between gap-3 border-b border-border bg-card/85 px-4 backdrop-blur-md sm:px-7">
+            {pendingHref && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-primary animate-pulse"
+              />
+            )}
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <button
                 ref={menuButtonRef}

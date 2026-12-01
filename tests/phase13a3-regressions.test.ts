@@ -66,3 +66,16 @@ test('Phase 13A.3: credential authenticator distinguishes DB errors from invalid
   assert.ok(authSrc.includes('SERVICE_UNAVAILABLE'), 'Expected SERVICE_UNAVAILABLE error on DB failure')
   assert.ok(healthSrc.includes('missingEnvKeys'), 'Expected /api/health to expose non-secret missingEnvKeys')
 })
+
+test('Phase 13A.3 Perf/PWA: shell consolidates DB query, SessionProvider avoids focus polling, manifest start_url is /, and skeletons do not duplicate sidebar', () => {
+  const shellData = readFileSync(join(ROOT, 'lib/server/portal-shell-data.ts'), 'utf8')
+  const provider = readFileSync(join(ROOT, 'components/theme-provider.tsx'), 'utf8')
+  const manifest = readFileSync(join(ROOT, 'app/manifest.ts'), 'utf8')
+  const stuLoad = readFileSync(join(ROOT, 'app/student/loading.tsx'), 'utf8')
+  const admLoad = readFileSync(join(ROOT, 'app/admin/loading.tsx'), 'utf8')
+  assert.ok(shellData.includes('getCurrentPrincipalWithShellContext'), 'Shell should reuse single cached DB query')
+  assert.ok(provider.includes('refetchOnWindowFocus={false}'), 'SessionProvider must disable window-focus polling')
+  assert.ok(manifest.includes("start_url: '/'"), 'PWA start_url should be / for all roles')
+  assert.ok(!stuLoad.includes('lg:pl-[272px]'), 'StudentLoading must not double-indent inside AppShell')
+  assert.ok(!admLoad.includes('PortalSkeleton'), 'AdminLoading must not render duplicate sidebar skeleton')
+})

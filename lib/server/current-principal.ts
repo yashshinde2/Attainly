@@ -43,12 +43,12 @@ export function resolveActivePrincipalFromRecord(
 
 const getCachedSession = cache(async () => getServerSession(authOptions))
 
-const getCachedPrincipalInner = cache(async (allowMustChangePassword: boolean): Promise<AuthenticatedPrincipal> => {
+const getCachedDbUserContext = cache(async () => {
   const session = await getCachedSession()
   const user = session?.user
   if (!user?.id || !user.institutionId) throw new AuthenticationRequiredError()
 
-  const dbUser = await prisma.user.findUnique({
+  return prisma.user.findUnique({
     where: {
       institutionId_id: {
         institutionId: user.institutionId,
@@ -59,11 +59,15 @@ const getCachedPrincipalInner = cache(async (allowMustChangePassword: boolean): 
       id: true,
       institutionId: true,
       roleId: true,
+      firstName: true,
+      lastName: true,
+      email: true,
       isActive: true,
       mustChangePassword: true,
       role: {
         select: {
           key: true,
+          name: true,
           rolePermissions: {
             select: {
               permission: { select: { key: true } },
@@ -71,9 +75,22 @@ const getCachedPrincipalInner = cache(async (allowMustChangePassword: boolean): 
           },
         },
       },
+      institution: {
+        select: {
+          name: true,
+          academicYears: {
+            where: { isCurrent: true },
+            select: { label: true },
+            take: 1,
+          },
+        },
+      },
     },
   })
+})
 
+const getCachedPrincipalInner = cache(async (allowMustChangePassword: boolean): Promise<AuthenticatedPrincipal> => {
+  const dbUser = await getCachedDbUserContext()
   return resolveActivePrincipalFromRecord(dbUser, { allowMustChangePassword })
 })
 
@@ -81,4 +98,17 @@ export async function getCurrentPrincipal(options?: {
   allowMustChangePassword?: boolean
 }): Promise<AuthenticatedPrincipal> {
   return getCachedPrincipalInner(Boolean(options?.allowMustChangePassword))
+}
+
+export async function getCurrentPrincipalWithShellContext() {
+  const dbUser = await getCachedDbUserContext()
+  const principal = resolveActivePrincipalFromRecord(dbUser, { allowMustChangePassword: false })
+  return {
+    principal,
+    userName: dbUser ? `${dbUser.firstName} ${dbUser.lastName}`.trim() : 'Member',
+    userEmail: dbUser?.email ?? '',
+    roleLabel: dbUser?.role.name ?? '',
+    institutionName: dbUser?.institution?.name ?? 'Attainly Institution',
+    academicYearLabel: dbUser?.institution?.academicYears?.[0]?.label ?? null,
+  }
 }

@@ -1,14 +1,13 @@
 import 'server-only'
 import { redirect } from 'next/navigation'
-import { prisma } from '@/lib/server/db'
-import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { getCurrentPrincipalWithShellContext } from '@/lib/server/current-principal'
 import { AuthenticationRequiredError, PasswordChangeRequiredError } from '@/lib/server/action-guard'
 import { filterNavGroupsByPermissions, type PortalType } from '@/lib/portal-navigation'
 
 export async function getPortalShellContext(portal: PortalType) {
-  let principal
+  let ctx
   try {
-    principal = await getCurrentPrincipal()
+    ctx = await getCurrentPrincipalWithShellContext()
   } catch (err) {
     if (err instanceof PasswordChangeRequiredError) {
       redirect('/change-password')
@@ -19,35 +18,15 @@ export async function getPortalShellContext(portal: PortalType) {
     throw err
   }
 
-  const [user, institution, currentAy] = await Promise.all([
-    prisma.user.findUnique({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: principal.userId } },
-      select: {
-        firstName: true,
-        lastName: true,
-        email: true,
-        role: { select: { name: true, key: true } },
-      },
-    }),
-    prisma.institution.findUnique({
-      where: { id: principal.institutionId },
-      select: { name: true },
-    }),
-    prisma.academicYear.findFirst({
-      where: { institutionId: principal.institutionId, isCurrent: true },
-      select: { label: true },
-    }),
-  ])
-
-  const navGroups = filterNavGroupsByPermissions(portal, principal.permissions)
+  const navGroups = filterNavGroupsByPermissions(portal, ctx.principal.permissions)
 
   return {
     portal,
     navGroups,
-    institutionName: institution?.name ?? 'Attainly Institution',
-    userName: user ? `${user.firstName} ${user.lastName}`.trim() : 'Member',
-    userEmail: user?.email ?? '',
-    roleLabel: user?.role.name ?? portal,
-    academicYearLabel: currentAy?.label ?? null,
+    institutionName: ctx.institutionName,
+    userName: ctx.userName || 'Member',
+    userEmail: ctx.userEmail,
+    roleLabel: ctx.roleLabel || portal,
+    academicYearLabel: ctx.academicYearLabel,
   }
 }

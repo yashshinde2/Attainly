@@ -6,7 +6,7 @@ import type { ComponentProps } from 'react'
 
 export function ThemeProvider({ children, ...props }: ComponentProps<typeof NextThemesProvider>) {
   return (
-    <SessionProvider>
+    <SessionProvider refetchOnWindowFocus={false} refetchWhenOffline={false} refetchInterval={0}>
       <NextThemesProvider {...props}>{children}</NextThemesProvider>
     </SessionProvider>
   )
