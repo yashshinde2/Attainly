@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ConnectionOptions } from 'node:tls'
-import { fileURLToPath } from 'node:url'
 
 // Public Supabase Root 2021 CA (no private keys); matches certificates/prod-ca-2021.crt.
 // Used as fallback if serverless output file tracing relocates the working directory.
@@ -54,19 +53,17 @@ export function resolveSupabaseCaPem(env: NodeJS.ProcessEnv = process.env): stri
   }
 
   const configuredPath = env.DATABASE_SSL_CA_PATH?.trim()
-  const candidates = configuredPath
-    ? [path.isAbsolute(configuredPath) ? configuredPath : path.resolve(process.cwd(), configuredPath)]
-    : [
-        path.resolve(process.cwd(), 'certificates', 'prod-ca-2021.crt'),
-        path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'certificates', 'prod-ca-2021.crt'),
-      ]
+  const candidatePath = configuredPath
+    ? path.isAbsolute(configuredPath)
+      ? configuredPath
+      : path.resolve(process.cwd(), configuredPath)
+    : path.resolve(process.cwd(), 'certificates', 'prod-ca-2021.crt')
 
-  const candidatePath = candidates.find((p) => existsSync(p))
-  if (!candidatePath) {
+  if (!existsSync(candidatePath)) {
     if (!configuredPath) {
       return SUPABASE_ROOT_2021_CA_PEM
     }
-    throw new Error(`Database TLS CA certificate not found at ${candidates[0]}.`)
+    throw new Error(`Database TLS CA certificate not found at ${candidatePath}.`)
   }
 
   const pem = readFileSync(candidatePath, 'utf8')
