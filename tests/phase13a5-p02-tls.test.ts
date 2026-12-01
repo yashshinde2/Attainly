@@ -3,13 +3,14 @@ import crypto from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { resolvePgConnectionConfig, resolveSupabaseCaPem } from '../lib/server/db-tls'
+import { resolvePgConnectionConfig, resolveSupabaseCaPem, SUPABASE_ROOT_2021_CA_PEM } from '../lib/server/db-tls'
 
 const REPO_ROOT = process.cwd()
 
 test('Phase 13A.5-P0.2: certificates/prod-ca-2021.crt is a valid public Supabase Root CA without private keys', () => {
   const pem = readFileSync(join(REPO_ROOT, 'certificates', 'prod-ca-2021.crt'), 'utf8')
   assert.equal(/PRIVATE KEY/i.test(pem), false)
+  assert.equal(pem.replace(/\r\n/g, '\n').trim(), SUPABASE_ROOT_2021_CA_PEM.trim())
   const cert = new crypto.X509Certificate(pem)
   assert.equal(cert.ca, true)
   assert.match(cert.subject, /Supabase Root 2021 CA/)
