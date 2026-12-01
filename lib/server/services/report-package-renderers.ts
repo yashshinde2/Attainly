@@ -12,6 +12,7 @@ import {
   renderToBuffer,
 } from '@react-pdf/renderer'
 import { get as getBlob } from '@vercel/blob'
+import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import {
   StreamingZipWriter,
@@ -481,7 +482,8 @@ async function readAuthorizedEvidenceBuffer(
     return null
   }
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const token = resolveBlobReadWriteToken()
+  if (!token) {
     try {
       return await readFile(resolveLocalBlobPath(pathname))
     } catch {
@@ -490,7 +492,7 @@ async function readAuthorizedEvidenceBuffer(
   }
 
   try {
-    const result = await getBlob(pathname, { access: 'private' })
+    const result = await getBlob(pathname, { access: 'private', token })
     if (!result || result.statusCode !== 200 || !result.stream) {
       return null
     }

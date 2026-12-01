@@ -1,6 +1,9 @@
 import 'server-only'
+import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { get } from '@vercel/blob'
+import { resolveBlobReadWriteToken } from '@/lib/server/env'
+import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
@@ -185,13 +188,20 @@ export async function generateInspectionZipPackage(
     let note: string | undefined
 
     try {
-      const blobRes = await get(d.pathname, { access: 'private' })
-      if (blobRes && blobRes.statusCode === 200 && blobRes.stream) {
-        const fileBuf = await readStreamToBuffer(blobRes.stream)
+      const token = resolveBlobReadWriteToken()
+      if (!token) {
+        const fileBuf = await readFile(resolveLocalBlobPath(d.pathname))
         entries.push({ name: archivePath, data: fileBuf })
         includedBinary = true
       } else {
-        note = 'Private blob not found in storage'
+        const blobRes = await get(d.pathname, { access: 'private', token })
+        if (blobRes && blobRes.statusCode === 200 && blobRes.stream) {
+          const fileBuf = await readStreamToBuffer(blobRes.stream)
+          entries.push({ name: archivePath, data: fileBuf })
+          includedBinary = true
+        } else {
+          note = 'Private blob not found in storage'
+        }
       }
     } catch (err) {
       note = err instanceof Error ? err.message : 'Storage retrieval unavailable'

@@ -5,6 +5,19 @@ export interface EnvValidationResult {
   warnings: string[]
 }
 
+/**
+ * Resolves the active Vercel Private Blob read-write token from either the standard
+ * BLOB_READ_WRITE_TOKEN or the project-scoped ATTAINLY_READ_WRITE_TOKEN env var.
+ * Returns null if neither is configured or both are blank.
+ */
+export function resolveBlobReadWriteToken(): string | null {
+  const standard = process.env.BLOB_READ_WRITE_TOKEN?.trim()
+  if (standard) return standard
+  const attainly = process.env.ATTAINLY_READ_WRITE_TOKEN?.trim()
+  if (attainly) return attainly
+  return null
+}
+
 export function validateServerEnv(): EnvValidationResult {
   const environment = process.env.ATTAINLY_ENV ?? process.env.NODE_ENV ?? 'development'
   const isProdLike = environment === 'production' || environment === 'staging'
@@ -24,15 +37,15 @@ export function validateServerEnv(): EnvValidationResult {
     } else if (!process.env.NEXTAUTH_URL.startsWith('https://')) {
       warnings.push('NEXTAUTH_URL should use https:// in staging/production.')
     }
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
-      missing.push('BLOB_READ_WRITE_TOKEN')
+    if (!resolveBlobReadWriteToken()) {
+      missing.push('BLOB_READ_WRITE_TOKEN (or ATTAINLY_READ_WRITE_TOKEN)')
     }
     if (!process.env.CRON_SECRET) {
       warnings.push('CRON_SECRET is not set; scheduled worker endpoints should be protected.')
     }
   } else {
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
-      warnings.push('BLOB_READ_WRITE_TOKEN unset; using local tmp blob storage (dev/test only).')
+    if (!resolveBlobReadWriteToken()) {
+      warnings.push('BLOB_READ_WRITE_TOKEN / ATTAINLY_READ_WRITE_TOKEN unset; using local tmp blob storage (dev/test only).')
     }
   }
 

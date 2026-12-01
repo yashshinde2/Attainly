@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { resolveBlobReadWriteToken, validateServerEnv } from '../lib/server/env'
 
 const ROOT = process.cwd()
 
@@ -78,4 +79,69 @@ test('Phase 13A.3 Perf/PWA: shell consolidates DB query, SessionProvider avoids 
   assert.ok(manifest.includes("start_url: '/'"), 'PWA start_url should be / for all roles')
   assert.ok(!stuLoad.includes('lg:pl-[272px]'), 'StudentLoading must not double-indent inside AppShell')
   assert.ok(!admLoad.includes('PortalSkeleton'), 'AdminLoading must not render duplicate sidebar skeleton')
+})
+
+test('Phase 13A.3 Env: resolveBlobReadWriteToken supports both BLOB_READ_WRITE_TOKEN and ATTAINLY_READ_WRITE_TOKEN', () => {
+  const prevBlob = process.env.BLOB_READ_WRITE_TOKEN
+  const prevAtt = process.env.ATTAINLY_READ_WRITE_TOKEN
+  const prevEnv = process.env.ATTAINLY_ENV
+  const prevDb = process.env.DATABASE_URL
+  const prevSecret = process.env.NEXTAUTH_SECRET
+  const prevUrl = process.env.NEXTAUTH_URL
+
+  try {
+    process.env.ATTAINLY_ENV = 'production'
+    process.env.DATABASE_URL = 'postgresql://user:pass@localhost:6543/postgres?pgbouncer=true'
+    process.env.NEXTAUTH_SECRET = 'test-secret'
+    process.env.NEXTAUTH_URL = 'https://attainly-recursa.vercel.app'
+
+    // 1. Standard token
+    process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_standard'
+    process.env.ATTAINLY_READ_WRITE_TOKEN = ''
+    assert.equal(resolveBlobReadWriteToken(), 'vercel_blob_rw_standard')
+    assert.equal(validateServerEnv().ok, true)
+
+    // 2. Fallback to ATTAINLY_READ_WRITE_TOKEN when standard is blank/whitespace
+    process.env.BLOB_READ_WRITE_TOKEN = '   '
+    process.env.ATTAINLY_READ_WRITE_TOKEN = 'vercel_blob_rw_attainly'
+    assert.equal(resolveBlobReadWriteToken(), 'vercel_blob_rw_attainly')
+    assert.equal(validateServerEnv().ok, true)
+
+    // 3. Missing both tokens in production
+    delete process.env.BLOB_READ_WRITE_TOKEN
+    delete process.env.ATTAINLY_READ_WRITE_TOKEN
+    assert.equal(resolveBlobReadWriteToken(), null)
+    const missingRes = validateServerEnv()
+    assert.equal(missingRes.ok, false)
+    assert.ok(missingRes.missing.some((m) => m.includes('ATTAINLY_READ_WRITE_TOKEN')))
+  } finally {
+    if (prevBlob === undefined) delete process.env.BLOB_READ_WRITE_TOKEN
+    else process.env.BLOB_READ_WRITE_TOKEN = prevBlob
+    if (prevAtt === undefined) delete process.env.ATTAINLY_READ_WRITE_TOKEN
+    else process.env.ATTAINLY_READ_WRITE_TOKEN = prevAtt
+    if (prevEnv === undefined) delete process.env.ATTAINLY_ENV
+    else process.env.ATTAINLY_ENV = prevEnv
+    if (prevDb === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = prevDb
+    if (prevSecret === undefined) delete process.env.NEXTAUTH_SECRET
+    else process.env.NEXTAUTH_SECRET = prevSecret
+    if (prevUrl === undefined) delete process.env.NEXTAUTH_URL
+    else process.env.NEXTAUTH_URL = prevUrl
+  }
+})
+
+test('Phase 13A.3: all Blob SDK callers use centralized resolveBlobReadWriteToken and prisma.config supports DIRECT_URL', () => {
+  for (const file of [
+    'lib/server/repositories/blob-document-storage.ts',
+    'app/api/documents/route.ts',
+    'lib/server/services/export-jobs.ts',
+    'lib/server/services/inspection.ts',
+    'lib/server/services/report-package-renderers.ts',
+  ]) {
+    const src = readFileSync(join(ROOT, file), 'utf8')
+    assert.ok(src.includes('resolveBlobReadWriteToken'), `${file} must use resolveBlobReadWriteToken()`)
+    assert.ok(!src.includes('process.env.BLOB_READ_WRITE_TOKEN'), `${file} must not read process.env.BLOB_READ_WRITE_TOKEN directly`)
+  }
+  const prismaCfg = readFileSync(join(ROOT, 'prisma.config.ts'), 'utf8')
+  assert.ok(prismaCfg.includes('DIRECT_URL'), 'prisma.config.ts should support DIRECT_URL for migrations')
 })

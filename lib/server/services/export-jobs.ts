@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { del, get, put } from '@vercel/blob'
+import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal, type PermissionKey } from '../authorization'
@@ -205,7 +206,11 @@ export async function openExportDownloadStream(storageKey: string): Promise<Read
     const nodeStream = createReadStream(filePath)
     return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>
   }
-  const blobRes = await get(storageKey, { access: 'private' })
+  const token = resolveBlobReadWriteToken()
+  if (!token) {
+    throw new Error('Private blob storage token is not configured.')
+  }
+  const blobRes = await get(storageKey, { access: 'private', token })
   if (!blobRes || blobRes.statusCode !== 200 || !blobRes.stream) {
     throw new Error('Export archive not found in private storage.')
   }
@@ -301,10 +306,11 @@ export async function cleanupExpiredExportOutputs(institutionId?: string): Promi
   for (const job of expired) {
     if (!job.storageKey) continue
     try {
+      const token = resolveBlobReadWriteToken()
       if (job.storageKey.startsWith('local://')) {
         await rm(job.storageKey.slice('local://'.length), { force: true })
-      } else if (process.env.BLOB_READ_WRITE_TOKEN) {
-        await del(job.storageKey)
+      } else if (token) {
+        await del(job.storageKey, { token })
       }
     } catch {
       // Best-effort storage cleanup; still clear expired pointer
@@ -322,7 +328,8 @@ async function fetchBlobStreamWithRetry(
   pathname: string,
   maxRetries = EXPORT_LIMITS.MAX_RETRIES,
 ): Promise<{ status: 'ok'; stream: ReadableStream<Uint8Array> } | { status: 'missing'; note: string } | { status: 'failed'; note: string }> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const token = resolveBlobReadWriteToken()
+  if (!token) {
     try {
       const localPath = resolveLocalBlobPath(pathname)
       await stat(localPath)
@@ -338,7 +345,7 @@ async function fetchBlobStreamWithRetry(
   let lastErr = 'Storage retrieval failed'
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const blobRes = await get(pathname, { access: 'private' })
+      const blobRes = await get(pathname, { access: 'private', token })
       if (!blobRes || !blobRes.stream) {
         return { status: 'missing', note: 'Private blob not found in storage' }
       }
@@ -359,11 +366,13 @@ async function persistArchiveOutput(
   filename: string,
   tmpFilePath: string,
 ): Promise<string> {
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
+  const token = resolveBlobReadWriteToken()
+  if (token) {
     const stream = createReadStream(tmpFilePath)
     const blob = await put(`exports/${institutionId}/${jobId}/${filename}`, stream, {
       access: 'private',
       contentType: 'application/zip',
+      token,
     })
     return blob.pathname
   }

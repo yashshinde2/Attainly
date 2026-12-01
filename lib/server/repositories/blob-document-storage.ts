@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { put } from '@vercel/blob'
+import { resolveBlobReadWriteToken } from '../env'
 import type { DocumentStorage } from '../services/uploads'
 
 const EXTENSIONS: Record<string, string> = {
@@ -23,10 +24,11 @@ export class VercelBlobDocumentStorage implements DocumentStorage {
     if (!extension) throw new Error('Unsupported document type.')
 
     const key = `institutions/${input.institutionId}/users/${input.ownerId}/${randomUUID()}.${extension}`
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    const token = resolveBlobReadWriteToken()
+    if (!token) {
       const isProd = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
       if (isProd) {
-        throw new Error('BLOB_READ_WRITE_TOKEN is required for private document storage in production.')
+        throw new Error('BLOB_READ_WRITE_TOKEN or ATTAINLY_READ_WRITE_TOKEN is required for private document storage in production.')
       }
       const dest = resolveLocalBlobPath(key)
       await mkdir(dirname(dest), { recursive: true })
@@ -38,7 +40,7 @@ export class VercelBlobDocumentStorage implements DocumentStorage {
     const blob = await put(
       key,
       input.file,
-      { access: 'private', contentType: input.file.type },
+      { access: 'private', contentType: input.file.type, token },
     )
 
     return { fileUrl: blob.pathname }

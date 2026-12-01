@@ -5,6 +5,7 @@ import { get } from '@vercel/blob'
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { resolveLocalBlobPath, VercelBlobDocumentStorage } from '@/lib/server/repositories/blob-document-storage'
+import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { canAccessDocument, PrismaDocumentRepository } from '@/lib/server/repositories/document-repository'
 import { uploadDocument } from '@/lib/server/services/uploads'
 import { findOwnDocumentBySha256 } from '@/lib/server/services/document-intelligence'
@@ -158,7 +159,8 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    const blobToken = resolveBlobReadWriteToken()
+    if (!blobToken) {
       const localPath = resolveLocalBlobPath(pathname)
       try {
         await stat(localPath)
@@ -183,6 +185,7 @@ export async function GET(request: NextRequest) {
     const result = await get(pathname, {
       access: 'private',
       ifNoneMatch: request.headers.get('if-none-match') ?? undefined,
+      token: blobToken,
     })
     if (!result) return NextResponse.json({ error: 'Document not found.' }, { status: 404 })
     if (result.statusCode === 304) {
