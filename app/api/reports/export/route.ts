@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { requirePermission } from '@/lib/server/authorization'
+import { AuthenticationRequiredError } from '@/lib/server/action-guard'
+import { AuthorizationError, requirePermission } from '@/lib/server/authorization'
 import { runStudioReport } from '@/lib/server/services/report-studio'
 import { buildNativeXlsxBuffer } from '@/lib/server/xlsx-export'
 import type { ReportEntityType } from '@/lib/reporting-registry'
@@ -34,6 +35,12 @@ export async function POST(request: Request) {
       },
     })
   } catch (error) {
+    if (error instanceof AuthenticationRequiredError) {
+      return NextResponse.json({ error: 'Sign in required.' }, { status: 401 })
+    }
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ error: error.message }, { status: 403 })
+    }
     const message = error instanceof Error ? error.message : 'XLSX export failed.'
     return NextResponse.json({ error: message }, { status: 400 })
   }

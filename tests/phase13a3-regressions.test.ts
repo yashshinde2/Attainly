@@ -171,3 +171,18 @@ test('Phase 13A.3 Closure: next.config.mjs PWA NetworkOnly fallback matches prec
   const offlineHtml = readFileSync(join(ROOT, 'public/offline.html'), 'utf8')
   assert.ok(offlineHtml.includes('Try again'), 'offline.html must include a recovery action')
 })
+
+test('Phase 13A.3 DEF-007/DEF-009: report export maps 401/403 and interactive export worker scopes by institutionId', () => {
+  const reportExportSrc = readFileSync(join(ROOT, 'app/api/reports/export/route.ts'), 'utf8')
+  assert.ok(reportExportSrc.includes('AuthorizationError'), 'report export must handle AuthorizationError')
+  assert.ok(reportExportSrc.includes('status: 403'), 'report export must return 403 on cross-department/unauthorized access')
+
+  const workerRouteSrc = readFileSync(join(ROOT, 'app/api/exports/worker/route.ts'), 'utf8')
+  assert.ok(workerRouteSrc.includes('scopedInstitutionId'), 'worker route must scope interactive job claim by principal.institutionId')
+
+  const exportJobsSrc = readFileSync(join(ROOT, 'lib/server/services/export-jobs.ts'), 'utf8')
+  assert.ok(
+    exportJobsSrc.includes('...(institutionId ? { institutionId } : {})'),
+    'claimNextQueuedExportJob must filter by institutionId when provided',
+  )
+})

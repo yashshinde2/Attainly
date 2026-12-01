@@ -20,9 +20,11 @@ async function handleWorker(request: NextRequest) {
   try {
     let targetJobId: string | undefined = request.nextUrl.searchParams.get('jobId') || undefined
 
+    let scopedInstitutionId: string | undefined
     if (!isAuthorizedCron(request)) {
       const principal = await getCurrentPrincipal()
       requirePermission(principal, 'report:view')
+      scopedInstitutionId = principal.institutionId
     }
 
     if (!targetJobId && request.method === 'POST') {
@@ -35,7 +37,7 @@ async function handleWorker(request: NextRequest) {
     }
 
     await cleanupExpiredExportOutputs().catch(() => 0)
-    const claimed = await claimNextQueuedExportJob(targetJobId)
+    const claimed = await claimNextQueuedExportJob(targetJobId, undefined, scopedInstitutionId)
     if (!claimed) {
       return NextResponse.json({ processed: false, reason: 'No queued export jobs found.' }, { status: 200 })
     }

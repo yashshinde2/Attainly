@@ -244,13 +244,18 @@ async function resolvePrincipalFromUserId(
 
 const EXPORT_LEASE_MS = 2 * 60 * 1000
 
-export async function claimNextQueuedExportJob(targetJobId?: string, customWorkerId?: string) {
+export async function claimNextQueuedExportJob(
+  targetJobId?: string,
+  customWorkerId?: string,
+  institutionId?: string,
+) {
   const now = new Date()
   const workerId = customWorkerId ?? `export-worker-${process.pid}-${randomUUID().slice(0, 8)}`
   const leaseExpiresAt = new Date(now.getTime() + EXPORT_LEASE_MS)
 
   const candidates = await prisma.exportJob.findMany({
     where: {
+      ...(institutionId ? { institutionId } : {}),
       ...(targetJobId ? { id: targetJobId } : {}),
       OR: [
         { status: 'QUEUED' },
