@@ -6,6 +6,7 @@ import { hash } from 'bcryptjs'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../generated/prisma/client'
+import { resolvePgConnectionConfig } from '../lib/server/db-tls'
 
 if (process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production') {
   throw new Error('The Attainly demo seed is disabled in production.')
@@ -14,8 +15,10 @@ if (process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'produ
 const connectionString = process.env.DATABASE_URL ?? process.env.POSTGRES_PRISMA_URL
 if (!connectionString) throw new Error('DATABASE_URL is required to seed Attainly.')
 
+const pgConfig = resolvePgConnectionConfig(connectionString)
 const pool = new Pool({
-  connectionString,
+  connectionString: pgConfig.connectionString,
+  ...(pgConfig.ssl ? { ssl: pgConfig.ssl } : {}),
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,

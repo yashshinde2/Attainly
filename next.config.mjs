@@ -41,6 +41,9 @@ const withPWA = withPWAInit({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   turbopack: {},
+  outputFileTracingIncludes: {
+    '/**': ['./certificates/prod-ca-2021.crt'],
+  },
   typescript: {
     ignoreBuildErrors: false,
   },

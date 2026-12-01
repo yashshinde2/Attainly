@@ -2,6 +2,7 @@ import 'server-only'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '@/generated/prisma/client'
+import { resolvePgConnectionConfig } from './db-tls'
 
 const globalForPrisma = globalThis as typeof globalThis & {
   attainlyPool?: Pool
@@ -17,10 +18,12 @@ function getPrismaClient(): PrismaClient {
   }
 
   const poolMax = Number(process.env.PG_POOL_MAX ?? (process.env.VERCEL ? 1 : 2))
+  const pgConfig = resolvePgConnectionConfig(connectionString)
   const pool =
     globalForPrisma.attainlyPool ??
     new Pool({
-      connectionString,
+      connectionString: pgConfig.connectionString,
+      ...(pgConfig.ssl ? { ssl: pgConfig.ssl } : {}),
       max: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 1,
       idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 10000,

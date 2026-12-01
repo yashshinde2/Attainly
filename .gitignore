@@ -35,3 +35,13 @@ next-env.d.ts
 .agents/
 .claude/
 .windsurf/
+
+# private keys, database backups & sensitive artifacts
+*.key
+*.p12
+*.pfx
+*.jks
+*.dump
+*.bak
+supabase-*.sql
+/backups/
