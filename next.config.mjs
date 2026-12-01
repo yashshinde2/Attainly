@@ -15,7 +15,8 @@ const withPWA = withPWAInit({
           url.pathname.startsWith('/admin') ||
           url.pathname.startsWith('/student') ||
           url.pathname.startsWith('/faculty') ||
-          url.pathname.startsWith('/change-password'),
+          url.pathname.startsWith('/change-password') ||
+          url.pathname.startsWith('/login'),
         handler: 'NetworkOnly',
         options: {
           plugins: [

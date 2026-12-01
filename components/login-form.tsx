@@ -1,60 +1,84 @@
 'use client'
 
 import { signIn } from 'next-auth/react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { useState, type FormEvent } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { useRef, useState, type FormEvent } from 'react'
 import { Loader2 } from 'lucide-react'
+import { resolvePostLoginDestination } from '@/lib/auth-redirect'
+
+const AUTH_TIMEOUT_MS = 20_000
 
 export function LoginForm() {
-  const router = useRouter()
   const searchParams = useSearchParams()
+  const submittingRef = useRef(false)
   const [pending, setPending] = useState(false)
   const [activeRole, setActiveRole] = useState<'admin' | 'faculty' | 'student' | null>(null)
   const [error, setError] = useState('')
 
+  const resetPending = () => {
+    submittingRef.current = false
+    setPending(false)
+    setActiveRole(null)
+  }
+
   async function handleLogin(email: string, password: string, role?: 'admin' | 'faculty' | 'student') {
+    if (submittingRef.current) return
+    submittingRef.current = true
     setPending(true)
     if (role) setActiveRole(role)
     setError('')
+
     try {
-      const explicitCallback = searchParams.get('callbackUrl')
-      let targetUrl = explicitCallback
-      if (!targetUrl) {
-        const lower = email.toLowerCase()
-        if (lower.includes('admin')) targetUrl = '/admin'
-        else if (lower.includes('coord')) targetUrl = '/admin/verifications'
-        else if (lower.includes('faculty')) targetUrl = '/faculty'
-        else targetUrl = '/student'
-      }
+      const result = await Promise.race([
+        signIn('credentials', {
+          email,
+          password,
+          redirect: false,
+        }),
+        new Promise<never>((_, reject) =>
+          window.setTimeout(() => reject(new Error('AUTH_TIMEOUT')), AUTH_TIMEOUT_MS),
+        ),
+      ])
 
-      const safeTarget = targetUrl.startsWith('/') ? targetUrl : '/student'
-      // Prefetch destination JS bundle in parallel with credential verification
-      router.prefetch(safeTarget)
-
-      const result = await signIn('credentials', {
-        email,
-        password,
-        callbackUrl: targetUrl,
-        redirect: false,
-      })
-
-      if (!result || result.error) {
+      if (!result || result.error || result.ok === false) {
         setError(
           result?.error === 'SERVICE_UNAVAILABLE'
             ? 'Authentication service is temporarily busy. Please try again in a moment.'
             : 'Email or password was not recognized.',
         )
-        setPending(false)
-        setActiveRole(null)
+        resetPending()
         return
       }
 
-      // Use relative same-origin App Router navigation for fast, smooth transition without redundant double-render
-      router.replace(safeTarget)
-    } catch {
-      setError('Sign-in is temporarily unavailable. Please try again.')
-      setPending(false)
-      setActiveRole(null)
+      // Confirm session establishment from server-signed JWT cookie before navigating
+      const sessionRes = await fetch('/api/auth/session', { cache: 'no-store' })
+      const session = (await sessionRes.json().catch(() => null)) as {
+        user?: { id?: string; roleKey?: string; mustChangePassword?: boolean }
+      } | null
+
+      if (!sessionRes.ok || !session?.user?.id) {
+        setError('Session could not be confirmed. Please try signing in again.')
+        resetPending()
+        return
+      }
+
+      const destination = resolvePostLoginDestination({
+        roleKey: session.user.roleKey,
+        mustChangePassword: session.user.mustChangePassword,
+        callbackUrl: searchParams.get('callbackUrl'),
+        origin: window.location.origin,
+      })
+
+      // Guard against browser-aborted navigation leaving button stuck
+      window.setTimeout(resetPending, 12_000)
+      window.location.assign(destination)
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message === 'AUTH_TIMEOUT'
+          ? 'Sign-in timed out. Please check your connection and try again.'
+          : 'Sign-in is temporarily unavailable. Please try again.',
+      )
+      resetPending()
     }
   }
 

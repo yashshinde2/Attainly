@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
 import { signOut } from 'next-auth/react'
 import { Loader2 } from 'lucide-react'
 
@@ -14,17 +13,23 @@ export function SessionSwitchPrompt({
   roleKey: string
   portalUrl: string
 }) {
-  const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [isSigningOut, setIsSigningOut] = useState(false)
 
   const handleOpenWorkspace = () => {
     startTransition(() => {
-      router.push(portalUrl)
+      window.location.assign(portalUrl)
     })
   }
 
-  const roleLabel = roleKey === 'INSTITUTION_ADMIN' ? 'Admin' : roleKey === 'FACULTY' ? 'Faculty' : 'Student'
+  const roleLabel =
+    roleKey === 'INSTITUTION_ADMIN'
+      ? 'Admin'
+      : roleKey === 'DEPARTMENT_COORDINATOR'
+        ? 'Coordinator'
+        : roleKey === 'FACULTY'
+          ? 'Faculty'
+          : 'Student'
 
   return (
     <div className="flex flex-col gap-4 rounded-2xl border border-border bg-background p-5">
