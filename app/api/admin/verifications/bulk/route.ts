@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { AuthorizationError } from '@/lib/server/authorization'
+import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import {
   applyReviewerAssignmentRules,
   bulkDecideVerifications,
@@ -30,7 +31,12 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json(result, { status: 200 })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
+    const status =
+      error instanceof AuthenticationRequiredError
+        ? 401
+        : error instanceof AuthorizationError
+          ? 403
+          : 400
     const message = error instanceof Error ? error.message : 'Bulk verification action failed.'
     return NextResponse.json({ error: message }, { status })
   }

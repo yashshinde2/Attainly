@@ -684,7 +684,7 @@ export function FormDraftBanner({
   formRef: RefObject<HTMLFormElement | null>
   clearWhenSuccess?: boolean
 }) {
-  const { data: session } = useSession()
+  const session = useSession()?.data
   const resolvedInstId = institutionId ?? (session?.user as { institutionId?: string } | undefined)?.institutionId ?? 'anon-inst'
   const resolvedUserId = userId ?? session?.user?.id ?? 'anon-user'
   const isAuthenticatedScope = resolvedInstId !== 'anon-inst' && resolvedUserId !== 'anon-user'

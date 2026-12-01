@@ -16,12 +16,13 @@ function getPrismaClient(): PrismaClient {
     throw new Error('DATABASE_URL is required to connect to Postgres.')
   }
 
+  const poolMax = Number(process.env.PG_POOL_MAX ?? (process.env.VERCEL ? 1 : 2))
   const pool =
     globalForPrisma.attainlyPool ??
     new Pool({
       connectionString,
-      max: 5,
-      idleTimeoutMillis: 30000,
+      max: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 1,
+      idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 10000,
       ...(process.env.DATABASE_SCHEMA ? { options: `-c search_path=${process.env.DATABASE_SCHEMA}` } : {}),
     })

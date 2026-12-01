@@ -666,7 +666,7 @@ export async function listVerificationCenterQueue(input: {
     ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM "PublicationContributor" pc
         JOIN "FacultyProfile" fp2 ON fp2.institution_id = pc.institution_id AND fp2.id = pc."facultyProfileId"
-        WHERE pc.institution_id = t.institution_id AND pc."publicationId" = t.id
+        WHERE pc.institution_id = t.institution_id AND pc."canonicalPublicationId" = t.id
           AND fp2."departmentId" = ANY(${effectiveDepts}::text[])
       )`
     : Prisma.empty
