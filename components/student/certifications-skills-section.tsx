@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useMemo, useRef, useState } from 'react'
+import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Clock, Edit3, ExternalLink, Plus } from 'lucide-react'
 import {
   addStudentCertification,
@@ -31,6 +31,17 @@ import {
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
+const utcDateFormatter = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+
+function formatUtcDate(value: Date | string): string {
+  return utcDateFormatter.format(new Date(value))
+}
+
 export function StudentCertificationsSkillsSection({
   certifications,
   skills,
@@ -49,17 +60,34 @@ export function StudentCertificationsSkillsSection({
   const [editingSkillId, setEditingSkillId] = useState<string | null>(null)
   const [draftCertName, setDraftCertName] = useState('')
   const certFormRef = useRef<HTMLFormElement>(null)
+  const [clientNow, setClientNow] = useState<number | null>(null)
+
+  useEffect(() => {
+    setClientNow(Date.now())
+  }, [])
+
+  useEffect(() => {
+    if (certEditState.status === 'success') {
+      setEditingCertId(null)
+    }
+  }, [certEditState])
+
+  useEffect(() => {
+    if (skillEditState.status === 'success') {
+      setEditingSkillId(null)
+    }
+  }, [skillEditState])
 
   const expiryAlerts = useMemo(() => {
-    const now = Date.now()
+    if (clientNow === null) return []
     const sixtyDaysMs = 60 * 24 * 60 * 60 * 1000
     return certifications
-      .filter((c) => c.expiresAt && new Date(c.expiresAt).getTime() - now <= sixtyDaysMs)
+      .filter((c) => c.expiresAt && new Date(c.expiresAt).getTime() - clientNow <= sixtyDaysMs)
       .map((c) => {
-        const days = Math.ceil((new Date(c.expiresAt!).getTime() - now) / (24 * 60 * 60 * 1000))
+        const days = Math.ceil((new Date(c.expiresAt!).getTime() - clientNow) / (24 * 60 * 60 * 1000))
         return { id: c.id, name: c.name, days, isExpired: days < 0 }
       })
-  }, [certifications])
+  }, [certifications, clientNow])
 
   return (
     <div className="mt-6 flex flex-col gap-6">
@@ -209,8 +237,8 @@ export function StudentCertificationsSkillsSection({
                         cert.issuer,
                         cert.credentialId && `ID: ${cert.credentialId}`,
                         cert.duration && `Duration: ${cert.duration}`,
-                        cert.issuedAt && `Issued: ${new Date(cert.issuedAt).toLocaleDateString()}`,
-                        cert.expiresAt && `Expires: ${new Date(cert.expiresAt).toLocaleDateString()}`,
+                        cert.issuedAt && `Issued: ${formatUtcDate(cert.issuedAt)}`,
+                        cert.expiresAt && `Expires: ${formatUtcDate(cert.expiresAt)}`,
                       ]
                         .filter(Boolean)
                         .join(' • ')}

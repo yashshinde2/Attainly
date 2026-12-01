@@ -22,7 +22,7 @@ const withPWA = withPWAInit({
             {
               handlerDidError: async ({ request }) =>
                 request.mode === 'navigate'
-                  ? (await caches.match('/offline.html')) || Response.error()
+                  ? (await caches.match('/offline.html', { ignoreSearch: true })) || Response.error()
                   : Response.error(),
             },
           ],

@@ -145,3 +145,29 @@ test('Phase 13A.3: all Blob SDK callers use centralized resolveBlobReadWriteToke
   const prismaCfg = readFileSync(join(ROOT, 'prisma.config.ts'), 'utf8')
   assert.ok(prismaCfg.includes('DIRECT_URL'), 'prisma.config.ts should support DIRECT_URL for migrations')
 })
+
+test('Phase 13A.3 Closure: certifications-skills-section closes inline edit on success and uses deterministic UTC date formatting (Firefox #418 fix)', () => {
+  const src = readFileSync(join(ROOT, 'components/student/certifications-skills-section.tsx'), 'utf8')
+  assert.ok(src.includes("if (certEditState.status === 'success')"), 'Must collapse certification edit form on success')
+  assert.ok(src.includes("if (skillEditState.status === 'success')"), 'Must collapse skill edit form on success')
+  assert.ok(!src.includes('.toLocaleDateString()'), 'Must not call locale-dependent toLocaleDateString() during SSR/hydration')
+  assert.ok(src.includes("timeZone: 'UTC'"), 'Must format dates deterministically in UTC')
+})
+
+test('Phase 13A.3 Closure: student certification repository resets verification status to PENDING and clears rejectionReason on edit/resubmit', () => {
+  const src = readFileSync(join(ROOT, 'lib/server/repositories/student-certification-repository.ts'), 'utf8')
+  assert.ok(src.includes("verificationStatus: 'PENDING'"), 'Editing a certification must reset verificationStatus to PENDING')
+  assert.ok(src.includes('rejectionReason: null'), 'Editing a certification must clear stale rejectionReason')
+  assert.ok(src.includes('verifiedByUserId: null'), 'Editing a certification must clear verifiedByUserId')
+  assert.ok(src.includes('verifiedAt: null'), 'Editing a certification must clear verifiedAt')
+})
+
+test('Phase 13A.3 Closure: next.config.mjs PWA NetworkOnly fallback matches precached /offline.html with ignoreSearch: true', () => {
+  const src = readFileSync(join(ROOT, 'next.config.mjs'), 'utf8')
+  assert.ok(
+    src.includes("caches.match('/offline.html', { ignoreSearch: true })"),
+    'PWA handlerDidError must pass ignoreSearch: true to match Workbox revisioned /offline.html precache',
+  )
+  const offlineHtml = readFileSync(join(ROOT, 'public/offline.html'), 'utf8')
+  assert.ok(offlineHtml.includes('Try again'), 'offline.html must include a recovery action')
+})

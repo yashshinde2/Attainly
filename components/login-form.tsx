@@ -27,6 +27,10 @@ export function LoginForm() {
         else targetUrl = '/student'
       }
 
+      const safeTarget = targetUrl.startsWith('/') ? targetUrl : '/student'
+      // Prefetch destination JS bundle in parallel with credential verification
+      router.prefetch(safeTarget)
+
       const result = await signIn('credentials', {
         email,
         password,
@@ -46,7 +50,6 @@ export function LoginForm() {
       }
 
       // Use relative same-origin App Router navigation for fast, smooth transition without redundant double-render
-      const safeTarget = targetUrl.startsWith('/') ? targetUrl : '/student'
       router.replace(safeTarget)
     } catch {
       setError('Sign-in is temporarily unavailable. Please try again.')
