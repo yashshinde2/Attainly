@@ -55,6 +55,11 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased">
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{if(window.__attainlyPwaInit)return;window.__attainlyPwaInit=true;window.__attainlyDeferredInstallPrompt=null;window.__attainlyAppInstalled=false;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__attainlyDeferredInstallPrompt=e;window.dispatchEvent(new Event('attainly:pwa-prompt-ready'));});window.addEventListener('appinstalled',function(){window.__attainlyDeferredInstallPrompt=null;window.__attainlyAppInstalled=true;window.dispatchEvent(new Event('attainly:pwa-installed'));});}catch(_){}})();`,
+          }}
+        />
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
           {process.env.VERCEL === '1' && <Analytics />}

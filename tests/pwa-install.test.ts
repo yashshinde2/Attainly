@@ -88,4 +88,25 @@ test('PWA manifest, layout metadata, global provider, and portal InstallPrompt w
     const src = readFileSync(join(ROOT, file), 'utf8')
     assert.ok(src.includes('InstallPrompt'), `${file} must render InstallPrompt`)
   }
+
+  const pwaProvider = readFileSync(join(ROOT, 'components/pwa-install-provider.tsx'), 'utf8')
+  assert.ok(layout.includes('__attainlyDeferredInstallPrompt'), 'layout.tsx must capture early beforeinstallprompt before hydration')
+  assert.ok(pwaProvider.includes('__attainlyDeferredInstallPrompt'), 'PwaInstallProvider must consume early deferred prompt')
+  assert.ok(pwaProvider.includes('promptEvent.prompt()'), 'triggerInstall must invoke prompt() directly from user gesture')
+  assert.ok(pwaProvider.includes('appinstalled'), 'PwaInstallProvider must handle appinstalled')
+})
+
+test('PWA platform detection isolates Android/Windows touch devices from Apple iPadOS override', () => {
+  const androidTouch = detectInstallGuide(
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+    5,
+  )
+  assert.equal(androidTouch.platform, 'android')
+  assert.ok(androidTouch.steps.some((s) => /Install app/i.test(s)))
+
+  const winTouch = detectInstallGuide(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    10,
+  )
+  assert.equal(winTouch.platform, 'windows')
 })

@@ -1,12 +1,19 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Download, Share, Smartphone, X } from 'lucide-react'
 import { detectInstallGuide, type PwaInstallGuide } from '@/lib/pwa-install'
 
 export type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
+}
+
+declare global {
+  interface Window {
+    __attainlyDeferredInstallPrompt?: BeforeInstallPromptEvent | null
+    __attainlyAppInstalled?: boolean
+  }
 }
 
 interface PwaInstallContextValue {
@@ -34,6 +41,7 @@ function checkStandaloneMode(): boolean {
 export function PwaInstallProvider({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const deferredPromptRef = useRef<BeforeInstallPromptEvent | null>(null)
   const [isStandalone, setIsStandalone] = useState(false)
   const [isInstalled, setIsInstalled] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
@@ -44,23 +52,48 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
     setGuide(detectInstallGuide(window.navigator.userAgent, window.navigator.maxTouchPoints ?? 0))
     setIsStandalone(checkStandaloneMode())
 
+    // Pick up any early beforeinstallprompt / appinstalled captured before React hydration
+    if (window.__attainlyAppInstalled) {
+      setIsInstalled(true)
+      deferredPromptRef.current = null
+      setDeferredPrompt(null)
+    } else if (window.__attainlyDeferredInstallPrompt) {
+      deferredPromptRef.current = window.__attainlyDeferredInstallPrompt
+      setDeferredPrompt(window.__attainlyDeferredInstallPrompt)
+    }
+
     const standaloneQuery = window.matchMedia('(display-mode: standalone)')
     const onDisplayChange = () => setIsStandalone(checkStandaloneMode())
     standaloneQuery.addEventListener?.('change', onDisplayChange)
 
     const onBeforeInstall = (event: Event) => {
       event.preventDefault()
-      setDeferredPrompt(event as BeforeInstallPromptEvent)
+      const bip = event as BeforeInstallPromptEvent
+      window.__attainlyDeferredInstallPrompt = bip
+      deferredPromptRef.current = bip
+      setDeferredPrompt(bip)
+    }
+
+    const onPromptReady = () => {
+      if (window.__attainlyDeferredInstallPrompt) {
+        deferredPromptRef.current = window.__attainlyDeferredInstallPrompt
+        setDeferredPrompt(window.__attainlyDeferredInstallPrompt)
+      }
     }
 
     const onAppInstalled = () => {
+      window.__attainlyDeferredInstallPrompt = null
+      window.__attainlyAppInstalled = true
+      deferredPromptRef.current = null
       setIsInstalled(true)
       setDeferredPrompt(null)
       setGuideOpen(false)
     }
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    window.addEventListener('attainly:pwa-prompt-ready', onPromptReady)
     window.addEventListener('appinstalled', onAppInstalled)
+    window.addEventListener('attainly:pwa-installed', onAppInstalled)
 
     // Feature-detect getInstalledRelatedApps() where supported
     const navWithRelated = window.navigator as Navigator & {
@@ -114,7 +147,9 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
     return () => {
       standaloneQuery.removeEventListener?.('change', onDisplayChange)
       window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+      window.removeEventListener('attainly:pwa-prompt-ready', onPromptReady)
       window.removeEventListener('appinstalled', onAppInstalled)
+      window.removeEventListener('attainly:pwa-installed', onAppInstalled)
     }
   }, [])
 
@@ -128,17 +163,23 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
   }, [guideOpen])
 
   const triggerInstall = useCallback(async () => {
-    if (deferredPrompt) {
+    const promptEvent = deferredPromptRef.current ?? window.__attainlyDeferredInstallPrompt ?? deferredPrompt
+    if (promptEvent) {
       try {
-        await deferredPrompt.prompt()
-        const choice = await deferredPrompt.userChoice
+        await promptEvent.prompt()
+        const choice = await promptEvent.userChoice
+        window.__attainlyDeferredInstallPrompt = null
+        deferredPromptRef.current = null
         setDeferredPrompt(null)
-        if (choice.outcome === 'accepted') {
+        if (choice?.outcome === 'accepted') {
+          window.__attainlyAppInstalled = true
           setIsInstalled(true)
           setGuideOpen(false)
         }
         return
       } catch {
+        window.__attainlyDeferredInstallPrompt = null
+        deferredPromptRef.current = null
         setDeferredPrompt(null)
       }
     }
