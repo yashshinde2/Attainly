@@ -394,6 +394,16 @@ export function AppShell({
 
         {/* Main Content Column */}
         <div className="flex min-w-0 flex-col">
+          {(institutionName.includes('D. Y. Patil School of Engineering and Management') ||
+            process.env.NEXT_PUBLIC_ATTAINLY_DEMO_MODE === 'true') && (
+            <div
+              role="status"
+              data-testid="synthetic-demo-banner"
+              className="border-b border-amber-300/60 bg-amber-50 px-4 py-1.5 text-center text-[11px] font-semibold tracking-wide text-amber-950 dark:border-amber-700/40 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              Synthetic Demonstration — Not Official Institutional Data
+            </div>
+          )}
           <header className="sticky top-0 z-30 relative flex h-16 items-center justify-between gap-3 border-b border-border bg-card/85 px-4 backdrop-blur-md sm:px-7">
             {pendingHref && (
               <div

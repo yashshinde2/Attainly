@@ -391,7 +391,7 @@ export function StudentAchievementsSection({
                         item.result,
                         item.organizer && `Organizer: ${item.organizer}`,
                         item.role && `Role: ${item.role}`,
-                        item.awardedAt && new Date(item.awardedAt).toLocaleDateString(),
+                        item.awardedAt && new Date(item.awardedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' }),
                       ]
                         .filter(Boolean)
                         .join(' • ')}
