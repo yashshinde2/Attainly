@@ -1,8 +1,10 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useActionState, useRef, useState } from 'react'
 import { Edit3, Plus, Search, X } from 'lucide-react'
+import { mapConfigToLegacyCategory } from '@/lib/classification'
 import {
   addStudentAchievement,
   deleteStudentAchievement,
@@ -29,11 +31,19 @@ import {
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
-function mapConfigToLegacyCategory(code: string): 'TECHNICAL' | 'NON_TECHNICAL' | 'SPORTS' | 'CULTURAL' {
-  if (code === 'SPORTS') return 'SPORTS'
-  if (code === 'CULTURAL') return 'CULTURAL'
-  if (code === 'TECHNICAL' || code === 'HACKATHON' || code === 'ACADEMIC') return 'TECHNICAL'
-  return 'NON_TECHNICAL'
+function buildAchievementsHref(params: {
+  page?: number
+  category?: string
+  status?: string
+  q?: string
+}): string {
+  const sp = new URLSearchParams()
+  if (params.page && params.page > 1) sp.set('page', String(params.page))
+  if (params.category) sp.set('category', params.category)
+  if (params.status && params.status !== 'ALL') sp.set('status', params.status)
+  if (params.q?.trim()) sp.set('q', params.q.trim())
+  const qs = sp.toString()
+  return qs ? `/student/achievements?${qs}` : '/student/achievements'
 }
 
 export function StudentAchievementsSection({
@@ -43,6 +53,8 @@ export function StudentAchievementsSection({
   pageSize,
   categories,
   activeCategoryCode,
+  activeStatus = 'ALL',
+  activeQuery = '',
 }: {
   items: Achievement[]
   total: number
@@ -50,35 +62,40 @@ export function StudentAchievementsSection({
   pageSize: number
   categories: AchievementCategoryConfig[]
   activeCategoryCode?: string
+  activeStatus?: 'ALL' | 'VERIFIED' | 'PENDING' | 'REJECTED'
+  activeQuery?: string
 }) {
+  const router = useRouter()
   const [addState, addAction, addPending] = useActionState(addStudentAchievement, initialState)
   const [editState, editAction, editPending] = useActionState(updateStudentAchievement, initialState)
   const [delState, delAction] = useActionState(deleteStudentAchievement, initialState)
   const [editingId, setEditingId] = useState<string | null>(null)
 
-  const [selectedCatCode, setSelectedCatCode] = useState(categories[0]?.code ?? 'TECHNICAL')
+  const defaultCatCode =
+    activeCategoryCode && categories.some((c) => c.code === activeCategoryCode)
+      ? activeCategoryCode
+      : (categories[0]?.code ?? 'TECHNICAL')
+  const [selectedCatCode, setSelectedCatCode] = useState(defaultCatCode)
   const [selectedTeamType, setSelectedTeamType] = useState('INDIVIDUAL')
-  const [showAddForm, setShowAddForm] = useState(items.length === 0)
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'VERIFIED' | 'PENDING' | 'REJECTED'>('ALL')
-  const [searchQuery, setSearchQuery] = useState('')
+  const [showAddForm, setShowAddForm] = useState(items.length === 0 && !activeCategoryCode && activeStatus === 'ALL' && !activeQuery)
+  const [searchInput, setSearchInput] = useState(activeQuery)
   const [draftTitle, setDraftTitle] = useState('')
   const addFormRef = useRef<HTMLFormElement>(null)
 
   const activeCategoryConfig = categories.find((c) => c.code === selectedCatCode)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const filteredItems = items
 
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    return items.filter((item) => {
-      if (statusFilter !== 'ALL' && item.verificationStatus !== statusFilter) return false
-      if (!q) return true
-      return (
-        item.title.toLowerCase().includes(q) ||
-        (item.organizer ?? '').toLowerCase().includes(q) ||
-        (item.categoryCode ?? item.category).toLowerCase().includes(q)
-      )
-    })
-  }, [items, statusFilter, searchQuery])
+  function navigateFilters(next: { page?: number; category?: string; status?: string; q?: string }) {
+    router.push(
+      buildAchievementsHref({
+        page: next.page ?? 1,
+        category: next.category !== undefined ? next.category : activeCategoryCode,
+        status: next.status !== undefined ? next.status : activeStatus,
+        q: next.q !== undefined ? next.q : searchInput,
+      }),
+    )
+  }
 
   return (
     <div className="rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)] sm:p-6">
@@ -244,31 +261,41 @@ export function StudentAchievementsSection({
       {/* Search & Status Filters + Category Filter */}
       <div className="mb-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative min-w-[200px] flex-1 max-w-sm">
-            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter achievements by title or organizer…"
-              aria-label="Filter achievements"
-              className="w-full rounded-lg border border-input bg-background py-1.5 pl-8 pr-3 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
-            />
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              navigateFilters({ q: searchInput })
+            }}
+            className="relative flex min-w-[200px] flex-1 max-w-sm items-center gap-1.5"
+          >
+            <div className="relative flex-1">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Filter achievements by title or organizer…"
+                aria-label="Filter achievements"
+                className="w-full rounded-lg border border-input bg-background py-1.5 pl-8 pr-3 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+              />
+            </div>
+            <button type="submit" className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-muted">
+              Search
+            </button>
+          </form>
           <div className="flex flex-wrap gap-1.5">
             {(['ALL', 'VERIFIED', 'PENDING', 'REJECTED'] as const).map((st) => (
-              <button
+              <Link
                 key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
+                href={buildAchievementsHref({ category: activeCategoryCode, status: st, q: searchInput })}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                  statusFilter === st
+                  activeStatus === st
                     ? 'bg-primary text-primary-foreground'
                     : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
                 {st === 'ALL' ? 'All Statuses' : st === 'REJECTED' ? 'Needs Changes' : st}
-              </button>
+              </Link>
             ))}
           </div>
         </div>
@@ -277,7 +304,7 @@ export function StudentAchievementsSection({
       {/* Category Filter */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Link
-          href="/student/achievements"
+          href={buildAchievementsHref({ status: activeStatus, q: searchInput })}
           className={`rounded-full px-3 py-1 text-xs font-medium ${
             !activeCategoryCode ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
           }`}
@@ -287,7 +314,7 @@ export function StudentAchievementsSection({
         {categories.map((c) => (
           <Link
             key={c.code}
-            href={`/student/achievements?category=${encodeURIComponent(c.code)}`}
+            href={buildAchievementsHref({ category: c.code, status: activeStatus, q: searchInput })}
             className={`rounded-full px-3 py-1 text-xs font-medium ${
               activeCategoryCode === c.code
                 ? 'bg-primary text-primary-foreground'
@@ -297,6 +324,15 @@ export function StudentAchievementsSection({
             {c.name}
           </Link>
         ))}
+        {(activeCategoryCode || activeStatus !== 'ALL' || activeQuery) && (
+          <Link
+            href="/student/achievements"
+            onClick={() => setSearchInput('')}
+            className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            Reset
+          </Link>
+        )}
       </div>
 
       {/* Paginated List */}
@@ -396,7 +432,7 @@ export function StudentAchievementsSection({
           <div className="flex gap-2">
             {page > 1 && (
               <Link
-                href={`/student/achievements?page=${page - 1}${activeCategoryCode ? `&category=${encodeURIComponent(activeCategoryCode)}` : ''}`}
+                href={buildAchievementsHref({ page: page - 1, category: activeCategoryCode, status: activeStatus, q: activeQuery })}
                 className="rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted"
               >
                 Previous
@@ -404,7 +440,7 @@ export function StudentAchievementsSection({
             )}
             {page < totalPages && (
               <Link
-                href={`/student/achievements?page=${page + 1}${activeCategoryCode ? `&category=${encodeURIComponent(activeCategoryCode)}` : ''}`}
+                href={buildAchievementsHref({ page: page + 1, category: activeCategoryCode, status: activeStatus, q: activeQuery })}
                 className="rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted"
               >
                 Next

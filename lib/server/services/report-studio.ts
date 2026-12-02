@@ -5,6 +5,7 @@ import { requirePermission, type AuthenticatedPrincipal } from '../authorization
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { getInstitutionConfigOrDefault } from './institution-config'
 import { REPORT_REGISTRY, type ReportEntityType } from '@/lib/reporting-registry'
+import { buildAchievementCategoryWhere } from '@/lib/classification'
 import type { ReportFilterValues, ReportSummaryMetric, ReportTableResult } from '@/lib/report-types'
 import {
   computeDistinctPublicationStats,
@@ -204,9 +205,7 @@ export async function runStudioReport(
       const catFilter: Prisma.AchievementWhereInput =
         entityType === 'SPORTS_CULTURAL'
           ? { category: { in: ['SPORTS', 'CULTURAL'] } }
-          : filters.categoryCode
-            ? { OR: [{ categoryCode: filters.categoryCode }, { categoryCode: filters.categoryCode as never }] }
-            : {}
+          : (buildAchievementCategoryWhere(filters.categoryCode) as Prisma.AchievementWhereInput)
 
       const includeMissing = Boolean(filters.includeMissingActivityDates)
       const baseWhere: Prisma.AchievementWhereInput = {
@@ -370,11 +369,7 @@ export async function runStudioReport(
         institutionId,
         ...verificationWhere,
         ...(filters.participationLevel ? { participationLevel: filters.participationLevel } : {}),
-        OR: [
-          { categoryCode: 'HACKATHON' },
-          { title: { contains: 'hackathon', mode: 'insensitive' } },
-          { description: { contains: 'hackathon', mode: 'insensitive' } },
-        ],
+        ...(buildAchievementCategoryWhere('HACKATHON') as Prisma.AchievementWhereInput),
         studentProfile: {
           ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
           ...(filters.batchYear ? { admissionYear: filters.batchYear } : {}),

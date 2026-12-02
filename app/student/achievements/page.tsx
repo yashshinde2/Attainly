@@ -9,15 +9,21 @@ import {
 export default async function StudentAchievementsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; category?: string }>
+  searchParams: Promise<{ page?: string; category?: string; status?: string; q?: string }>
 }) {
   const params = await searchParams
   const principal = await getCurrentPrincipal()
   const page = Math.max(1, Number(params.page) || 1)
   const categoryCode = params.category?.trim() || undefined
+  const rawStatus = params.status?.trim().toUpperCase()
+  const status =
+    rawStatus === 'VERIFIED' || rawStatus === 'PENDING' || rawStatus === 'REJECTED'
+      ? rawStatus
+      : undefined
+  const q = params.q?.trim() || undefined
 
   const [paginated, categories] = await Promise.all([
-    listOwnAchievementsPaginated({ principal, page, pageSize: 10, categoryCode }),
+    listOwnAchievementsPaginated({ principal, page, pageSize: 10, categoryCode, status, q }),
     listInstitutionAchievementCategories({ principal }),
   ])
 
@@ -32,6 +38,8 @@ export default async function StudentAchievementsPage({
           pageSize={paginated.pageSize}
           categories={categories}
           activeCategoryCode={categoryCode}
+          activeStatus={status ?? 'ALL'}
+          activeQuery={q ?? ''}
         />
       }
     />

@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { prisma } from '@/lib/server/db'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
-import type { Achievement, AchievementCategoryConfig } from '@/generated/prisma/client'
+import { buildAchievementCategoryWhere } from '@/lib/classification'
+import type { Achievement, AchievementCategoryConfig, Prisma } from '@/generated/prisma/client'
 
 const documentRepository = new PrismaDocumentRepository()
 
@@ -66,20 +67,42 @@ export async function listOwnAchievementsPaginated(input: {
   page?: number
   pageSize?: number
   categoryCode?: string
+  status?: 'VERIFIED' | 'PENDING' | 'REJECTED'
+  q?: string
 }): Promise<{ items: Achievement[]; total: number; page: number; pageSize: number }> {
   requirePermission(input.principal, 'achievement:read_own')
   const page = Math.max(1, input.page ?? 1)
   const pageSize = Math.min(50, Math.max(1, input.pageSize ?? 10))
-  const where = {
+  const q = input.q?.trim()
+  const andFilters: Prisma.AchievementWhereInput[] = []
+
+  const catWhere = buildAchievementCategoryWhere(input.categoryCode) as Prisma.AchievementWhereInput
+  if (Object.keys(catWhere).length > 0) {
+    andFilters.push(catWhere)
+  }
+  if (input.status) {
+    andFilters.push({ verificationStatus: input.status })
+  }
+  if (q) {
+    andFilters.push({
+      OR: [
+        { title: { contains: q, mode: 'insensitive' } },
+        { organizer: { contains: q, mode: 'insensitive' } },
+        { categoryCode: { contains: q, mode: 'insensitive' } },
+      ],
+    })
+  }
+
+  const where: Prisma.AchievementWhereInput = {
     institutionId: input.principal.institutionId,
     studentProfile: { userId: input.principal.userId },
-    ...(input.categoryCode ? { categoryCode: input.categoryCode } : {}),
+    ...(andFilters.length > 0 ? { AND: andFilters } : {}),
   }
 
   const [items, total] = await Promise.all([
     prisma.achievement.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
