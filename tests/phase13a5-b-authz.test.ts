@@ -113,3 +113,113 @@ test('Phase 13A.5-B: parameterized multi-institution, multi-department, ownershi
     AuthenticationRequiredError,
   )
 })
+
+test('Phase 13A.5-B: apiErrorResponse sanitizes internal SQL, path, stack, and secret errors while preserving validation contracts', async () => {
+  const prismaErr = Object.assign(new Error('Invalid `prisma.user.findUnique()` invocation: SELECT * FROM "User" WHERE id = 1'), {
+    name: 'PrismaClientKnownRequestError',
+    code: 'P2002',
+  })
+  const rPrisma = apiErrorResponse(prismaErr, 'Safe fallback.')
+  assert.equal(rPrisma.status, 500)
+  assert.deepEqual(await rPrisma.json(), { error: 'Safe fallback.' })
+
+  const fsErr = Object.assign(new Error('ENOENT: no such file, open C:\\Attainly\\secrets\\key.pem'), { code: 'ENOENT' })
+  const rFs = apiErrorResponse(fsErr, 'Safe fallback.')
+  assert.equal(rFs.status, 500)
+  assert.deepEqual(await rFs.json(), { error: 'Safe fallback.' })
+
+  const secretErr = new Error('Connection failed: postgresql://user:password=supersecret@db.internal:5432/app\n    at connect (d:\\Attainly\\lib\\db.ts:12:5)')
+  const rSecret = apiErrorResponse(secretErr, 'Safe fallback.')
+  assert.equal(rSecret.status, 500)
+  assert.deepEqual(await rSecret.json(), { error: 'Safe fallback.' })
+
+  const typeErr = new TypeError("Cannot read properties of undefined (reading 'institutionId')")
+  const rType = apiErrorResponse(typeErr, 'Safe fallback.')
+  assert.equal(rType.status, 500)
+  assert.deepEqual(await rType.json(), { error: 'Safe fallback.' })
+
+  const syntaxErr = new SyntaxError('Unexpected token } in JSON at position 12')
+  const rSyntax = apiErrorResponse(syntaxErr, 'Safe fallback.')
+  assert.equal(rSyntax.status, 400)
+  assert.deepEqual(await rSyntax.json(), { error: 'Invalid JSON request body.' })
+
+  const zodErr = Object.assign(new Error('Validation failed'), {
+    name: 'ZodError',
+    issues: [{ message: 'Academic year must be YYYY-YY.' }],
+  })
+  const rZod = apiErrorResponse(zodErr, 'Safe fallback.')
+  assert.equal(rZod.status, 400)
+  assert.deepEqual(await rZod.json(), { error: 'Academic year must be YYYY-YY.' })
+})
+
+test('Phase 13A.5-B FND-011: claimNextQueuedImportJob enforces tenant isolation, cron wildcard, and atomic claim', async () => {
+  const prevDbUrl = process.env.DATABASE_URL
+  if (!prevDbUrl) process.env.DATABASE_URL = 'postgresql://stub:stub@127.0.0.1:5432/stub'
+  const { prisma } = await import('../lib/server/db')
+  const { claimNextQueuedImportJob } = await import('../lib/server/services/import-center')
+
+  const jobs = [
+    { id: 'job_b', institutionId: 'inst_b', status: 'QUEUED', attemptCount: 0, maxAttempts: 3, createdAt: new Date('2026-01-01T00:00:00Z'), startedAt: null },
+    { id: 'job_a1', institutionId: 'inst_a', status: 'QUEUED', attemptCount: 0, maxAttempts: 3, createdAt: new Date('2026-01-01T00:01:00Z'), startedAt: null },
+    { id: 'job_a2', institutionId: 'inst_a', status: 'QUEUED', attemptCount: 0, maxAttempts: 3, createdAt: new Date('2026-01-01T00:02:00Z'), startedAt: null },
+  ]
+  const origFindMany = prisma.importJob.findMany
+  const origUpdateMany = prisma.importJob.updateMany
+  let raceFirstCandidate = false
+
+  try {
+    ;(prisma.importJob as unknown as Record<string, unknown>).findMany = async (args: { where?: { institutionId?: string; id?: string } }) => {
+      return jobs.filter((j) => {
+        if (args.where?.institutionId && j.institutionId !== args.where.institutionId) return false
+        if (args.where?.id && j.id !== args.where.id) return false
+        return j.status === 'QUEUED'
+      })
+    }
+    ;(prisma.importJob as unknown as Record<string, unknown>).updateMany = async (args: { where?: { institutionId?: string; id?: string } }) => {
+      if (raceFirstCandidate && args.where?.id === 'job_a1') {
+        return { count: 0 }
+      }
+      const match = jobs.find((j) => j.id === args.where?.id && j.institutionId === args.where?.institutionId && j.status === 'QUEUED')
+      if (!match) return { count: 0 }
+      match.status = 'PROCESSING'
+      return { count: 1 }
+    }
+
+    // 1. Institution A cannot claim B's targeted job
+    const crossTargeted = await claimNextQueuedImportJob('job_b', 'w1', 'inst_a')
+    assert.equal(crossTargeted, null)
+
+    // 2. Institution A untargeted claim skips B's earlier job and claims A's job; atomic race falls through to job_a2
+    raceFirstCandidate = true
+    const claimedA = await claimNextQueuedImportJob(undefined, 'w1', 'inst_a')
+    assert.equal(claimedA?.id, 'job_a2')
+    assert.equal(claimedA?.institutionId, 'inst_a')
+
+    // 3. System cron worker (institutionId = undefined) can claim B's queued job
+    raceFirstCandidate = false
+    const claimedCron = await claimNextQueuedImportJob(undefined, 'cron-w', undefined)
+    assert.equal(claimedCron?.id, 'job_b')
+  } finally {
+    ;(prisma.importJob as unknown as Record<string, unknown>).findMany = origFindMany
+    ;(prisma.importJob as unknown as Record<string, unknown>).updateMany = origUpdateMany
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = prevDbUrl
+  }
+})
+
+test('Phase 13A.5-B: shared rate limiter handles concurrent burst, blocking, and reset recovery', async () => {
+  const { checkSharedRateLimit, resetSharedRateLimit } = await import('../lib/server/rate-limit')
+  const key = `phase13a5-b-burst:${Date.now()}`
+  await resetSharedRateLimit(key)
+
+  const results = await Promise.all(Array.from({ length: 65 }, () => checkSharedRateLimit(key, 60, 60_000)))
+  const allowedCount = results.filter((r) => r.allowed).length
+  const blockedCount = results.filter((r) => !r.allowed).length
+  assert.equal(allowedCount, 60)
+  assert.equal(blockedCount, 5)
+
+  await resetSharedRateLimit(key)
+  const recovered = await checkSharedRateLimit(key, 60, 60_000)
+  assert.equal(recovered.allowed, true)
+  assert.equal(recovered.remaining, 59)
+})
