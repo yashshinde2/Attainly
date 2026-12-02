@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { requirePermission } from '@/lib/server/authorization'
 import { apiErrorResponse } from '@/lib/server/api-error'
 import {
   createCustomFieldDefinition,
@@ -11,6 +12,7 @@ import {
 export async function POST(request: NextRequest) {
   try {
     const principal = await getCurrentPrincipal()
+    requirePermission(principal, 'institution:manage')
     const body = (await request.json()) as Record<string, unknown>
     const action = String(body.action ?? '')
 
