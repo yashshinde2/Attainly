@@ -11,6 +11,8 @@ import { uploadDocument } from '@/lib/server/services/uploads'
 import { findOwnDocumentBySha256 } from '@/lib/server/services/document-intelligence'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
+import { apiErrorResponse } from '@/lib/server/api-error'
+import { isDocumentDownloadAllowed } from '@/lib/server/services/malware-scanner'
 import { resolveDepartmentScope } from '@/lib/server/services/admin-command'
 import { prisma } from '@/lib/server/db'
 
@@ -70,6 +72,7 @@ export async function POST(request: NextRequest) {
       mimeType: uploaded.mimeType,
       sizeBytes: uploaded.sizeBytes,
       sha256: uploaded.sha256,
+      scanStatus: uploaded.scanStatus,
     })
 
     return NextResponse.json(
@@ -79,14 +82,14 @@ export async function POST(request: NextRequest) {
         originalFilename: doc.originalFilename,
         mimeType: doc.mimeType,
         sizeBytes: doc.sizeBytes,
+        scanStatus: uploaded.scanStatus,
       },
       { status: 201 },
     )
   } catch (error) {
     if (error instanceof AuthenticationRequiredError) return NextResponse.json({ error: 'Sign in required.' }, { status: 401 })
     if (error instanceof AuthorizationError) return NextResponse.json({ error: 'You do not have permission to upload documents.' }, { status: 403 })
-    const message = error instanceof Error ? error.message : 'Upload failed.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return apiErrorResponse(error, 'Upload failed.')
   }
 }
 
@@ -152,7 +155,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'You do not have permission to access this document.' }, { status: 403 })
     }
 
-    if ((docRecord as { scanStatus?: string } | null)?.scanStatus === 'QUARANTINED') {
+    if (!isDocumentDownloadAllowed((docRecord as { scanStatus?: string } | null)?.scanStatus)) {
       return NextResponse.json(
         { error: 'This document is quarantined pending security review and cannot be downloaded.' },
         { status: 403 },

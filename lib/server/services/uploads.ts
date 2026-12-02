@@ -1,6 +1,8 @@
 import 'server-only'
 import { createHash } from 'node:crypto'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
+import { ClientError } from '../api-error'
+import { scanDocumentBuffer, type DocumentScanStatus } from './malware-scanner'
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 const ALLOWED_TYPES: Record<string, string[]> = {
@@ -23,19 +25,20 @@ export async function uploadDocument(input: {
   mimeType: string
   sizeBytes: number
   sha256: string
+  scanStatus: DocumentScanStatus
 }> {
   requirePermission(input.principal, 'document:upload')
   if (input.file.size < 1 || input.file.size > MAX_DOCUMENT_BYTES) {
-    throw new Error('Document must be between 1 byte and 10 MB.')
+    throw new ClientError('Document must be between 1 byte and 10 MB.')
   }
   const allowedExts = ALLOWED_TYPES[input.file.type]
   if (!allowedExts) {
-    throw new Error('Only PDF, JPEG, and PNG documents are accepted.')
+    throw new ClientError('Only PDF, JPEG, and PNG documents are accepted.')
   }
 
   const lowerName = input.file.name.toLowerCase()
   if (!allowedExts.some((ext) => lowerName.endsWith(ext))) {
-    throw new Error('File extension does not match the declared document type.')
+    throw new ClientError('File extension does not match the declared document type.')
   }
 
   const buffer = Buffer.from(await input.file.arrayBuffer())
@@ -45,7 +48,12 @@ export async function uploadDocument(input: {
     : input.file.type === 'image/png'
       ? signature[0] === 0x89 && signature[1] === 0x50 && signature[2] === 0x4e && signature[3] === 0x47
       : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff
-  if (!validSignature) throw new Error('File contents do not match the declared document type.')
+  if (!validSignature) throw new ClientError('File contents do not match the declared document type.')
+
+  const scan = scanDocumentBuffer(buffer)
+  if (scan.status === 'QUARANTINED') {
+    throw new ClientError('Document failed security scan and was quarantined.', 422)
+  }
 
   const sha256 = createHash('sha256').update(buffer).digest('hex')
 
@@ -66,5 +74,6 @@ export async function uploadDocument(input: {
     mimeType: input.file.type,
     sizeBytes: input.file.size,
     sha256,
+    scanStatus: scan.status,
   }
 }

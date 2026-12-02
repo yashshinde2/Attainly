@@ -2,7 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { put } from '@vercel/blob'
 import { resolveBlobReadWriteToken } from '../env'
 import type { DocumentStorage } from '../services/uploads'
@@ -14,8 +14,13 @@ const EXTENSIONS: Record<string, string> = {
 }
 
 export function resolveLocalBlobPath(pathname: string): string {
+  const rootDir = resolve(join(tmpdir(), 'attainly-blobs'))
   const safeRelative = pathname.replace(/^\/+/, '').replace(/\.\.+/g, '_')
-  return join(tmpdir(), 'attainly-blobs', safeRelative)
+  const resolved = resolve(rootDir, safeRelative)
+  if (resolved !== rootDir && !resolved.startsWith(`${rootDir}${sep}`)) {
+    throw new Error('Invalid document path.')
+  }
+  return resolved
 }
 
 export class VercelBlobDocumentStorage implements DocumentStorage {

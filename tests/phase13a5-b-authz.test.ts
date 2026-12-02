@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { apiErrorResponse } from '../lib/server/api-error'
+import { apiErrorResponse, ClientError } from '../lib/server/api-error'
 import { AuthenticationRequiredError } from '../lib/server/action-guard'
 import { AuthorizationError, requireInstitutionScope, requirePermission } from '../lib/server/authorization'
 import { resolveActivePrincipalFromRecord } from '../lib/server/current-principal'
@@ -31,9 +31,13 @@ test('Phase 13A.5-B FND-001: apiErrorResponse maps 401, 403, and 400 consistentl
   assert.equal(r403.status, 403)
   assert.deepEqual(await r403.json(), { error: 'Forbidden.' })
 
-  const r400 = apiErrorResponse(new Error('Bad payload'), 'fallback')
+  const r400 = apiErrorResponse(new ClientError('Bad payload'), 'fallback')
   assert.equal(r400.status, 400)
   assert.deepEqual(await r400.json(), { error: 'Bad payload' })
+
+  const rUnknown = apiErrorResponse(new Error('Internal detail should not leak'), 'fallback')
+  assert.equal(rUnknown.status, 500)
+  assert.deepEqual(await rUnknown.json(), { error: 'fallback' })
 })
 
 test('Phase 13A.5-B: all 33 API route handlers using getCurrentPrincipal map 401/403', () => {

@@ -11,6 +11,7 @@ export interface CreateDocumentInput {
   mimeType: string
   sizeBytes: number
   sha256?: string | null
+  scanStatus?: string | null
   entityType?: string | null
   entityId?: string | null
 }
@@ -58,6 +59,7 @@ export class PrismaDocumentRepository {
         mimeType: input.mimeType,
         sizeBytes: input.sizeBytes,
         sha256: input.sha256 ?? null,
+        scanStatus: input.scanStatus ?? 'NOT_SCANNED',
         entityType: input.entityType ?? null,
         entityId: input.entityId ?? null,
       },
