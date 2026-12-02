@@ -57,11 +57,11 @@ const nextConfig = {
         key: 'Content-Security-Policy',
         value: [
           "default-src 'self'",
-          "script-src 'self' 'unsafe-inline' https://va.vercel-scripts.com",
+          "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://va.vercel-scripts.com",
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: blob:",
           "font-src 'self' data:",
-          "connect-src 'self' https://vitals.vercel-insights.com https://va.vercel-scripts.com",
+          "connect-src 'self' data: blob: https://vitals.vercel-insights.com https://va.vercel-scripts.com",
           "worker-src 'self'",
           "manifest-src 'self'",
           "frame-src 'self' blob:",
