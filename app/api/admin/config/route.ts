@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { AuthorizationError } from '@/lib/server/authorization'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import {
   createCustomFieldDefinition,
   setCustomFieldActive,
@@ -44,8 +44,6 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: `Unsupported action: ${action}` }, { status: 400 })
     }
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Configuration update failed.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Configuration update failed.')
   }
 }

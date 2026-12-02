@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { buildBulkDossierZip } from '@/lib/server/services/dossier-export'
 
@@ -22,8 +23,6 @@ export async function POST(request: NextRequest) {
       },
     })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Bulk dossier export failed.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Bulk dossier export failed.')
   }
 }

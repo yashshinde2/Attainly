@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { requirePermission } from '@/lib/server/authorization'
 import {
   claimNextQueuedExportJob,
@@ -48,8 +49,7 @@ async function handleWorker(request: NextRequest) {
       { status: 200 },
     )
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Export worker error.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return apiErrorResponse(error, 'Export worker error.')
   }
 }
 

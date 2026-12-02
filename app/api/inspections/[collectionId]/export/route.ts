@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { generateInspectionZipPackage } from '@/lib/server/services/inspection'
 import { enqueueInspectionExportJob, preflightInspectionExport } from '@/lib/server/services/export-jobs'
 
@@ -36,7 +37,6 @@ export async function GET(
       },
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to generate inspection package.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return apiErrorResponse(error, 'Failed to generate inspection package.')
   }
 }

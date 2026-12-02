@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { AuthorizationError } from '@/lib/server/authorization'
 import {
   executeStudentLifecycleTransition,
@@ -22,8 +23,6 @@ export async function POST(request: NextRequest) {
     const preview = await previewStudentLifecycleTransition(principal, body)
     return NextResponse.json({ preview }, { status: 200 })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Student lifecycle transition failed.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Student lifecycle transition failed.')
   }
 }

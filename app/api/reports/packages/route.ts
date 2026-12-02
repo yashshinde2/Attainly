@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { requirePermission } from '@/lib/server/authorization'
 import { generateReportPackage } from '@/lib/server/services/report-packages'
 import { isReportPackageKey } from '@/lib/report-packages'
@@ -84,11 +85,6 @@ export async function POST(request: Request) {
       },
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Report package generation failed.'
-    const status =
-      error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number'
-        ? error.statusCode
-        : 400
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Report package generation failed.')
   }
 }

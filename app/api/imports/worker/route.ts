@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import {
   assertCanAccessImportCenter,
   claimNextQueuedImportJob,
@@ -17,10 +18,12 @@ function isAuthorizedCron(request: NextRequest): boolean {
 async function handleWorker(request: NextRequest) {
   try {
     let targetJobId: string | undefined = request.nextUrl.searchParams.get('jobId') || undefined
+    let scopedInstitutionId: string | undefined
 
     if (!isAuthorizedCron(request)) {
       const principal = await getCurrentPrincipal()
       assertCanAccessImportCenter(principal)
+      scopedInstitutionId = principal.institutionId
     }
 
     if (!targetJobId && request.method === 'POST') {
@@ -32,7 +35,7 @@ async function handleWorker(request: NextRequest) {
       }
     }
 
-    const claimed = await claimNextQueuedImportJob(targetJobId)
+    const claimed = await claimNextQueuedImportJob(targetJobId, undefined, scopedInstitutionId)
     if (!claimed) {
       return NextResponse.json({ processed: false, reason: 'No queued import jobs found.' }, { status: 200 })
     }
@@ -52,8 +55,7 @@ async function handleWorker(request: NextRequest) {
       { status: 200 },
     )
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Import worker error.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return apiErrorResponse(error, 'Import worker error.')
   }
 }
 

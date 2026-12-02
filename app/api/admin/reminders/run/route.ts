@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { requirePermission } from '@/lib/server/authorization'
 import { prisma } from '@/lib/server/db'
 import { runDurableRemindersForInstitution } from '@/lib/server/services/admin-action-center'
@@ -27,8 +28,7 @@ async function handleReminders(request: NextRequest) {
     const res = await runDurableRemindersForInstitution(principal.institutionId)
     return NextResponse.json(res, { status: 200 })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Reminder execution failed.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return apiErrorResponse(error, 'Reminder execution failed.')
   }
 }
 

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { createAcademicYear, createBatch } from '@/lib/server/services/admin-command'
 import { setCurrentAcademicYear } from '@/lib/server/services/lifecycle'
@@ -44,8 +45,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ academicYear: ay }, { status: 201 })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Academic year operation failed.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Academic year operation failed.')
   }
 }

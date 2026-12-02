@@ -539,6 +539,7 @@ const WORKER_LEASE_MS = 2 * 60 * 1000
 export async function claimNextQueuedImportJob(
   targetJobId?: string,
   customWorkerId?: string,
+  institutionId?: string,
 ) {
   const now = new Date()
   const workerId = customWorkerId ?? `import-worker-${process.pid}-${randomUUID().slice(0, 8)}`
@@ -546,6 +547,7 @@ export async function claimNextQueuedImportJob(
 
   const candidates = await prisma.importJob.findMany({
     where: {
+      ...(institutionId ? { institutionId } : {}),
       ...(targetJobId ? { id: targetJobId } : {}),
       OR: [
         { status: 'QUEUED' },

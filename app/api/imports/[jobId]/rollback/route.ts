@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { AuthorizationError } from '@/lib/server/authorization'
 import {
   previewImportJobRollback,
@@ -16,9 +17,7 @@ export async function GET(
     const preview = await previewImportJobRollback({ principal, jobId })
     return NextResponse.json(preview, { status: 200 })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Failed to preview import rollback.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Failed to preview import rollback.')
   }
 }
 
@@ -32,8 +31,6 @@ export async function POST(
     const result = await rollbackImportJob({ principal, jobId })
     return NextResponse.json(result, { status: 200 })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Failed to roll back import job.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Failed to roll back import job.')
   }
 }

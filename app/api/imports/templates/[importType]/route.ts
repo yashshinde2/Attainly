@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { apiErrorResponse } from '@/lib/server/api-error'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { assertCanAccessImportCenter } from '@/lib/server/services/import-center'
 import { isImportTypeKey } from '@/lib/import-types'
@@ -41,8 +42,6 @@ export async function GET(
       },
     })
   } catch (error) {
-    const status = error instanceof AuthorizationError ? 403 : 400
-    const message = error instanceof Error ? error.message : 'Failed to generate template.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Failed to generate template.')
   }
 }
