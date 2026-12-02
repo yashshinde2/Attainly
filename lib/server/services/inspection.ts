@@ -7,6 +7,7 @@ import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-st
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
+import { isDocumentDownloadAllowed } from './malware-scanner'
 import { buildCsvContent } from '@/lib/report-types'
 import type { ReportEntityType } from '@/lib/reporting-registry'
 import { runStudioReport } from './report-studio'
@@ -187,24 +188,28 @@ export async function generateInspectionZipPackage(
     let includedBinary = false
     let note: string | undefined
 
-    try {
-      const token = resolveBlobReadWriteToken()
-      if (!token) {
-        const fileBuf = await readFile(resolveLocalBlobPath(d.pathname))
-        entries.push({ name: archivePath, data: fileBuf })
-        includedBinary = true
-      } else {
-        const blobRes = await get(d.pathname, { access: 'private', token })
-        if (blobRes && blobRes.statusCode === 200 && blobRes.stream) {
-          const fileBuf = await readStreamToBuffer(blobRes.stream)
+    if (!isDocumentDownloadAllowed(d.scanStatus)) {
+      note = 'Excluded: document is quarantined or failed security scan'
+    } else {
+      try {
+        const token = resolveBlobReadWriteToken()
+        if (!token) {
+          const fileBuf = await readFile(resolveLocalBlobPath(d.pathname))
           entries.push({ name: archivePath, data: fileBuf })
           includedBinary = true
         } else {
-          note = 'Private blob not found in storage'
+          const blobRes = await get(d.pathname, { access: 'private', token })
+          if (blobRes && blobRes.statusCode === 200 && blobRes.stream) {
+            const fileBuf = await readStreamToBuffer(blobRes.stream)
+            entries.push({ name: archivePath, data: fileBuf })
+            includedBinary = true
+          } else {
+            note = 'Private blob not found in storage'
+          }
         }
+      } catch (err) {
+        note = err instanceof Error ? err.message : 'Storage retrieval unavailable'
       }
-    } catch (err) {
-      note = err instanceof Error ? err.message : 'Storage retrieval unavailable'
     }
 
     evidenceManifestEntries.push({

@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
+import { isDocumentDownloadAllowed } from './malware-scanner'
 import { getInstitutionConfigOrDefault } from './institution-config'
 import { runStudioReport } from './report-studio'
 import {
@@ -577,18 +578,23 @@ export async function generateReportPackage(
     evidencePathList.length > 0
       ? await prisma.document.findMany({
           where: { institutionId, pathname: { in: evidencePathList } },
-          select: { id: true, pathname: true, version: true },
+          select: { id: true, pathname: true, version: true, scanStatus: true },
         })
       : []
   const docByUrl = new Map(docVersionRows.map((d) => [d.pathname, d]))
-  const evidenceVersions: EvidenceVersionRef[] = evidencePathList.map((pathname) => {
-    const doc = docByUrl.get(pathname)
-    return {
-      pathname,
-      documentId: doc?.id ?? null,
-      version: doc?.version ?? null,
-    }
-  })
+  const evidenceVersions: EvidenceVersionRef[] = evidencePathList
+    .filter((pathname) => {
+      const doc = docByUrl.get(pathname)
+      return !doc || isDocumentDownloadAllowed(doc.scanStatus)
+    })
+    .map((pathname) => {
+      const doc = docByUrl.get(pathname)
+      return {
+        pathname,
+        documentId: doc?.id ?? null,
+        version: doc?.version ?? null,
+      }
+    })
 
   const generatedAt = new Date().toISOString()
 
