@@ -110,3 +110,27 @@ test('PWA platform detection isolates Android/Windows touch devices from Apple i
   )
   assert.equal(winTouch.platform, 'windows')
 })
+
+test('Phase 13A.6: PwaInstallProvider exposes Install Now when prompt ready and hides InstallPrompt in standalone', () => {
+  const pwaProvider = readFileSync(join(ROOT, 'components/pwa-install-provider.tsx'), 'utf8')
+  const installPrompt = readFileSync(join(ROOT, 'components/install-prompt.tsx'), 'utf8')
+  const manifestSrc = readFileSync(join(ROOT, 'app/manifest.ts'), 'utf8')
+
+  assert.ok(pwaProvider.includes('Install Now'))
+  assert.ok(pwaProvider.includes('checkStandaloneMode'))
+  assert.ok(installPrompt.includes('if (!mounted || isStandalone || isInstalled) return null'))
+  assert.match(manifestSrc, /id:\s*'\/'/)
+  assert.match(manifestSrc, /start_url:\s*'\/'/)
+  assert.match(manifestSrc, /scope:\s*'\/'/)
+  assert.match(manifestSrc, /display:\s*'standalone'/)
+  assert.match(manifestSrc, /192x192/)
+  assert.match(manifestSrc, /512x512/)
+  assert.match(manifestSrc, /maskable/)
+})
+
+test('Phase 13A.6: AppShell defers mobile drawer close until route commits and prefetches heavy tabs on intent', () => {
+  const shellSrc = readFileSync(join(ROOT, 'components/app-shell.tsx'), 'utf8')
+  assert.match(shellSrc, /useEffect\(\(\)\s*=>\s*\{\s*setPendingHref\(null\)\s*setMobileOpen\(false\)\s*\},\s*\[pathname\]\)/)
+  assert.ok(shellSrc.includes('onMouseEnter={() => router.prefetch(item.href)}'))
+  assert.ok(shellSrc.includes('onTouchStart={() => router.prefetch(item.href)}'))
+})

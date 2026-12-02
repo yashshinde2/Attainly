@@ -58,7 +58,7 @@ export function detectInstallGuide(userAgent: string, maxTouchPoints = 0): PwaIn
         title: 'Install Attainly on macOS (Safari)',
         subtitle: 'Add Attainly to your Mac Dock as a standalone web app.',
         steps: [
-          'Click the Share button in Safari’s toolbar (or open the File menu).',
+          'Open the File menu in Safari (or click Share in the toolbar).',
           'Choose "Add to Dock…".',
           'Click "Add" to launch Attainly directly from your Dock.',
         ],

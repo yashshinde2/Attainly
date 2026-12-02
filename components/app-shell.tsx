@@ -160,6 +160,7 @@ export function AppShell({
 
   useEffect(() => {
     setPendingHref(null)
+    setMobileOpen(false)
   }, [pathname])
 
   useEffect(() => {
@@ -301,9 +302,15 @@ export function AppShell({
                       key={item.href}
                       href={item.href}
                       prefetch={HEAVY_PREFETCH_DISABLED_HREFS.has(item.href) ? false : undefined}
+                      onMouseEnter={() => router.prefetch(item.href)}
+                      onFocus={() => router.prefetch(item.href)}
+                      onTouchStart={() => router.prefetch(item.href)}
                       onClick={() => {
-                        setMobileOpen(false)
-                        if (pathname !== item.href) setPendingHref(item.href)
+                        if (pathname === item.href) {
+                          setMobileOpen(false)
+                        } else {
+                          setPendingHref(item.href)
+                        }
                       }}
                       title={isCompact ? item.label : undefined}
                       aria-current={active ? 'page' : undefined}

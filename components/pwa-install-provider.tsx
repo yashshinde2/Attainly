@@ -256,13 +256,26 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
               </p>
             )}
 
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5 flex justify-end gap-2">
+              {Boolean(deferredPrompt) && (
+                <button
+                  type="button"
+                  onClick={() => void triggerInstall()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Download aria-hidden="true" size={14} />
+                  Install Now
+                </button>
+              )}
               <button
                 type="button"
                 onClick={closeGuide}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  deferredPrompt
+                    ? 'border border-border bg-background text-foreground hover:bg-muted'
+                    : 'bg-primary text-primary-foreground hover:opacity-90'
+                }`}
               >
-                <Download aria-hidden="true" size={14} />
                 Got it
               </button>
             </div>
