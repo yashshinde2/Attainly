@@ -56,7 +56,7 @@ async function resolveDateWindow(
   if (filters.dateTo) {
     const d = new Date(filters.dateTo)
     if (!Number.isNaN(d.getTime())) {
-      d.setHours(23, 59, 59, 999)
+      d.setUTCHours(23, 59, 59, 999)
       to = d
     }
   }
