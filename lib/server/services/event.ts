@@ -361,10 +361,16 @@ export async function registerForEventWithEligibility(
   const { institutionId, userId } = principal
   const data = detailedRegistrationSchema.parse(raw)
 
-  const [event, user, existing] = await Promise.all([
+  const [event, activeParticipantCount, user, existing] = await Promise.all([
     prisma.event.findUnique({
       where: { institutionId_id: { institutionId, id: data.eventId } },
-      include: { _count: { select: { participation: true } } },
+    }),
+    prisma.eventParticipation.count({
+      where: {
+        institutionId,
+        eventId: data.eventId,
+        registrationStatus: { not: 'CANCELLED' },
+      },
     }),
     prisma.user.findUnique({
       where: { institutionId_id: { institutionId, id: userId } },
@@ -394,7 +400,7 @@ export async function registerForEventWithEligibility(
       eligibilityRoles: event.eligibilityRoles,
       eligibleDepartmentIds: event.eligibleDepartmentIds,
       eligibleBatches: event.eligibleBatches,
-      currentParticipantCount: event._count.participation,
+      currentParticipantCount: activeParticipantCount,
       isAlreadyRegistered: existing !== null && existing.registrationStatus !== 'CANCELLED',
     },
     {
@@ -413,14 +419,22 @@ export async function registerForEventWithEligibility(
   }
 
   return prisma.$transaction(async (tx) => {
-    const activeCount = await tx.eventParticipation.count({
-      where: {
-        institutionId,
-        eventId: data.eventId,
-        registrationStatus: { not: 'CANCELLED' },
-      },
-    })
-    const isRejoining = !existing || existing.registrationStatus === 'CANCELLED'
+    // Lock Event row to serialize concurrent capacity checks under READ COMMITTED
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${data.eventId} FOR UPDATE`
+
+    const [activeCount, freshExisting] = await Promise.all([
+      tx.eventParticipation.count({
+        where: {
+          institutionId,
+          eventId: data.eventId,
+          registrationStatus: { not: 'CANCELLED' },
+        },
+      }),
+      tx.eventParticipation.findUnique({
+        where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId } },
+      }),
+    ])
+    const isRejoining = !freshExisting || freshExisting.registrationStatus === 'CANCELLED'
     if (event.capacity !== null && isRejoining && activeCount >= event.capacity) {
       throw new Error('This event has reached full capacity.')
     }

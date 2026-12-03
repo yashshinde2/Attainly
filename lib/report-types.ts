@@ -70,6 +70,9 @@ export function buildCsvContent(result: ReportTableResult): string {
     `# Metric Definition,${escapeCsvCell(result.countingUnit ?? result.subtitle)}`,
     `# Verification Scope,${escapeCsvCell(result.verificationScope ?? 'Verified records only')}`,
     `# Generated At,${escapeCsvCell(result.generatedAt)}`,
+    ...(result.truncated
+      ? [`# Warning,${escapeCsvCell(`Export truncated at ${result.rows.length} of ${result.totalRows ?? result.rows.length} total rows.`)}`]
+      : []),
   ]
   const header = result.columns.map((c) => escapeCsvCell(c.label)).join(',')
   const body = result.rows.map((row) =>

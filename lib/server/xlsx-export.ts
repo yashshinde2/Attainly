@@ -63,6 +63,10 @@ export async function buildNativeXlsxBuffer(result: ReportTableResult): Promise<
     ['Verification Scope', result.verificationScope ?? 'Verified records only'],
     ['Generated At', result.generatedAt],
     ['Total Rows', String(result.totalRows ?? result.rows.length)],
+    ['Exported Rows', String(result.rows.length)],
+    ...(result.truncated
+      ? [['Truncation Warning', `Export truncated at ${result.rows.length} of ${result.totalRows ?? result.rows.length} total rows.`] as [string, string]]
+      : []),
     [
       'Applied Filters',
       result.appliedFilters && Object.keys(result.appliedFilters).length > 0

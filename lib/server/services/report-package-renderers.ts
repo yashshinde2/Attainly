@@ -131,8 +131,7 @@ const pdfStyles = StyleSheet.create({
     color: '#0f172a',
   },
   table: {
-    borderWidth: 0.5,
-    borderColor: '#cbd5e1',
+    width: '100%',
   },
   tableHeaderRow: {
     flexDirection: 'row',
@@ -142,8 +141,10 @@ const pdfStyles = StyleSheet.create({
   },
   tableRow: {
     flexDirection: 'row',
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#e2e8f0',
+  },
+  tableRowAlt: {
+    flexDirection: 'row',
+    backgroundColor: '#f8fafc',
   },
   tableCellHeader: {
     flex: 1,
@@ -181,8 +182,6 @@ const pdfStyles = StyleSheet.create({
     right: 32,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    borderTopWidth: 0.5,
-    borderTopColor: '#cbd5e1',
     paddingTop: 4,
     fontSize: 7.5,
     color: '#64748b',
@@ -195,7 +194,7 @@ function formatCellValue(val: unknown): string {
   return String(val)
 }
 
-const PDF_ROW_CAP_PER_SECTION = 150
+const PDF_ROW_CAP_PER_SECTION = 50
 
 export async function buildReportPackagePdfBuffer(
   pkg: GeneratedReportPackage,
@@ -218,11 +217,21 @@ export async function buildReportPackagePdfBuffer(
       'Truncation Disclosure',
       pkg.metadata.truncationWarnings?.length
         ? pkg.metadata.truncationWarnings.join(' | ')
-        : 'None (all matched rows included up to PDF cap of 150 rows/section)',
+        : 'None (all matched rows included up to PDF cap of 50 rows/section)',
     ],
     ['Generated At', pkg.metadata.generatedAt],
     ['Snapshot ID', pkg.metadata.snapshotId],
   ]
+
+  const renderFooter = () =>
+    e(
+      View,
+      { style: pdfStyles.footer, fixed: true },
+      e(Text, null, `${pkg.institutionName} • Snapshot ${pkg.snapshotId}`),
+      e(Text, {
+        render: ({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`,
+      }),
+    )
 
   const doc = e(
     Document,
@@ -247,7 +256,7 @@ export async function buildReportPackagePdfBuffer(
       // Audit Metadata Box
       e(
         View,
-        { style: pdfStyles.metaBox },
+        { style: pdfStyles.metaBox, wrap: false },
         e(Text, { style: pdfStyles.metaTitle }, 'Audit Metadata & Methodology'),
         ...metaEntries.map(([k, v], idx) =>
           e(
@@ -258,14 +267,25 @@ export async function buildReportPackagePdfBuffer(
           ),
         ),
       ),
-      // Sections
-      ...pkg.sections.map((section) => {
-        const displayRows = section.rows.slice(0, PDF_ROW_CAP_PER_SECTION)
-        const visibleColumns = section.columns.slice(0, 7)
+      // Disclaimer
+      e(
+        View,
+        { style: pdfStyles.disclaimerBox, wrap: false },
+        e(Text, { style: pdfStyles.disclaimerText }, pkg.metadata.disclaimer),
+      ),
+      renderFooter(),
+    ),
+    // One Page per Section to prevent multi-section Yoga coordinate overflow
+    ...pkg.sections.map((section) => {
+      const displayRows = section.rows.slice(0, PDF_ROW_CAP_PER_SECTION)
+      const visibleColumns = section.columns.slice(0, 7)
 
-        return e(
+      return e(
+        Page,
+        { key: section.id, size: 'A4', style: pdfStyles.page, wrap: true },
+        e(
           View,
-          { key: section.id, style: pdfStyles.sectionBlock },
+          { style: pdfStyles.sectionBlock },
           e(
             View,
             { style: pdfStyles.sectionHeader, wrap: false },
@@ -320,7 +340,7 @@ export async function buildReportPackagePdfBuffer(
                 ...displayRows.map((row, rowIdx) =>
                   e(
                     View,
-                    { key: `r-${rowIdx}`, style: pdfStyles.tableRow, wrap: false },
+                    { key: `r-${rowIdx}`, style: rowIdx % 2 === 1 ? pdfStyles.tableRowAlt : pdfStyles.tableRow, wrap: false },
                     ...visibleColumns.map((col) =>
                       e(
                         Text,
@@ -338,24 +358,10 @@ export async function buildReportPackagePdfBuffer(
                 `Showing first ${PDF_ROW_CAP_PER_SECTION} of ${section.totalRows} rows in PDF. Export XLSX for the complete dataset.`,
               )
             : null,
-        )
-      }),
-      // Disclaimer
-      e(
-        View,
-        { style: pdfStyles.disclaimerBox, wrap: false },
-        e(Text, { style: pdfStyles.disclaimerText }, pkg.metadata.disclaimer),
-      ),
-      // Fixed Page Footer
-      e(
-        View,
-        { style: pdfStyles.footer, fixed: true },
-        e(Text, null, `${pkg.institutionName} • Snapshot ${pkg.snapshotId}`),
-        e(Text, {
-          render: ({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`,
-        }),
-      ),
-    ),
+        ),
+        renderFooter(),
+      )
+    }),
   )
 
   return renderToBuffer(doc)
@@ -411,7 +417,7 @@ export async function buildReportPackageXlsxBuffer(
       'Truncation Disclosure',
       pkg.metadata.truncationWarnings?.length
         ? pkg.metadata.truncationWarnings.join(' | ')
-        : 'None (all matched rows included up to PDF cap of 150 rows/section)',
+        : 'None (all matched rows included up to PDF cap of 50 rows/section)',
     ],
     ['Generated At', pkg.metadata.generatedAt],
     ['Snapshot ID', pkg.metadata.snapshotId],

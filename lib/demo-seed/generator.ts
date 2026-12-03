@@ -106,10 +106,16 @@ export async function generateDypsemDemoDataset(
 
   const startedAt = Date.now()
   const refDate = new Date(`${config.referenceDate}T12:00:00.000Z`)
-  const demoSecret = process.env.DEMO_SEED_PASSWORD ?? config.demoPassword ?? 'AttainlyDemo!2026'
   const allowlistedSet = new Set(config.allowlistedEmails)
-  const hashForAllowlisted = async (email: string): Promise<string | null> =>
-    allowlistedSet.has(email) ? hash(demoSecret, 10) : null
+  const allowlistedCreds = config.allowlistedCredentials ?? {}
+  const hashForAllowlisted = async (email: string): Promise<string | null> => {
+    if (!allowlistedSet.has(email)) return null
+    const secret = allowlistedCreds[email]
+    if (!secret || secret.length < 12) {
+      throw new Error(`Missing or weak independent credential for allowlisted demo account: ${email}`)
+    }
+    return hash(secret, 10)
+  }
   const instId = config.institution.id
 
   // 1. Institution + InstitutionConfig
@@ -1179,7 +1185,8 @@ export async function generateDypsemDemoDataset(
     ],
     skipDuplicates: true,
   })
-  // AUD-01: Reconcile any previously seeded non-allowlisted users so they cannot authenticate
+  // AUD-01: Reconcile any previously seeded non-allowlisted users so they cannot authenticate,
+  // and ensure each allowlisted user holds its own independent strong password hash.
   await prisma.user.updateMany({
     where: {
       institutionId: { in: [instId, ctrlId] },
@@ -1187,6 +1194,15 @@ export async function generateDypsemDemoDataset(
     },
     data: { isActive: false, passwordHash: null },
   })
+  for (const allowedEmail of config.allowlistedEmails) {
+    const h = await hashForAllowlisted(allowedEmail)
+    if (h) {
+      await prisma.user.updateMany({
+        where: { institutionId: { in: [instId, ctrlId] }, email: allowedEmail },
+        data: { isActive: true, passwordHash: h },
+      })
+    }
+  }
   await prisma.studentProfile.createMany({
     data: [
       {

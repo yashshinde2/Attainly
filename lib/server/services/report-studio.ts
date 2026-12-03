@@ -74,7 +74,7 @@ function buildVerificationWhere(filters: ReportFilterValues) {
   return { verificationStatus: 'VERIFIED' as const }
 }
 
-const EXPORT_MAX_ROWS = 10000
+const EXPORT_MAX_ROWS = 50000
 
 function applySortAndPaginate<T extends Record<string, string | number | boolean>>(
   rows: T[],

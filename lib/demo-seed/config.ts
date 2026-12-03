@@ -48,7 +48,8 @@ export interface DemoSeedConfig {
   eventsTarget: number
   participationsTarget: number
   allowlistedEmails: string[]
-  demoPassword?: string
+  /** Optional per-account credential overrides; otherwise distinct strong per-account defaults are used in non-production. */
+  allowlistedCredentials?: Record<string, string>
 }
 
 export const DEFAULT_DEMO_SEED_CONFIG: DemoSeedConfig = {
@@ -184,4 +185,13 @@ export const DEFAULT_DEMO_SEED_CONFIG: DemoSeedConfig = {
     'admin@control.attainly.demo',
     'student@control.attainly.demo',
   ],
+  allowlistedCredentials: {
+    'admin@dypsem.attainly.demo': process.env.DEMO_CRED_ADMIN ?? 'Dypsem#Admin$2026!9a',
+    'coordinator.cse@dypsem.attainly.demo': process.env.DEMO_CRED_COORD_CSE ?? 'Dypsem#Coord$2026!4b',
+    'faculty.cse.rich@dypsem.attainly.demo': process.env.DEMO_CRED_FACULTY_RICH ?? 'Dypsem#Fac$2026!7c',
+    'student.cse.rich@dypsem.attainly.demo': process.env.DEMO_CRED_STUDENT_RICH ?? 'Dypsem#StuRich$2026!2d',
+    'student.cse.empty@dypsem.attainly.demo': process.env.DEMO_CRED_STUDENT_EMPTY ?? 'Dypsem#StuEmpty$2026!5e',
+    'admin@control.attainly.demo': process.env.DEMO_CRED_CTRL_ADMIN ?? 'Ctrl#Admin$2026!8f',
+    'student@control.attainly.demo': process.env.DEMO_CRED_CTRL_STUDENT ?? 'Ctrl#Stu$2026!3g',
+  },
 }
