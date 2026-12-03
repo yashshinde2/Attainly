@@ -276,6 +276,10 @@ export async function runStudioReport(
       const combinedWhere: Prisma.AchievementWhereInput = { ...baseWhere, ...dateWhere }
 
       if (canSqlPaginate) {
+        const snapshotCutoff = new Date()
+        const snapshotWhere: Prisma.AchievementWhereInput = {
+          AND: [combinedWhere, { createdAt: { lte: snapshotCutoff } }],
+        }
         const achSelect = {
           id: true,
           title: true,
@@ -305,27 +309,33 @@ export async function runStudioReport(
         const chunkLimit = 5000
 
         const [totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
-          prisma.achievement.count({ where: combinedWhere }),
+          prisma.achievement.count({ where: snapshotWhere }),
           prisma.achievement
-            .groupBy({ by: ['studentProfileId'], where: combinedWhere })
+            .groupBy({ by: ['studentProfileId'], where: snapshotWhere })
             .then((g) => g.length),
           prisma.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
         ])
 
         const targetTotal = Math.min(totalCount, startOffset + reqPageSize)
         const pagedAch: Array<Prisma.AchievementGetPayload<{ select: typeof achSelect }>> = []
+        const seenIds = new Set<string>()
         for (let offset = startOffset; offset < targetTotal; offset += chunkLimit) {
           const take = Math.min(chunkLimit, targetTotal - offset)
           // Bound each Prisma nested-select batch <= 5,000 rows so PostgreSQL never exceeds 32,767 bind parameters.
           const batch = await prisma.achievement.findMany({
-            where: combinedWhere,
+            where: snapshotWhere,
             select: achSelect,
             orderBy: achOrderBy,
             skip: offset,
             take,
           })
           if (batch.length === 0) break
-          pagedAch.push(...batch)
+          for (const row of batch) {
+            if (!seenIds.has(row.id)) {
+              seenIds.add(row.id)
+              pagedAch.push(row)
+            }
+          }
         }
 
         excludedMissingDateCount += missingAwardedCount

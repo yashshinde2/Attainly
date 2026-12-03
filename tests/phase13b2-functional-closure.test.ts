@@ -106,17 +106,41 @@ describe('Phase 13B.2/13B.3 — Functional QA, Lifecycle, >10k DB Export & Owner
       })
       assert.equal(badSem.invalidRows, 1)
 
-      // Exact persisted values + rollback restoration
-      const goodSemCsv = [
+      // Future completed semester (8 >= currentSemester 7) must be rejected on import
+      const futureSemCsv = [
         'enrollmentNumber,semesterNumber,sgpa,cgpaAtSemester,backlogCount',
         'DEMO-2023-CSE-001,8,9.15,8.72,0',
+      ].join('\n')
+      const futureStaged = await stageImportJob({
+        principal: admin,
+        importType: 'SEMESTER_RECORD',
+        fileName: 'future-sem8.csv',
+        fileBuffer: Buffer.from(futureSemCsv, 'utf8'),
+        conflictMode: 'SKIP_EXISTING',
+      })
+      const futureConfirmed = await confirmImportJob({ principal: admin, jobId: futureStaged.jobId, runInBackground: false })
+      assert.equal(futureConfirmed?.failedCount, 1)
+
+      // Exact persisted values + rollback restoration on legitimate completed semester 6 (UPSERT_EXISTING)
+      const preSem6 = await prisma.studentSemesterRecord.findUnique({
+        where: {
+          institutionId_studentProfileId_semesterNumber: {
+            institutionId: instId,
+            studentProfileId: stu.id,
+            semesterNumber: 6,
+          },
+        },
+      })
+      const goodSemCsv = [
+        'enrollmentNumber,semesterNumber,sgpa,cgpaAtSemester,backlogCount',
+        'DEMO-2023-CSE-001,6,9.15,8.72,0',
       ].join('\n')
       const staged = await stageImportJob({
         principal: admin,
         importType: 'SEMESTER_RECORD',
-        fileName: 'good-sem8.csv',
+        fileName: 'good-sem6.csv',
         fileBuffer: Buffer.from(goodSemCsv, 'utf8'),
-        conflictMode: 'SKIP_EXISTING',
+        conflictMode: 'UPDATE_EXISTING',
       })
       assert.equal(staged.validRows, 1)
       await confirmImportJob({ principal: admin, jobId: staged.jobId, runInBackground: false })
@@ -126,7 +150,7 @@ describe('Phase 13B.2/13B.3 — Functional QA, Lifecycle, >10k DB Export & Owner
           institutionId_studentProfileId_semesterNumber: {
             institutionId: instId,
             studentProfileId: stu.id,
-            semesterNumber: 8,
+            semesterNumber: 6,
           },
         },
       })
@@ -135,6 +159,16 @@ describe('Phase 13B.2/13B.3 — Functional QA, Lifecycle, >10k DB Export & Owner
       assert.equal(persisted.cgpaAtSemester, 8.72)
 
       await rollbackImportJob({ principal: admin, jobId: staged.jobId })
+      const restoredSem6 = await prisma.studentSemesterRecord.findUnique({
+        where: {
+          institutionId_studentProfileId_semesterNumber: {
+            institutionId: instId,
+            studentProfileId: stu.id,
+            semesterNumber: 6,
+          },
+        },
+      })
+      assert.equal(restoredSem6?.sgpa, preSem6?.sgpa)
       const postCount = await prisma.studentSemesterRecord.count({
         where: { institutionId: instId, studentProfileId: stu.id },
       })

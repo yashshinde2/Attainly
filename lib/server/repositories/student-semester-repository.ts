@@ -1,5 +1,7 @@
 import 'server-only'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '@/lib/server/api-error'
+import { validateCompletedSemesterChronology } from '@/lib/academic-chronology'
 import type { StudentSemesterRecord } from '@/generated/prisma/client'
 import type { StudentSemesterInput, StudentSemesterRepository } from '../services/student'
 
@@ -16,8 +18,10 @@ export class PrismaStudentSemesterRepository implements StudentSemesterRepositor
       where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
       create: { institutionId: input.institutionId, userId: input.userId },
       update: {},
-      select: { id: true },
+      select: { id: true, currentSemester: true, academicStatus: true },
     })
+    const chronologyErr = validateCompletedSemesterChronology(input.data.semesterNumber, profile)
+    if (chronologyErr) throw new ClientError(chronologyErr, 400)
 
     return prisma.studentSemesterRecord.create({
       data: {
@@ -31,9 +35,11 @@ export class PrismaStudentSemesterRepository implements StudentSemesterRepositor
   async updateByUser(input: { institutionId: string; userId: string; id: string; data: StudentSemesterInput }): Promise<StudentSemesterRecord> {
     const profile = await prisma.studentProfile.findUnique({
       where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
-      select: { id: true },
+      select: { id: true, currentSemester: true, academicStatus: true },
     })
     if (!profile) throw new Error('Student profile not found.')
+    const chronologyErr = validateCompletedSemesterChronology(input.data.semesterNumber, profile)
+    if (chronologyErr) throw new ClientError(chronologyErr, 400)
 
     const existing = await prisma.studentSemesterRecord.findFirst({
       where: { id: input.id, institutionId: input.institutionId, studentProfileId: profile.id },

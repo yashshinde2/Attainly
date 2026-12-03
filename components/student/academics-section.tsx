@@ -19,6 +19,7 @@ import {
   resolveGradingPolicy,
   type GradingPolicy,
 } from '@/lib/grading-policy'
+import { getMaxCompletedSemester } from '@/lib/academic-chronology'
 import {
   ActionMessage,
   ConfirmDeleteForm,
@@ -33,12 +34,17 @@ export function StudentAcademicsSection({
   semesters,
   education,
   gradingPolicy,
+  currentSemester,
+  academicStatus,
 }: {
   semesters: StudentSemesterRecord[]
   education: StudentEducation[]
   gradingPolicy?: GradingPolicy
+  currentSemester?: number | null
+  academicStatus?: string | null
 }) {
   const policy = gradingPolicy ?? resolveGradingPolicy()
+  const maxCompletedSemester = getMaxCompletedSemester({ currentSemester, academicStatus })
   const [semAddState, semAddAction, semAddPending] = useActionState(addStudentSemesterRecord, initialState)
   const [semEditState, semEditAction, semEditPending] = useActionState(updateStudentSemesterRecord, initialState)
   const [semDelState, semDelAction] = useActionState(deleteStudentSemesterRecord, initialState)
@@ -100,8 +106,19 @@ export function StudentAcademicsSection({
         {/* Add Semester Form */}
         <form action={semAddAction} className="grid gap-3 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-4">
           <div>
-            <label htmlFor="sem-num" className={studentLabelClass}>Semester #</label>
-            <input id="sem-num" name="semesterNumber" type="number" min={1} max={12} required className={studentFieldClass} placeholder="1" />
+            <label htmlFor="sem-num" className={studentLabelClass}>
+              Semester #{maxCompletedSemester !== null ? ` (1–${maxCompletedSemester})` : ''}
+            </label>
+            <input
+              id="sem-num"
+              name="semesterNumber"
+              type="number"
+              min={1}
+              max={maxCompletedSemester ?? 12}
+              required
+              className={studentFieldClass}
+              placeholder="1"
+            />
           </div>
           <div>
             <label htmlFor="sem-sgpa" className={studentLabelClass}>SGPA (0–{policy.scaleMax})</label>
@@ -133,7 +150,15 @@ export function StudentAcademicsSection({
             editingSemId === sem.id ? (
               <form key={sem.id} action={semEditAction} className="grid gap-3 py-3 sm:grid-cols-4">
                 <input type="hidden" name="id" value={sem.id} />
-                <input name="semesterNumber" type="number" min={1} max={12} defaultValue={sem.semesterNumber} required className={studentFieldClass} />
+                <input
+                  name="semesterNumber"
+                  type="number"
+                  min={1}
+                  max={maxCompletedSemester ?? 12}
+                  defaultValue={sem.semesterNumber}
+                  required
+                  className={studentFieldClass}
+                />
                 <input name="sgpa" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.sgpa} required className={studentFieldClass} />
                 <input name="cgpaAtSemester" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.cgpaAtSemester} required className={studentFieldClass} />
                 <input name="backlogCount" type="number" min={0} defaultValue={sem.backlogCount ?? 0} className={studentFieldClass} />

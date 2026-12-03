@@ -6,16 +6,21 @@ import { PrismaStudentSemesterRepository } from '@/lib/server/repositories/stude
 import { readOwnStudentEducation, readOwnStudentSemesters } from '@/lib/server/services/student'
 import { getInstitutionConfigOrDefault } from '@/lib/server/services/institution-config'
 import { resolveGradingPolicy } from '@/lib/grading-policy'
+import { prisma } from '@/lib/server/db'
 
 const educationRepository = new PrismaStudentEducationRepository()
 const semesterRepository = new PrismaStudentSemesterRepository()
 
 export default async function StudentAcademicsPage() {
   const principal = await getCurrentPrincipal()
-  const [semesters, education, instConfig] = await Promise.all([
+  const [semesters, education, instConfig, profile] = await Promise.all([
     readOwnStudentSemesters({ principal, repository: semesterRepository }),
     readOwnStudentEducation({ principal, repository: educationRepository }),
     getInstitutionConfigOrDefault(principal.institutionId),
+    prisma.studentProfile.findUnique({
+      where: { institutionId_userId: { institutionId: principal.institutionId, userId: principal.userId } },
+      select: { currentSemester: true, academicStatus: true },
+    }),
   ])
 
   const gradingPolicy = resolveGradingPolicy(instConfig)
@@ -28,6 +33,8 @@ export default async function StudentAcademicsPage() {
           semesters={semesters}
           education={education}
           gradingPolicy={gradingPolicy}
+          currentSemester={profile?.currentSemester ?? null}
+          academicStatus={profile?.academicStatus ?? null}
         />
       }
     />

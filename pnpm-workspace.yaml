@@ -2,3 +2,8 @@ allowBuilds:
   '@prisma/engines': true
   esbuild: true
   prisma: true
+overrides:
+  cross-spawn: '^7.1.0'
+  effect: '^3.22.1'
+  zod: '^4.6.7'
+  serialize-javascript: '^7.1.3'

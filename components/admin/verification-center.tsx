@@ -10,6 +10,7 @@ import {
   type VerificationActionState,
 } from '@/app/actions/verification'
 import { DocumentPreviewDrawer } from '@/components/shared/attainly-ui'
+import { formatInstitutionTimestamp } from '@/lib/date-time'
 import type { VerificationCenterItem } from '@/lib/server/services/verification'
 
 const initialState: VerificationActionState = { status: 'idle', message: '' }
@@ -69,7 +70,7 @@ function VerificationRow({
             Submitted by <strong className="text-foreground">{item.studentName}</strong> ({item.studentEmail})
             {item.enrollmentNumber && ` • ${item.enrollmentNumber}`}
             {' • '}
-            {new Date(item.submittedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
+            {formatInstitutionTimestamp(item.submittedAt)}
           </p>
           {item.details && <p className="mt-1 text-xs text-foreground/80">{item.details}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-4">

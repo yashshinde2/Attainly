@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react'
 import { Download, Eye, FileText, FileUp, History, Loader2, RefreshCw, Search, X } from 'lucide-react'
 import type { Document } from '@/generated/prisma/client'
 import { DocumentPreviewDrawer } from '@/components/shared/attainly-ui'
+import { formatInstitutionTimestamp } from '@/lib/date-time'
 import { StudentSectionHeader } from './shared-ui'
 
 export function StudentDocumentsSection({
@@ -193,7 +194,7 @@ export function StudentDocumentsSection({
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {doc.mimeType} &bull; {(doc.sizeBytes / 1024).toFixed(1)} KB &bull; Uploaded{' '}
-                    {new Date(doc.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
+                    {formatInstitutionTimestamp(doc.createdAt)}
                     {doc.entityType ? ` • ${doc.entityType}` : ''}
                   </p>
                 </div>

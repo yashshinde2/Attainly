@@ -249,7 +249,16 @@ describe('Phase 13B.1 — Business Logic & Data Integrity Behavioral Closure', (
         const baseSample = { ...def.sampleRows[0] }
 
         // Bind to existing seeded DYPSEM student/faculty or unique temp identities so FK & uniqueness stay clean
-        if ('enrollmentNumber' in baseSample) baseSample.enrollmentNumber = importType === 'STUDENT_IDENTITY' ? `IMP13B_${ts}_${i}` : 'DEMO-2023-CSE-001'
+        if ('enrollmentNumber' in baseSample) {
+          if (importType === 'STUDENT_IDENTITY') {
+            baseSample.enrollmentNumber = `IMP13B_${ts}_${i}`
+          } else if (importType === 'SEMESTER_RECORD') {
+            // Ensure completed semester 6 is updated/skipped without violating currentSemester=7
+            baseSample.enrollmentNumber = 'DEMO-2023-CSE-001'
+          } else {
+            baseSample.enrollmentNumber = 'DEMO-2023-CSE-001'
+          }
+        }
         if ('email' in baseSample) {
           baseSample.email =
             importType === 'STUDENT_IDENTITY'
@@ -266,7 +275,7 @@ describe('Phase 13B.1 — Business Logic & Data Integrity Behavioral Closure', (
         }
         if ('departmentCode' in baseSample) baseSample.departmentCode = 'CSE'
         if ('courseCode' in baseSample) baseSample.courseCode = importType === 'STUDENT_IDENTITY' ? '' : 'BTECH-CSE'
-        if ('semesterNumber' in baseSample) baseSample.semesterNumber = '8'
+        if ('semesterNumber' in baseSample) baseSample.semesterNumber = importType === 'SEMESTER_RECORD' ? '6' : '8'
         if ('title' in baseSample) baseSample.title = `Phase13B1 Import ${importType} ${ts}`
         if ('name' in baseSample) baseSample.name = `Phase13B1 Cert ${ts}`
         if ('doi' in baseSample) baseSample.doi = `DEMO-DOI-IMP-${ts}-${i}`
@@ -292,7 +301,7 @@ describe('Phase 13B.1 — Business Logic & Data Integrity Behavioral Closure', (
           importType,
           fileName: `${importType.toLowerCase()}-good.csv`,
           fileBuffer: Buffer.from(goodCsv, 'utf8'),
-          conflictMode: 'SKIP_EXISTING',
+          conflictMode: importType === 'SEMESTER_RECORD' ? 'UPDATE_EXISTING' : 'SKIP_EXISTING',
         })
         assert.equal(staged.validRows, 1, `${importType} validRows should be 1 (error: ${staged.previewRows?.[0]?.errorMessage})`)
         const confirmed = await confirmImportJob({ principal: targetPrincipal, jobId: staged.jobId, runInBackground: false })

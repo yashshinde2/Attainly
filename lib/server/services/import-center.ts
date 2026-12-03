@@ -11,6 +11,7 @@ import {
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 import { generateTemporaryPassword } from '@/lib/server/password'
+import { validateCompletedSemesterChronology } from '@/lib/academic-chronology'
 import {
   IMPORT_CATALOG,
   isImportTypeKey,
@@ -88,8 +89,8 @@ interface LookupContext {
   allowedDepts: string[] | null
   deptByCode: Map<string, { id: string; code: string; name: string }>
   courseByCode: Map<string, { id: string; code: string; departmentId: string }>
-  studentByEnrollment: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null }>
-  studentByEmail: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null }>
+  studentByEnrollment: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>
+  studentByEmail: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>
   facultyByEmployeeId: Map<string, { id: string; userId: string; departmentId: string | null; employeeId: string | null }>
   facultyByEmail: Map<string, { id: string; userId: string; departmentId: string | null; employeeId: string | null }>
   roleIdByKey: Map<string, string>
@@ -158,6 +159,8 @@ async function buildLookupContext(
             userId: true,
             departmentId: true,
             enrollmentNumber: true,
+            currentSemester: true,
+            academicStatus: true,
             user: { select: { email: true } },
           },
         })
@@ -186,10 +189,17 @@ async function buildLookupContext(
   const courseByCode = new Map(courses.map((c) => [c.code.toUpperCase(), c]))
   const roleIdByKey = new Map(roles.map((r) => [r.key, r.id]))
 
-  const studentByEnrollment = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null }>()
-  const studentByEmail = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null }>()
+  const studentByEnrollment = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>()
+  const studentByEmail = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>()
   for (const s of students) {
-    const info = { id: s.id, userId: s.userId, departmentId: s.departmentId, enrollmentNumber: s.enrollmentNumber }
+    const info = {
+      id: s.id,
+      userId: s.userId,
+      departmentId: s.departmentId,
+      enrollmentNumber: s.enrollmentNumber,
+      currentSemester: s.currentSemester,
+      academicStatus: s.academicStatus,
+    }
     if (s.enrollmentNumber) studentByEnrollment.set(s.enrollmentNumber.toUpperCase(), info)
     if (s.user?.email) studentByEmail.set(s.user.email.toLowerCase(), info)
   }
@@ -918,6 +928,8 @@ async function applySingleImportRow(input: {
     case 'SEMESTER_RECORD': {
       const student = resolveStudentOrThrow(ctx, String(norm.enrollmentNumber))
       const semesterNumber = Number(norm.semesterNumber)
+      const chronologyErr = validateCompletedSemesterChronology(semesterNumber, student)
+      if (chronologyErr) throw new Error(chronologyErr)
       const existing = await prisma.studentSemesterRecord.findUnique({
         where: {
           institutionId_studentProfileId_semesterNumber: {
@@ -1918,12 +1930,25 @@ async function tryFastBulkCreateBatch(input: {
       })
       continue
     }
+    const semNum = Number(norm.semesterNumber)
+    const chronologyErr = validateCompletedSemesterChronology(semNum, student)
+    if (chronologyErr) {
+      outcomes.push({
+        id: row.id,
+        status: 'FAILED',
+        targetModel: null,
+        targetRecordId: null,
+        beforeSnapshotJson: null,
+        errorMessage: chronologyErr,
+      })
+      continue
+    }
     studentIds.add(student.id)
     parsedRows.push({
       rowId: row.id,
       student,
       norm,
-      semesterNumber: Number(norm.semesterNumber),
+      semesterNumber: semNum,
     })
   }
 
