@@ -108,6 +108,15 @@ export async function generateDypsemDemoDataset(
   const refDate = new Date(`${config.referenceDate}T12:00:00.000Z`)
   const allowlistedSet = new Set(config.allowlistedEmails)
   const allowlistedCreds = config.allowlistedCredentials ?? {}
+  const isLiveTarget = process.env.ATTAINLY_ALLOW_DEMO_SEED === 'true'
+  if (isLiveTarget) {
+    for (const email of config.allowlistedEmails) {
+      const secret = allowlistedCreds[email]
+      if (!secret || secret.length < 12 || !Object.values(process.env).some((v) => v === secret)) {
+        throw new Error(`Live demo seed requires externally supplied DEMO_CRED_* environment credential for ${email}.`)
+      }
+    }
+  }
   const hashForAllowlisted = async (email: string): Promise<string | null> => {
     if (!allowlistedSet.has(email)) return null
     const secret = allowlistedCreds[email]

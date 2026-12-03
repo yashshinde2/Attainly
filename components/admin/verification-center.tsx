@@ -69,7 +69,7 @@ function VerificationRow({
             Submitted by <strong className="text-foreground">{item.studentName}</strong> ({item.studentEmail})
             {item.enrollmentNumber && ` • ${item.enrollmentNumber}`}
             {' • '}
-            {new Date(item.submittedAt).toLocaleDateString()}
+            {new Date(item.submittedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
           </p>
           {item.details && <p className="mt-1 text-xs text-foreground/80">{item.details}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-4">
@@ -406,7 +406,7 @@ export function AdminVerificationCenterClient({
                   {h.assignedToName && <span> &rarr; {h.assignedToName}</span>}
                   {h.comment && <span className="ml-2 italic text-muted-foreground">&ldquo;{h.comment}&rdquo;</span>}
                 </div>
-                <span className="text-muted-foreground">{new Date(h.createdAt).toLocaleString()}</span>
+                <span className="text-muted-foreground">{new Date(h.createdAt).toLocaleString('en-GB', { timeZone: 'UTC' })}</span>
               </div>
             ))}
           </div>

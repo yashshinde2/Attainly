@@ -131,7 +131,7 @@ export function StudentCareerSection({
                       <VerificationBadge status={offer.verificationStatus} verifiedAt={offer.verifiedAt} rejectionReason={offer.rejectionReason} />
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {[offer.packageCtc && `Package: ${offer.packageCtc}`, offer.offerType, offer.offeredAt && new Date(offer.offeredAt).toLocaleDateString()].filter(Boolean).join(' • ')}
+                      {[offer.packageCtc && `Package: ${offer.packageCtc}`, offer.offerType, offer.offeredAt && new Date(offer.offeredAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })].filter(Boolean).join(' • ')}
                     </p>
                     <div className="mt-2">
                       <DocumentPreviewLink fileUrl={offer.offerLetterUrl} label="Preview Offer Letter" />

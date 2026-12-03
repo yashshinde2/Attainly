@@ -155,7 +155,7 @@ export function FacultyDevelopmentSection({
                     <VerificationBadge status={f.verificationStatus} verifiedAt={f.verifiedAt} rejectionReason={f.rejectionReason} />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {f.organizer} &bull; {f.mode} &bull; {new Date(f.startDate).toLocaleDateString()} – {new Date(f.endDate).toLocaleDateString()}
+                    {f.organizer} &bull; {f.mode} &bull; {new Date(f.startDate).toLocaleDateString('en-GB', { timeZone: 'UTC' })} – {new Date(f.endDate).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                   </p>
                   <div className="mt-2">
                     <DocumentPreviewLink fileUrl={f.documentUrl} />
@@ -241,7 +241,7 @@ export function FacultyDevelopmentSection({
                     <VerificationBadge status={c.verificationStatus} verifiedAt={c.verifiedAt} rejectionReason={c.rejectionReason} />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {[c.issuer, c.issuedAt && new Date(c.issuedAt).toLocaleDateString()].filter(Boolean).join(' • ')}
+                    {[c.issuer, c.issuedAt && new Date(c.issuedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })].filter(Boolean).join(' • ')}
                   </p>
                   <div className="mt-2">
                     <DocumentPreviewLink fileUrl={c.fileUrl} />

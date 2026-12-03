@@ -453,7 +453,7 @@ function AchievementCard({ achievement }: { achievement: Achievement }) {
             {achievement.description && <p className="mt-1 text-xs text-foreground/80">{achievement.description}</p>}
             {achievement.awardedAt && (
               <p className="mt-1 text-xs text-muted-foreground">
-                Awarded on {new Date(achievement.awardedAt).toLocaleDateString()}
+                Awarded on {new Date(achievement.awardedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
               </p>
             )}
           </div>
@@ -932,7 +932,7 @@ function CertificationCard({ cert }: { cert: StudentCertification }) {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {cert.issuer && <span>Issued by <strong>{cert.issuer}</strong> • </span>}
-              {cert.issuedAt && <span>{new Date(cert.issuedAt).toLocaleDateString()}</span>}
+              {cert.issuedAt && <span>{new Date(cert.issuedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>}
             </p>
             {cert.fileUrl && (
               <a
@@ -1082,7 +1082,7 @@ function ResearchPaperCard({ paper }: { paper: StudentResearchPaper }) {
             <p className="mt-1 text-xs text-muted-foreground">
               {paper.publication && <span>Published in <strong>{paper.publication}</strong> • </span>}
               {paper.doi && <span>DOI: {paper.doi} • </span>}
-              {paper.publishedAt && <span>{new Date(paper.publishedAt).toLocaleDateString()}</span>}
+              {paper.publishedAt && <span>{new Date(paper.publishedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1185,7 +1185,7 @@ function PatentCard({ patent }: { patent: StudentPatent }) {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {patent.patentNumber && <span>App/Patent #: <strong>{patent.patentNumber}</strong> • </span>}
-              {patent.filedAt && <span>Filed on {new Date(patent.filedAt).toLocaleDateString()}</span>}
+              {patent.filedAt && <span>Filed on {new Date(patent.filedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1390,9 +1390,9 @@ function ProjectCard({ project }: { project: StudentProject }) {
             )}
             {(project.startDate || project.endDate) && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {project.startDate ? new Date(project.startDate).toLocaleDateString() : ''}
+                {project.startDate ? new Date(project.startDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : ''}
                 {' – '}
-                {project.endDate ? new Date(project.endDate).toLocaleDateString() : 'Ongoing'}
+                {project.endDate ? new Date(project.endDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : 'Ongoing'}
               </p>
             )}
           </div>
@@ -1496,9 +1496,9 @@ function InternshipCard({ intern }: { intern: StudentInternship }) {
               {intern.stipendAmount && <span>Stipend: <strong className="text-foreground">{intern.stipendAmount}</strong> • </span>}
               {(intern.startDate || intern.endDate) && (
                 <span>
-                  {intern.startDate ? new Date(intern.startDate).toLocaleDateString() : ''}
+                  {intern.startDate ? new Date(intern.startDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : ''}
                   {' – '}
-                  {intern.endDate ? new Date(intern.endDate).toLocaleDateString() : 'Present'}
+                  {intern.endDate ? new Date(intern.endDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : 'Present'}
                 </span>
               )}
             </p>
@@ -1977,7 +1977,7 @@ export function StudentWorkspace({
                         <VerificationBadge status="VERIFIED" />
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Department: {event.event.department?.name ?? 'Institution-wide'} • Date: {new Date(event.event.startsAt).toLocaleDateString()}
+                        Department: {event.event.department?.name ?? 'Institution-wide'} • Date: {new Date(event.event.startsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                       </p>
                     </div>
                   </div>
@@ -2216,9 +2216,9 @@ export function StudentWorkspace({
                           <strong className="text-foreground">{intern.role || 'Intern'} - {intern.organization}</strong>
                           {(intern.startDate || intern.endDate) && (
                             <span className="text-muted-foreground">
-                              {intern.startDate ? new Date(intern.startDate).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : ''}
+                              {intern.startDate ? new Date(intern.startDate).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : ''}
                               {' - '}
-                              {intern.endDate ? new Date(intern.endDate).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'Present'}
+                              {intern.endDate ? new Date(intern.endDate).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'Present'}
                             </span>
                           )}
                         </div>

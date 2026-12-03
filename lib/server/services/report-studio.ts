@@ -271,8 +271,8 @@ export async function runStudioReport(
         !filters.drillDownValue &&
         !filters.sortBy
 
-      const reqPage = Math.max(1, filters.page ?? 1)
-      const reqPageSize = Math.min(5000, Math.max(1, filters.pageSize ?? 25))
+      const reqPage = filters.exportAll ? 1 : Math.max(1, filters.page ?? 1)
+      const reqPageSize = filters.exportAll ? EXPORT_MAX_ROWS : Math.min(500, Math.max(1, filters.pageSize ?? 25))
       const combinedWhere: Prisma.AchievementWhereInput = { ...baseWhere, ...dateWhere }
 
       if (canSqlPaginate) {
@@ -1201,9 +1201,11 @@ export async function runStudioReport(
       ? {
           pagedRows: effectiveRows,
           totalRows: sqlTotalRows,
-          page: Math.max(1, filters.page ?? 1),
-          pageSize: Math.min(5000, Math.max(1, filters.pageSize ?? 25)),
-          truncated: false,
+          page: filters.exportAll ? 1 : Math.max(1, filters.page ?? 1),
+          pageSize: filters.exportAll
+            ? effectiveRows.length || 1
+            : Math.min(500, Math.max(1, filters.pageSize ?? 25)),
+          truncated: Boolean(filters.exportAll && sqlTotalRows > EXPORT_MAX_ROWS),
         }
       : applySortAndPaginate(effectiveRows, filters)
 

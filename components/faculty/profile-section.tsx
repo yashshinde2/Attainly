@@ -89,7 +89,7 @@ export function FacultyProfileSection({
           <div>
             <p className="text-muted-foreground">Joining Date</p>
             <p className="mt-1 font-semibold text-foreground">
-              {profile?.joiningDate ? new Date(profile.joiningDate).toLocaleDateString() : 'Not recorded'}
+              {profile?.joiningDate ? new Date(profile.joiningDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : 'Not recorded'}
             </p>
           </div>
         </div>

@@ -118,7 +118,7 @@ export function StudentResearchSection({
                     <VerificationBadge status={p.verificationStatus} verifiedAt={p.verifiedAt} rejectionReason={p.rejectionReason} />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {[p.publication, p.doi && `DOI: ${p.doi}`, p.publishedAt && new Date(p.publishedAt).toLocaleDateString()].filter(Boolean).join(' • ')}
+                    {[p.publication, p.doi && `DOI: ${p.doi}`, p.publishedAt && new Date(p.publishedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })].filter(Boolean).join(' • ')}
                   </p>
                   <div className="mt-2">
                     <DocumentPreviewLink fileUrl={p.fileUrl} />
@@ -214,7 +214,7 @@ export function StudentResearchSection({
                     <VerificationBadge status={pat.verificationStatus} verifiedAt={pat.verifiedAt} rejectionReason={pat.rejectionReason} />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {[pat.patentNumber && `Patent #: ${pat.patentNumber}`, pat.status, pat.filedAt && new Date(pat.filedAt).toLocaleDateString()].filter(Boolean).join(' • ')}
+                    {[pat.patentNumber && `Patent #: ${pat.patentNumber}`, pat.status, pat.filedAt && new Date(pat.filedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })].filter(Boolean).join(' • ')}
                   </p>
                   <div className="mt-2">
                     <DocumentPreviewLink fileUrl={pat.fileUrl} />

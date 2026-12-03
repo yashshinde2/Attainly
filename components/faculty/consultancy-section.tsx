@@ -121,7 +121,7 @@ export function FacultyConsultancySection({
                   <VerificationBadge status={c.verificationStatus} verifiedAt={c.verifiedAt} rejectionReason={c.rejectionReason} />
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {[c.clientOrganization, c.role, c.amount, `${new Date(c.startDate).toLocaleDateString()} – ${c.endDate ? new Date(c.endDate).toLocaleDateString() : 'Ongoing'}`].filter(Boolean).join(' • ')}
+                  {[c.clientOrganization, c.role, c.amount, `${new Date(c.startDate).toLocaleDateString('en-GB', { timeZone: 'UTC' })} – ${c.endDate ? new Date(c.endDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : 'Ongoing'}`].filter(Boolean).join(' • ')}
                 </p>
                 {c.outcomes && <p className="mt-1 text-xs text-foreground/80">Outcomes: {c.outcomes}</p>}
                 <div className="mt-2">

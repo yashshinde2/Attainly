@@ -41,7 +41,7 @@ export function StudentNotificationsSection({
                   <p className="text-sm font-semibold text-foreground">{n.title}</p>
                   <p className="mt-1 text-xs text-muted-foreground">{n.message}</p>
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    {new Date(n.timestamp).toLocaleString()}
+                    {new Date(n.timestamp).toLocaleString('en-GB', { timeZone: 'UTC' })}
                   </p>
                 </div>
               </div>

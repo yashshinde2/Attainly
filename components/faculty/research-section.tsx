@@ -448,7 +448,7 @@ export function FacultyResearchSection({
                     <VerificationBadge status={pat.verificationStatus} verifiedAt={pat.verifiedAt} rejectionReason={pat.rejectionReason} />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {[pat.patentNumber && `Patent #: ${pat.patentNumber}`, pat.status, pat.filedAt && new Date(pat.filedAt).toLocaleDateString()].filter(Boolean).join(' • ')}
+                    {[pat.patentNumber && `Patent #: ${pat.patentNumber}`, pat.status, pat.filedAt && new Date(pat.filedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })].filter(Boolean).join(' • ')}
                   </p>
                   <div className="mt-2">
                     <DocumentPreviewLink fileUrl={pat.fileUrl} />

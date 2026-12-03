@@ -279,7 +279,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
                     <div>
                       <p className="font-semibold">{r.title}</p>
                       <p className="text-[11px] text-destructive">
-                        Due {r.dueDate ? new Date(r.dueDate).toLocaleDateString() : '—'} · Reminders sent: {r.reminderCount}
+                        Due {r.dueDate ? new Date(r.dueDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : '—'} · Reminders sent: {r.reminderCount}
                       </p>
                     </div>
                     <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive">
@@ -346,7 +346,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
                   <div>
                     <p className="font-semibold">{ev.title}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {ev.department.code} · {new Date(ev.startsAt).toLocaleDateString()} · {ev._count.participation} participants
+                      {ev.department.code} · {new Date(ev.startsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })} · {ev._count.participation} participants
                     </p>
                   </div>
                   <Link href="/admin/events" className="text-primary hover:underline">Manage</Link>
@@ -587,7 +587,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
                       <p className="font-semibold">{rr.name}</p>
                       <p className="text-[11px] text-muted-foreground">
                         {rr.daysBeforeDue}d before due · Last run:{' '}
-                        {rr.lastRunAt ? `${new Date(rr.lastRunAt).toLocaleString()} (${rr.lastNotifiedCount} notified)` : 'Never'}
+                        {rr.lastRunAt ? `${new Date(rr.lastRunAt).toLocaleString('en-GB', { timeZone: 'UTC' })} (${rr.lastNotifiedCount} notified)` : 'Never'}
                       </p>
                     </div>
                     <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600">
@@ -613,7 +613,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
                   {log.comment && <p className="text-[11px] text-muted-foreground">{log.comment}</p>}
                 </div>
                 <span className="text-[11px] text-muted-foreground">
-                  {new Date(log.createdAt).toLocaleString()}
+                  {new Date(log.createdAt).toLocaleString('en-GB', { timeZone: 'UTC' })}
                 </span>
               </li>
             ))}

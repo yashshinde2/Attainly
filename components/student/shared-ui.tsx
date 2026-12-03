@@ -69,7 +69,7 @@ export function VerificationBadge({
   if (status === 'VERIFIED') {
     return (
       <span
-        title={verifiedAt ? `Verified on ${new Date(verifiedAt).toLocaleDateString()}` : 'Verified'}
+        title={verifiedAt ? `Verified on ${new Date(verifiedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}` : 'Verified'}
         className="inline-flex items-center gap-1 rounded-full bg-[var(--status-verified-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-verified)]"
       >
         <CheckCircle2 size={11} aria-hidden="true" /> Verified

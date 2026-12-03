@@ -589,7 +589,7 @@ export function AdminEventsWorkspace({
               {filteredEvents.map((evt) => (
                 <div key={evt.id} className="rounded-xl border border-border bg-background p-4">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-primary">{new Date(evt.startsAt).toLocaleDateString()}</span>
+                    <span className="font-semibold text-primary">{new Date(evt.startsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>
                     <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold">{evt.status}</span>
                   </div>
                   <p className="mt-2 font-semibold text-foreground">{evt.title}</p>
@@ -631,7 +631,7 @@ export function AdminEventsWorkspace({
                       </td>
                       <td className="py-3 pr-4 text-xs text-muted-foreground">{evt.department.code}</td>
                       <td className="py-3 pr-4 text-xs text-muted-foreground">
-                        {new Date(evt.startsAt).toLocaleDateString()} &rarr; {new Date(evt.endsAt).toLocaleDateString()}
+                        {new Date(evt.startsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })} &rarr; {new Date(evt.endsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                       </td>
                       <td className="py-3 pr-4 text-xs font-medium">
                         {evt._count?.participation ?? 0}{evt.capacity ? ` / ${evt.capacity}` : ''}

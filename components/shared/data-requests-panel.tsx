@@ -194,7 +194,7 @@ export function DataRequestsPanel({
                   {r.dueDate && (
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                       <Clock size={12} />
-                      Due {new Date(r.dueDate).toLocaleDateString()}
+                      Due {new Date(r.dueDate).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </span>
                   )}
                   <span

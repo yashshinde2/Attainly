@@ -893,7 +893,7 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
                     <p className="text-[11px] text-muted-foreground">
                       {e.fromSemester !== e.toSemester ? `Sem ${e.fromSemester ?? '—'} → ${e.toSemester ?? '—'} · ` : ''}
                       {e.fromStatus !== e.toStatus ? `${e.fromStatus} → ${e.toStatus} · ` : ''}
-                      {e.notes ?? 'Lifecycle transition'} · {new Date(e.createdAt).toLocaleString()}
+                      {e.notes ?? 'Lifecycle transition'} · {new Date(e.createdAt).toLocaleString('en-GB', { timeZone: 'UTC' })}
                     </p>
                   </li>
                 ))
@@ -912,7 +912,7 @@ export function LifecycleCenter({ data }: { data: LifecycleData }) {
                     <p className="text-[11px] text-muted-foreground">
                       {e.fromDesignation !== e.toDesignation ? `${e.fromDesignation ?? '—'} → ${e.toDesignation ?? '—'} · ` : ''}
                       {e.fromStatus !== e.toStatus ? `${e.fromStatus} → ${e.toStatus} · ` : ''}
-                      {e.notes ?? 'Lifecycle transition'} · {new Date(e.createdAt).toLocaleString()}
+                      {e.notes ?? 'Lifecycle transition'} · {new Date(e.createdAt).toLocaleString('en-GB', { timeZone: 'UTC' })}
                     </p>
                   </li>
                 ))

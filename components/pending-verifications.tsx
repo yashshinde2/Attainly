@@ -109,7 +109,7 @@ export function PendingVerifications({ items }: { items: PendingVerificationItem
             <p className="mt-1 text-xs text-muted-foreground">
               Submitted by <span className="font-medium text-foreground">{item.studentName}</span> ({item.studentEmail})
               {item.enrollmentNumber && <span> • Roll/Enrollment: {item.enrollmentNumber}</span>}
-              <span> • {new Date(item.submittedAt).toLocaleDateString()}</span>
+              <span> • {new Date(item.submittedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>
             </p>
             {item.details && <p className="mt-1 text-xs text-foreground/80">{item.details}</p>}
             {item.fileUrl && (

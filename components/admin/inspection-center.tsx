@@ -271,7 +271,7 @@ export function InspectionCenterClient({
                       <p className="mt-1 text-xs text-muted-foreground">
                         {c.reportIds.length || 3} reports &middot;{' '}
                         {c.includeUnverified ? 'Includes provisional' : 'Verified baseline only'}
-                        {c.lastExportedAt ? ` • Last exported ${new Date(c.lastExportedAt).toLocaleDateString()}` : ''}
+                        {c.lastExportedAt ? ` • Last exported ${new Date(c.lastExportedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}` : ''}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -370,7 +370,7 @@ export function InspectionCenterClient({
                       {job.status === 'COMPLETED' && (
                         <p className="text-[11px] text-muted-foreground">
                           Included: {job.includedFiles} &middot; Missing: {job.missingFiles} &middot; Failed: {job.failedFiles}
-                          {job.expiresAt ? ` • Expires ${new Date(job.expiresAt).toLocaleString()}` : ''}
+                          {job.expiresAt ? ` • Expires ${new Date(job.expiresAt).toLocaleString('en-GB', { timeZone: 'UTC' })}` : ''}
                         </p>
                       )}
                       {job.status === 'FAILED' && job.errorMessage && (
@@ -506,7 +506,7 @@ export function InspectionCenterClient({
                       <td className="py-2.5 pr-4">{r.targetUserName} ({r.targetUserRole})</td>
                       <td className="py-2.5 pr-4">{r.targetType}</td>
                       <td className="py-2.5 pr-4">
-                        {r.dueDate ? new Date(r.dueDate).toLocaleDateString() : '—'}
+                        {r.dueDate ? new Date(r.dueDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : '—'}
                         {r.isOverdue && <span className="ml-1 text-[10px] font-semibold text-destructive">(Overdue)</span>}
                       </td>
                       <td className="py-2.5 pr-4">

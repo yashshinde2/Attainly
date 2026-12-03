@@ -102,7 +102,7 @@ export function AdminReportsWorkspace({
 
   const handleCreateSnapshot = () => {
     if (!result) return
-    const name = snapshotName.trim() || `${result.title} (${new Date().toLocaleDateString()})`
+    const name = snapshotName.trim() || `${result.title} (${new Date().toLocaleDateString('en-GB', { timeZone: 'UTC' })})`
     startTransition(async () => {
       const res = await createReportSnapshotAction({
         name,
@@ -426,7 +426,7 @@ export function AdminReportsWorkspace({
                 )}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                {result.institutionName} &middot; {result.countingUnit} &middot; {result.verificationScope} &middot; Generated {new Date(result.generatedAt).toLocaleString()}
+                {result.institutionName} &middot; {result.countingUnit} &middot; {result.verificationScope} &middot; Generated {new Date(result.generatedAt).toLocaleString('en-GB', { timeZone: 'UTC' })}
               </p>
             </div>
 
@@ -626,7 +626,7 @@ export function AdminReportsWorkspace({
                   <div>
                     <p className="font-semibold text-foreground">{snap.name}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {snap.rowCount} rows &middot; {snap.verificationScope} &middot; {new Date(snap.createdAt).toLocaleDateString()}
+                      {snap.rowCount} rows &middot; {snap.verificationScope} &middot; {new Date(snap.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </p>
                   </div>
                   <button

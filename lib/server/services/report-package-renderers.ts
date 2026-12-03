@@ -295,6 +295,9 @@ export async function buildReportPackagePdfBuffer(
             Text,
             { style: pdfStyles.sectionMeta },
             `Counting Unit: ${section.countingUnit} | Scope: ${section.verificationScope} | Rows: ${section.totalRows}` +
+              (section.totalRows > PDF_ROW_CAP_PER_SECTION
+                ? ` (Summarized — ${displayRows.length} of ${section.totalRows} rows in PDF; full dataset in XLSX)`
+                : '') +
               (section.excludedMissingDateCount > 0
                 ? ` | Excluded (missing date): ${section.excludedMissingDateCount}`
                 : ''),

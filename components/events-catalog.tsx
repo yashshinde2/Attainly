@@ -140,7 +140,7 @@ export function EventsCatalog({
     const groups = new Map<string, DiscoverableEventItem[]>()
     for (const evt of filtered) {
       const d = new Date(evt.startsAt)
-      const key = d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+      const key = d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
       const list = groups.get(key) ?? []
       list.push(evt)
       groups.set(key, list)
@@ -251,7 +251,7 @@ export function EventsCatalog({
                       <div className="flex items-center gap-4">
                         <div className="flex size-12 flex-col items-center justify-center rounded-xl bg-primary/10 text-primary">
                           <span className="text-[10px] font-bold uppercase">
-                            {start.toLocaleDateString(undefined, { month: 'short' })}
+                            {start.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}
                           </span>
                           <span className="text-base font-bold leading-none">{start.getDate()}</span>
                         </div>
@@ -333,7 +333,7 @@ export function EventsCatalog({
                     <div className="flex items-center gap-2">
                       <CalendarDays size={13} className="shrink-0" />
                       <span>
-                        {startDate.toLocaleDateString()} &ndash; {endDate.toLocaleDateString()}
+                        {startDate.toLocaleDateString('en-GB', { timeZone: 'UTC' })} &ndash; {endDate.toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -341,7 +341,7 @@ export function EventsCatalog({
                       <span>
                         {startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         {evt.registrationDeadline
-                          ? ` • Reg closes ${new Date(evt.registrationDeadline).toLocaleDateString()}`
+                          ? ` • Reg closes ${new Date(evt.registrationDeadline).toLocaleDateString('en-GB', { timeZone: 'UTC' })}`
                           : ''}
                       </span>
                     </div>
@@ -608,8 +608,8 @@ export function EventsCatalog({
                     : 'actively participated in'}{' '}
                 <span className="font-semibold text-foreground">{certificateTarget.title}</span>{' '}
                 ({certificateTarget.level.replaceAll('_', ' ')}) held from{' '}
-                {new Date(certificateTarget.startsAt).toLocaleDateString()} to{' '}
-                {new Date(certificateTarget.endsAt).toLocaleDateString()}.
+                {new Date(certificateTarget.startsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })} to{' '}
+                {new Date(certificateTarget.endsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 text-left text-[11px] text-muted-foreground">

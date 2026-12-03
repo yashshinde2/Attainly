@@ -506,9 +506,9 @@ function ExperienceCard({ item }: { item: FacultyExperience }) {
             </div>
             {(item.startDate || item.endDate) && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {item.startDate ? new Date(item.startDate).toLocaleDateString() : ''}
+                {item.startDate ? new Date(item.startDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : ''}
                 {' – '}
-                {item.endDate ? new Date(item.endDate).toLocaleDateString() : 'Present'}
+                {item.endDate ? new Date(item.endDate).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : 'Present'}
               </p>
             )}
             {item.description && <p className="mt-1 text-xs text-foreground/80">{item.description}</p>}
@@ -663,7 +663,7 @@ function CertificationCard({ item }: { item: FacultyCertification }) {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {item.issuer && <span>Issued by <strong>{item.issuer}</strong> • </span>}
-              {item.issuedAt && <span>{new Date(item.issuedAt).toLocaleDateString()}</span>}
+              {item.issuedAt && <span>{new Date(item.issuedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>}
             </p>
             {item.fileUrl && (
               <a
@@ -826,7 +826,7 @@ function ResearchPaperCard({ item }: { item: FacultyResearchPaper }) {
             <p className="mt-1 text-xs text-muted-foreground">
               {item.publication && <span>Published in <strong>{item.publication}</strong> • </span>}
               {item.doi && <span>DOI: {item.doi} • </span>}
-              {item.publishedAt && <span>{new Date(item.publishedAt).toLocaleDateString()}</span>}
+              {item.publishedAt && <span>{new Date(item.publishedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -929,7 +929,7 @@ function PatentCard({ item }: { item: FacultyPatent }) {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {item.patentNumber && <span>App/Patent #: <strong>{item.patentNumber}</strong> • </span>}
-              {item.filedAt && <span>Filed on {new Date(item.filedAt).toLocaleDateString()}</span>}
+              {item.filedAt && <span>Filed on {new Date(item.filedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}</span>}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1245,7 +1245,7 @@ export function FacultyWorkspace({
                         <VerificationBadge status="VERIFIED" />
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {new Date(part.event.startsAt).toLocaleDateString()} – {new Date(part.event.endsAt).toLocaleDateString()}
+                        {new Date(part.event.startsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })} – {new Date(part.event.endsAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                       </p>
                     </div>
                   </div>

@@ -29,7 +29,7 @@ export function LoginForm() {
       .catch(() => {})
 
     return () => {
-      abortRef.current?.abort()
+      abortRef.current?.abort('UNMOUNT')
       if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current)
     }
   }, [])
@@ -166,6 +166,7 @@ export function LoginForm() {
       window.location.assign(destination)
     } catch (err) {
       if (attemptId !== attemptIdRef.current) return
+      if (controller.signal.aborted && controller.signal.reason !== 'AUTH_TIMEOUT') return
       const isTimeout = controller.signal.aborted && controller.signal.reason === 'AUTH_TIMEOUT'
       setError(
         isTimeout

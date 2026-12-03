@@ -234,7 +234,7 @@ export function DocumentHistoryPickerModal({
                     </p>
                     <p className="text-[11px] text-muted-foreground">
                       {formatBytes(doc.sizeBytes)} · v{doc.version} ·{' '}
-                      {new Date(doc.createdAt).toLocaleDateString()}
+                      {new Date(doc.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

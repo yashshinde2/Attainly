@@ -193,7 +193,7 @@ export function StudentDocumentsSection({
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {doc.mimeType} &bull; {(doc.sizeBytes / 1024).toFixed(1)} KB &bull; Uploaded{' '}
-                    {new Date(doc.createdAt).toLocaleDateString()}
+                    {new Date(doc.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     {doc.entityType ? ` • ${doc.entityType}` : ''}
                   </p>
                 </div>
@@ -303,7 +303,7 @@ export function StudentDocumentsSection({
                           v{v.version} — {v.originalFilename}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
-                          {(v.sizeBytes / 1024).toFixed(1)} KB · {new Date(v.createdAt).toLocaleString()}
+                          {(v.sizeBytes / 1024).toFixed(1)} KB · {new Date(v.createdAt).toLocaleString('en-GB', { timeZone: 'UTC' })}
                         </p>
                       </div>
                       <button

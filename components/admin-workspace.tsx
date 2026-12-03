@@ -245,7 +245,7 @@ export function DepartmentManagement({
                       </td>
                     )}
                     <td className="py-3.5 pr-4 text-xs text-muted-foreground">
-                      {new Date(dept.createdAt).toLocaleDateString()}
+                      {new Date(dept.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </td>
                     <td className="py-3.5 text-right">
                       <Link
@@ -1064,7 +1064,7 @@ export function UserManagement({
                       </span>
                     </td>
                     <td className="py-3.5 pr-4 text-xs text-muted-foreground">
-                      {new Date(user.createdAt).toLocaleDateString()}
+                      {new Date(user.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </td>
                     <td className="py-3.5 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -1414,10 +1414,10 @@ export function InstitutionSettingsManagement({
                   <tr key={ay.id} className="hover:bg-muted/40">
                     <td className="py-3 pr-4 font-semibold text-foreground">{ay.label}</td>
                     <td className="py-3 pr-4 text-xs text-muted-foreground">
-                      {new Date(ay.startDate).toLocaleDateString()}
+                      {new Date(ay.startDate).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </td>
                     <td className="py-3 pr-4 text-xs text-muted-foreground">
-                      {new Date(ay.endDate).toLocaleDateString()}
+                      {new Date(ay.endDate).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </td>
                     <td className="py-3 text-right">
                       <span

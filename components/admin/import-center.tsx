@@ -698,7 +698,7 @@ export function ImportCenter({
                       <span className="text-destructive">{job.failedCount}</span>
                     </span>
                     <span className="text-muted-foreground">
-                      {new Date(job.createdAt).toLocaleDateString()}
+                      {new Date(job.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </span>
                   </div>
                   {(job.failedCount > 0 ||
@@ -769,7 +769,7 @@ export function ImportCenter({
                       <span className="text-destructive">{job.failedCount}</span>
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground">
-                      {new Date(job.createdAt).toLocaleDateString()}
+                      {new Date(job.createdAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <div className="inline-flex items-center gap-2">
