@@ -39,6 +39,22 @@ export async function cleanupDypsemDemoDataset(
         }
       }
 
+      await prisma.inspectionCollection.deleteMany({
+        where: { institutionId: { in: manifest.ids.institutionIds }, id: { in: manifest.ids.inspectionIds } },
+      })
+      await prisma.dataCollectionRequest.deleteMany({
+        where: { institutionId: { in: manifest.ids.institutionIds }, id: { in: manifest.ids.dataRequestIds } },
+      })
+      await prisma.exportJob.deleteMany({
+        where: { institutionId: { in: manifest.ids.institutionIds }, id: { in: manifest.ids.exportJobIds } },
+      })
+      await prisma.importJob.deleteMany({
+        where: { institutionId: { in: manifest.ids.institutionIds }, id: { in: manifest.ids.importJobIds } },
+      })
+      await prisma.event.deleteMany({
+        where: { institutionId: { in: manifest.ids.institutionIds }, id: { in: manifest.ids.eventIds } },
+      })
+
       const delUsers = await prisma.user.deleteMany({
         where: { institutionId: { in: manifest.ids.institutionIds }, id: { in: manifest.ids.userIds } },
       })
@@ -47,8 +63,14 @@ export async function cleanupDypsemDemoDataset(
       for (const id of manifest.ids.institutionIds) {
         const existing = await prisma.institution.findUnique({ where: { id }, select: { id: true, slug: true } })
         if (existing && existing.slug.endsWith('-demo')) {
-          await prisma.institution.delete({ where: { id } })
-          removedInstitutions++
+          const [remainingUsers, remainingEvents] = await Promise.all([
+            prisma.user.count({ where: { institutionId: id } }),
+            prisma.event.count({ where: { institutionId: id, id: { notIn: manifest.ids.eventIds } } }),
+          ])
+          if (remainingUsers === 0 && remainingEvents === 0) {
+            await prisma.institution.delete({ where: { id } })
+            removedInstitutions++
+          }
         }
       }
     } else {

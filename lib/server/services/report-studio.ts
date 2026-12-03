@@ -74,7 +74,7 @@ function buildVerificationWhere(filters: ReportFilterValues) {
   return { verificationStatus: 'VERIFIED' as const }
 }
 
-const EXPORT_MAX_ROWS = 50000
+const EXPORT_MAX_ROWS = 100000
 
 function applySortAndPaginate<T extends Record<string, string | number | boolean>>(
   rows: T[],
@@ -276,39 +276,57 @@ export async function runStudioReport(
       const combinedWhere: Prisma.AchievementWhereInput = { ...baseWhere, ...dateWhere }
 
       if (canSqlPaginate) {
-        const [pagedAch, totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
-          prisma.achievement.findMany({
-            where: combinedWhere,
+        const achSelect = {
+          id: true,
+          title: true,
+          category: true,
+          categoryCode: true,
+          teamName: true,
+          participationLevel: true,
+          status: true,
+          awardedAt: true,
+          createdAt: true,
+          verificationStatus: true,
+          departmentId: true,
+          studentProfile: {
             select: {
-              id: true,
-              title: true,
-              category: true,
-              categoryCode: true,
-              teamName: true,
-              participationLevel: true,
-              status: true,
-              awardedAt: true,
-              createdAt: true,
-              verificationStatus: true,
-              departmentId: true,
-              studentProfile: {
-                select: {
-                  enrollmentNumber: true,
-                  user: { select: { firstName: true, lastName: true } },
-                  department: { select: { code: true } },
-                },
-              },
+              enrollmentNumber: true,
+              user: { select: { firstName: true, lastName: true } },
+              department: { select: { code: true } },
             },
-            orderBy: { createdAt: 'desc' },
-            skip: (reqPage - 1) * reqPageSize,
-            take: reqPageSize,
-          }),
+          },
+        } satisfies Prisma.AchievementSelect
+
+        const achOrderBy: Prisma.AchievementOrderByWithRelationInput[] = [
+          { createdAt: 'desc' },
+          { id: 'asc' },
+        ]
+        const startOffset = (reqPage - 1) * reqPageSize
+        const chunkLimit = 5000
+
+        const [totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
           prisma.achievement.count({ where: combinedWhere }),
           prisma.achievement
             .groupBy({ by: ['studentProfileId'], where: combinedWhere })
             .then((g) => g.length),
           prisma.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
         ])
+
+        const targetTotal = Math.min(totalCount, startOffset + reqPageSize)
+        const pagedAch: Array<Prisma.AchievementGetPayload<{ select: typeof achSelect }>> = []
+        for (let offset = startOffset; offset < targetTotal; offset += chunkLimit) {
+          const take = Math.min(chunkLimit, targetTotal - offset)
+          // Bound each Prisma nested-select batch <= 5,000 rows so PostgreSQL never exceeds 32,767 bind parameters.
+          const batch = await prisma.achievement.findMany({
+            where: combinedWhere,
+            select: achSelect,
+            orderBy: achOrderBy,
+            skip: offset,
+            take,
+          })
+          if (batch.length === 0) break
+          pagedAch.push(...batch)
+        }
 
         excludedMissingDateCount += missingAwardedCount
         sqlTotalRows = totalCount
