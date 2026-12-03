@@ -33,14 +33,20 @@ async function resolveDateWindow(
   let to: Date | undefined
   let label: string | undefined
 
-  if (filters.academicYearId) {
-    const ay = await prisma.academicYear.findUnique({
-      where: { institutionId_id: { institutionId, id: filters.academicYearId } },
+  const ayIds = filters.academicYearIds?.length
+    ? filters.academicYearIds
+    : filters.academicYearId
+      ? [filters.academicYearId]
+      : []
+
+  if (ayIds.length > 0) {
+    const ays = await prisma.academicYear.findMany({
+      where: { institutionId, id: { in: ayIds } },
     })
-    if (ay) {
-      from = ay.startDate
-      to = ay.endDate
-      label = ay.label
+    if (ays.length > 0) {
+      from = new Date(Math.min(...ays.map((a) => a.startDate.getTime())))
+      to = new Date(Math.max(...ays.map((a) => a.endDate.getTime())))
+      label = ays.map((a) => a.label).join(', ')
     }
   }
   if (filters.dateFrom) {
@@ -61,17 +67,19 @@ async function resolveDateWindow(
 }
 
 function buildVerificationWhere(filters: ReportFilterValues) {
-  if (filters.verificationStatus && filters.verificationStatus !== 'ALL') {
+  if (filters.verificationStatus === 'ALL' || filters.includeUnverified) return {}
+  if (filters.verificationStatus) {
     return { verificationStatus: filters.verificationStatus }
   }
-  if (filters.includeUnverified) return {}
   return { verificationStatus: 'VERIFIED' as const }
 }
+
+const EXPORT_MAX_ROWS = 10000
 
 function applySortAndPaginate<T extends Record<string, string | number | boolean>>(
   rows: T[],
   filters: ReportFilterValues,
-): { pagedRows: T[]; totalRows: number; page: number; pageSize: number } {
+): { pagedRows: T[]; totalRows: number; page: number; pageSize: number; truncated?: boolean } {
   const sorted = [...rows]
   if (filters.sortBy) {
     const key = filters.sortBy
@@ -82,6 +90,16 @@ function applySortAndPaginate<T extends Record<string, string | number | boolean
       if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir
       return String(av).localeCompare(String(bv)) * dir
     })
+  }
+  if (filters.exportAll) {
+    const pagedRows = sorted.slice(0, EXPORT_MAX_ROWS)
+    return {
+      pagedRows,
+      totalRows: sorted.length,
+      page: 1,
+      pageSize: pagedRows.length || 1,
+      ...(sorted.length > EXPORT_MAX_ROWS ? { truncated: true } : {}),
+    }
   }
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 500)
   const page = Math.max(filters.page ?? 1, 1)
@@ -126,13 +144,24 @@ export async function runStudioReport(
   if (!registry) throw new Error(`Unsupported report type: ${entityType}`)
 
   const allowedDepts = await resolveDepartmentScope(principal)
-  if (filters.departmentId) assertDepartmentAccess(allowedDepts, filters.departmentId)
+  const requestedDeptIds = filters.departmentIds?.length
+    ? filters.departmentIds
+    : filters.departmentId
+      ? [filters.departmentId]
+      : []
+  for (const dId of requestedDeptIds) {
+    assertDepartmentAccess(allowedDepts, dId)
+  }
 
-  const deptScopeFilter = filters.departmentId
-    ? filters.departmentId
+  const effectiveDeptIds = requestedDeptIds.length
+    ? requestedDeptIds
     : allowedDepts
-      ? { in: allowedDepts }
-      : undefined
+
+  const deptScopeFilter = effectiveDeptIds
+    ? effectiveDeptIds.length === 1
+      ? effectiveDeptIds[0]
+      : { in: effectiveDeptIds }
+    : undefined
 
   const [institution, { window: dateWindow, label: ayLabel }, allDepartments, instConfig] = await Promise.all([
     prisma.institution.findUnique({ where: { id: institutionId }, select: { name: true } }),
@@ -208,20 +237,22 @@ export async function runStudioReport(
           : (buildAchievementCategoryWhere(filters.categoryCode) as Prisma.AchievementWhereInput)
 
       const includeMissing = Boolean(filters.includeMissingActivityDates)
+      const andClauses: Prisma.AchievementWhereInput[] = []
+      if (Object.keys(catFilter).length > 0) andClauses.push(catFilter)
+      if (deptScopeFilter) {
+        andClauses.push({
+          OR: [
+            { departmentId: deptScopeFilter },
+            { departmentId: null, studentProfile: { departmentId: deptScopeFilter } },
+          ],
+        })
+      }
       const baseWhere: Prisma.AchievementWhereInput = {
         institutionId,
         ...verificationWhere,
-        ...catFilter,
+        ...(andClauses.length > 0 ? { AND: andClauses } : {}),
         ...(filters.participationLevel ? { participationLevel: filters.participationLevel } : {}),
         ...(filters.result ? { status: filters.result as never } : {}),
-        ...(deptScopeFilter
-          ? {
-              OR: [
-                { departmentId: deptScopeFilter },
-                { departmentId: null, studentProfile: { departmentId: deptScopeFilter } },
-              ],
-            }
-          : {}),
         ...(filters.batchYear ? { studentProfile: { admissionYear: filters.batchYear } } : {}),
       }
       const dateWhere: Prisma.AchievementWhereInput = includeMissing
@@ -466,14 +497,16 @@ export async function runStudioReport(
       for (const evt of internalHackathons) {
         for (const p of evt.participation) {
           if (p.registrationStatus === 'CANCELLED') continue
+          // Filter internal hackathon reporting to students only
+          if (!p.user.student) continue
           totalRegistrations += 1
           const isPresent =
-            p.registrationStatus === 'CONFIRMED' ||
-            p.registrationStatus === 'ATTENDED' ||
-            p.attendanceStatus === 'PRESENT'
+            p.attendanceStatus === 'PRESENT' ||
+            p.attendanceStatus === 'ATTENDED' ||
+            (p.registrationStatus === 'CONFIRMED' && p.attendanceStatus !== 'ABSENT')
           if (!isPresent) continue
           actualParticipants += 1
-          const stuKey = p.user.student?.id ?? p.userId
+          const stuKey = p.user.student.id
           uniqueStudents.add(stuKey)
           if (p.role === 'WINNER') {
             winningStudents.add(stuKey)
@@ -482,12 +515,12 @@ export async function runStudioReport(
           internalRows.push({
             title: evt.title,
             studentName: `${p.user.firstName} ${p.user.lastName}`,
-            departmentCode: p.user.student?.department?.code ?? evt.department.code,
+            departmentCode: p.user.student.department?.code ?? evt.department.code,
             teamName: p.teamName ?? 'Individual',
             participationLevel: evt.level,
             status: p.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
             activityDate: evt.startsAt.toISOString().slice(0, 10),
-            verificationStatus: 'VERIFIED',
+            verificationStatus: p.confirmedAt ? 'VERIFIED' : 'PENDING',
           })
         }
       }
@@ -1105,15 +1138,35 @@ export async function runStudioReport(
     }
 
     case 'DATA_QUALITY': {
+      const stuDeptWhere = deptScopeFilter ? { departmentId: deptScopeFilter } : {}
+      const facDeptWhere = deptScopeFilter ? { departmentId: deptScopeFilter } : {}
+      const achDeptWhere: Prisma.AchievementWhereInput = deptScopeFilter
+        ? {
+            OR: [
+              { departmentId: deptScopeFilter },
+              { departmentId: null, studentProfile: { departmentId: deptScopeFilter } },
+            ],
+          }
+        : {}
+      const certDeptWhere: Prisma.StudentCertificationWhereInput = deptScopeFilter
+        ? {
+            OR: [
+              { departmentId: deptScopeFilter },
+              { departmentId: null, studentProfile: { departmentId: deptScopeFilter } },
+            ],
+          }
+        : {}
       const [missingEnrollment, missingStudentDept, missingEmployeeId, unverifiedAch, missingEvidenceAch, missingAchDate, missingCertDate] =
         await Promise.all([
-          prisma.studentProfile.count({ where: { institutionId, enrollmentNumber: null } }),
-          prisma.studentProfile.count({ where: { institutionId, departmentId: null } }),
-          prisma.facultyProfile.count({ where: { institutionId, employeeId: null } }),
-          prisma.achievement.count({ where: { institutionId, verificationStatus: 'PENDING' } }),
-          prisma.achievement.count({ where: { institutionId, documentUrls: { isEmpty: true } } }),
-          prisma.achievement.count({ where: { institutionId, awardedAt: null } }),
-          prisma.studentCertification.count({ where: { institutionId, issuedAt: null } }),
+          prisma.studentProfile.count({ where: { institutionId, ...stuDeptWhere, enrollmentNumber: null } }),
+          deptScopeFilter
+            ? Promise.resolve(0)
+            : prisma.studentProfile.count({ where: { institutionId, departmentId: null } }),
+          prisma.facultyProfile.count({ where: { institutionId, ...facDeptWhere, employeeId: null } }),
+          prisma.achievement.count({ where: { institutionId, ...achDeptWhere, verificationStatus: 'PENDING' } }),
+          prisma.achievement.count({ where: { institutionId, ...achDeptWhere, documentUrls: { isEmpty: true } } }),
+          prisma.achievement.count({ where: { institutionId, ...achDeptWhere, awardedAt: null } }),
+          prisma.studentCertification.count({ where: { institutionId, ...certDeptWhere, issuedAt: null } }),
         ])
       rawRows = [
         { checkName: 'Students missing enrollment number', scope: 'Student Profiles', issueCount: missingEnrollment, severity: missingEnrollment > 0 ? 'HIGH' : 'OK', recommendation: 'Assign enrollment numbers in Admin → Users & Access' },
@@ -1143,13 +1196,14 @@ export async function runStudioReport(
   const grouped = !isDrillDown ? applyGrouping(rawRows, filters.groupBy) : null
   const effectiveColumns = grouped ? grouped.columns : columns
   const effectiveRows = grouped ? grouped.rows : drillFilteredRows
-  const { pagedRows, totalRows, page, pageSize } =
+  const { pagedRows, totalRows, page, pageSize, truncated } =
     sqlTotalRows !== null
       ? {
           pagedRows: effectiveRows,
           totalRows: sqlTotalRows,
           page: Math.max(1, filters.page ?? 1),
           pageSize: Math.min(5000, Math.max(1, filters.pageSize ?? 25)),
+          truncated: false,
         }
       : applySortAndPaginate(effectiveRows, filters)
 
@@ -1182,6 +1236,7 @@ export async function runStudioReport(
     totalRows,
     page,
     pageSize,
+    ...(truncated ? { truncated } : {}),
     generatedAt,
   }
 }
@@ -1191,22 +1246,32 @@ export async function createReportSnapshot(
   input: {
     name: string
     savedReportId?: string | null
-    result: ReportTableResult
+    entityType?: ReportEntityType
+    result?: ReportTableResult
     filters: ReportFilterValues
   },
 ) {
   requirePermission(principal, 'report:view')
+  const entityType = input.entityType ?? input.result?.entityType
+  if (!entityType || !(entityType in REPORT_REGISTRY)) {
+    throw new Error('Valid report entityType is required to create a snapshot.')
+  }
+  // AUD-10: Always regenerate authoritative snapshot server-side from validated filters
+  const authoritative = await runStudioReport(principal, entityType, {
+    ...input.filters,
+    exportAll: true,
+  })
   return prisma.reportSnapshot.create({
     data: {
       institutionId: principal.institutionId,
       savedReportId: input.savedReportId ?? null,
       name: input.name.trim(),
-      entityType: input.result.entityType,
+      entityType: authoritative.entityType,
       filters: input.filters as unknown as Prisma.InputJsonValue,
-      metricDefinition: input.result.countingUnit ?? input.result.subtitle,
-      verificationScope: input.result.verificationScope ?? 'Verified records only',
-      rowCount: input.result.totalRows ?? input.result.rows.length,
-      payload: input.result as unknown as Prisma.InputJsonValue,
+      metricDefinition: authoritative.countingUnit ?? authoritative.subtitle,
+      verificationScope: authoritative.verificationScope ?? 'Verified records only',
+      rowCount: authoritative.totalRows ?? authoritative.rows.length,
+      payload: authoritative as unknown as Prisma.InputJsonValue,
       createdByUserId: principal.userId,
     },
   })
@@ -1214,8 +1279,12 @@ export async function createReportSnapshot(
 
 export async function listReportSnapshots(principal: AuthenticatedPrincipal) {
   requirePermission(principal, 'report:view')
+  const allowedDepts = await resolveDepartmentScope(principal)
   return prisma.reportSnapshot.findMany({
-    where: { institutionId: principal.institutionId },
+    where: {
+      institutionId: principal.institutionId,
+      ...(allowedDepts ? { createdByUserId: principal.userId } : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: 50,
   })

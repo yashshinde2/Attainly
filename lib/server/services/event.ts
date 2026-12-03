@@ -412,25 +412,40 @@ export async function registerForEventWithEligibility(
     throw new Error('This event does not accept team registrations.')
   }
 
-  return prisma.eventParticipation.upsert({
-    where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId } },
-    create: {
-      institutionId,
-      eventId: data.eventId,
-      userId,
-      role: 'PARTICIPANT',
-      registrationStatus: 'REGISTERED',
-      attendanceStatus: 'PENDING',
-      teamName: data.teamName ?? null,
-      teamRole: data.teamName ? (data.teamRole ?? 'MEMBER') : null,
-      notes: data.notes ?? null,
-    },
-    update: {
-      registrationStatus: 'REGISTERED',
-      teamName: data.teamName ?? null,
-      teamRole: data.teamName ? (data.teamRole ?? 'MEMBER') : null,
-      notes: data.notes ?? null,
-    },
+  return prisma.$transaction(async (tx) => {
+    const activeCount = await tx.eventParticipation.count({
+      where: {
+        institutionId,
+        eventId: data.eventId,
+        registrationStatus: { not: 'CANCELLED' },
+      },
+    })
+    const isRejoining = !existing || existing.registrationStatus === 'CANCELLED'
+    if (event.capacity !== null && isRejoining && activeCount >= event.capacity) {
+      throw new Error('This event has reached full capacity.')
+    }
+
+    return tx.eventParticipation.upsert({
+      where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId } },
+      create: {
+        institutionId,
+        eventId: data.eventId,
+        userId,
+        role: 'PARTICIPANT',
+        registrationStatus: 'REGISTERED',
+        attendanceStatus: 'PENDING',
+        teamName: data.teamName ?? null,
+        teamRole: data.teamName ? (data.teamRole ?? 'MEMBER') : null,
+        notes: data.notes ?? null,
+      },
+      update: {
+        registrationStatus: 'REGISTERED',
+        attendanceStatus: 'PENDING',
+        teamName: data.teamName ?? null,
+        teamRole: data.teamName ? (data.teamRole ?? 'MEMBER') : null,
+        notes: data.notes ?? null,
+      },
+    })
   })
 }
 
@@ -595,6 +610,9 @@ export async function confirmAndSyncEventParticipations(
     },
   })
   if (!event) throw new Error('Event not found.')
+  if (event.status !== 'COMPLETED') {
+    throw new Error('Event must be marked COMPLETED before syncing participations to profiles.')
+  }
   const allowedDepts = await resolveDepartmentScope(principal)
   assertDepartmentAccess(allowedDepts, event.departmentId)
 
@@ -603,7 +621,8 @@ export async function confirmAndSyncEventParticipations(
       institutionId,
       eventId,
       ...(targetUserIds?.length ? { userId: { in: targetUserIds } } : {}),
-      registrationStatus: { notIn: ['CANCELLED', 'ABSENT'] },
+      registrationStatus: 'CONFIRMED',
+      attendanceStatus: { in: ['PRESENT', 'ATTENDED'] },
     },
     include: {
       user: {

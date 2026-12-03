@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { prisma } from '@/lib/server/db'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
-import { buildAchievementCategoryWhere } from '@/lib/classification'
+import { buildAchievementCategoryWhere, mapConfigToLegacyCategory } from '@/lib/classification'
 import type { Achievement, AchievementCategoryConfig, Prisma } from '@/generated/prisma/client'
 
 const documentRepository = new PrismaDocumentRepository()
@@ -112,13 +112,41 @@ export async function listOwnAchievementsPaginated(input: {
   return { items, total, page, pageSize }
 }
 
+async function normalizeAndValidateAchievementTaxonomy(
+  institutionId: string,
+  data: StudentAchievementInput,
+): Promise<StudentAchievementInput> {
+  const rawCode = data.categoryCode?.trim()
+  if (!rawCode) return data
+  const upperCode = rawCode.toUpperCase()
+  const configured = await prisma.achievementCategoryConfig.findUnique({
+    where: { institutionId_code: { institutionId, code: upperCode } },
+  })
+  if (!configured || !configured.isActive) {
+    throw new Error(`Unsupported or inactive achievement category code: ${rawCode}`)
+  }
+  if (
+    data.subcategory &&
+    configured.subcategories.length > 0 &&
+    !configured.subcategories.some((s) => s.toLowerCase() === data.subcategory!.toLowerCase())
+  ) {
+    throw new Error(`Invalid subcategory "${data.subcategory}" for category "${configured.name}".`)
+  }
+  return {
+    ...data,
+    categoryCode: configured.code,
+    category: mapConfigToLegacyCategory(configured.code),
+  }
+}
+
 export async function addOwnAchievement<TAchievement>(input: {
   principal: AuthenticatedPrincipal
   repository: StudentAchievementRepository<TAchievement>
   data: unknown
 }): Promise<TAchievement> {
   requirePermission(input.principal, 'achievement:create_own')
-  const data = achievementInput.parse(input.data)
+  const parsed = achievementInput.parse(input.data)
+  const data = await normalizeAndValidateAchievementTaxonomy(input.principal.institutionId, parsed)
   await validateDocumentUrls(input.principal, data.documentUrls)
 
   const profile = await prisma.studentProfile.findUnique({
@@ -151,7 +179,8 @@ export async function updateOwnAchievement<TAchievement>(input: {
 }): Promise<TAchievement> {
   const perm = input.principal.permissions.includes('achievement:edit_own') ? 'achievement:edit_own' : 'student_profile:edit_own'
   requirePermission(input.principal, perm)
-  const data = achievementInput.parse(input.data)
+  const parsed = achievementInput.parse(input.data)
+  const data = await normalizeAndValidateAchievementTaxonomy(input.principal.institutionId, parsed)
   await validateDocumentUrls(input.principal, data.documentUrls)
   return input.repository.updateByUser({
     institutionId: input.principal.institutionId,

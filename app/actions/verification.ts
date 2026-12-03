@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import { assignVerificationReviewer, setVerificationStatus } from '@/lib/server/services/verification'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 
@@ -38,7 +39,7 @@ export async function setVerificationStatusAction(
     revalidatePath('/student')
     return { status: 'success', message: `Claim marked as ${status.toLowerCase()}.` }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update verification status.'
+    const message = sanitizeActionError(error, 'Could not update verification status.')
     return { status: 'error', message }
   }
 }
@@ -59,7 +60,7 @@ export async function assignVerificationReviewerAction(
     revalidatePath('/admin/verifications')
     return { status: 'success', message: 'Reviewer assigned.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not assign reviewer.'
+    const message = sanitizeActionError(error, 'Could not assign reviewer.')
     return { status: 'error', message }
   }
 }

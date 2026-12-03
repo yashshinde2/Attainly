@@ -1004,45 +1004,93 @@ export async function assignVerificationReviewer(input: {
 }): Promise<void> {
   requirePermission(input.principal, 'record:verify')
   const { institutionId } = input.principal
+  const allowedDepts = await resolveDepartmentScope(input.principal)
+
+  const parsedType = statusInput.shape.itemType.safeParse(input.itemType)
+  if (!parsedType.success) {
+    throw new Error('Invalid verification item type.')
+  }
+
+  const ownerUserId = await resolveOwnerUserId(institutionId, parsedType.data, input.itemId)
+  if (!ownerUserId) {
+    throw new Error('Verification target item was not found.')
+  }
+
+  const ownerUser = await prisma.user.findUnique({
+    where: { institutionId_id: { institutionId, id: ownerUserId } },
+    select: {
+      student: { select: { departmentId: true } },
+      faculty: { select: { departmentId: true } },
+    },
+  })
+  const itemDeptId = ownerUser?.student?.departmentId ?? ownerUser?.faculty?.departmentId ?? null
+  assertDepartmentAccess(allowedDepts, itemDeptId)
 
   const reviewer = await prisma.user.findUnique({
     where: { institutionId_id: { institutionId, id: input.assignedToUserId } },
-    select: { id: true, isActive: true },
+    select: {
+      id: true,
+      isActive: true,
+      role: {
+        select: {
+          key: true,
+          rolePermissions: { select: { permission: { select: { key: true } } } },
+        },
+      },
+      faculty: { select: { departmentId: true } },
+    },
   })
-  if (!reviewer || !reviewer.isActive) {
-    throw new Error('Selected reviewer is invalid or inactive.')
+  const hasVerifyPerm = reviewer?.role.rolePermissions.some((rp) => rp.permission.key === 'record:verify') ?? false
+  if (!reviewer || !reviewer.isActive || !hasVerifyPerm) {
+    throw new AuthorizationError('Selected reviewer is invalid, inactive, or lacks verification permission.')
   }
 
-  await prisma.verificationAssignment.upsert({
-    where: {
-      institutionId_itemType_itemId: {
+  if (reviewer.role.key === 'DEPARTMENT_COORDINATOR' && itemDeptId) {
+    const coordDepts = await prisma.department.findMany({
+      where: { institutionId, coordinatorUserId: reviewer.id },
+      select: { id: true },
+    })
+    const reviewerDepts = new Set([
+      ...coordDepts.map((d) => d.id),
+      ...(reviewer.faculty?.departmentId ? [reviewer.faculty.departmentId] : []),
+    ])
+    if (!reviewerDepts.has(itemDeptId)) {
+      throw new AuthorizationError('Selected reviewer does not have scope over this department.')
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.verificationAssignment.upsert({
+      where: {
+        institutionId_itemType_itemId: {
+          institutionId,
+          itemType: input.itemType,
+          itemId: input.itemId,
+        },
+      },
+      create: {
         institutionId,
         itemType: input.itemType,
         itemId: input.itemId,
+        assignedToUserId: input.assignedToUserId,
+        assignedByUserId: input.principal.userId,
       },
-    },
-    create: {
-      institutionId,
-      itemType: input.itemType,
-      itemId: input.itemId,
-      assignedToUserId: input.assignedToUserId,
-      assignedByUserId: input.principal.userId,
-    },
-    update: {
-      assignedToUserId: input.assignedToUserId,
-      assignedByUserId: input.principal.userId,
-    },
-  })
+      update: {
+        assignedToUserId: input.assignedToUserId,
+        assignedByUserId: input.principal.userId,
+      },
+    })
 
-  await prisma.verificationAuditLog.create({
-    data: {
-      institutionId,
-      itemType: input.itemType,
-      itemId: input.itemId,
-      action: 'ASSIGNED',
-      actorUserId: input.principal.userId,
-      assignedToUserId: input.assignedToUserId,
-    },
+    await tx.verificationAuditLog.create({
+      data: {
+        institutionId,
+        itemType: input.itemType,
+        itemId: input.itemId,
+        action: 'ASSIGNED',
+        actorUserId: input.principal.userId,
+        assignedToUserId: input.assignedToUserId,
+      },
+    })
   })
 }
 
@@ -1052,8 +1100,19 @@ export async function listVerificationHistory(input: {
 }) {
   requirePermission(input.principal, 'record:verify')
   const { institutionId } = input.principal
+  const allowedDepts = await resolveDepartmentScope(input.principal)
   const logs = await prisma.verificationAuditLog.findMany({
-    where: { institutionId },
+    where: {
+      institutionId,
+      ...(allowedDepts
+        ? {
+            OR: [
+              { actorUserId: input.principal.userId },
+              { assignedToUserId: input.principal.userId },
+            ],
+          }
+        : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: input.limit ?? 25,
   })

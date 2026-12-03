@@ -1,6 +1,11 @@
 import { createHash } from 'crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { hash } from 'bcryptjs'
 import type { PrismaClient } from '@/generated/prisma/client'
+import { CANONICAL_PERMISSIONS, CANONICAL_ROLE_DEFINITIONS } from '@/lib/rbac/canonical-roles'
+import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
+import { scanDocumentBuffer, type DocumentScanStatus } from '@/lib/server/services/malware-scanner'
 import {
   DEFAULT_DEMO_SEED_CONFIG,
   type DemoSeedConfig,
@@ -19,96 +24,6 @@ import {
   writeManifest,
   type DemoSeedManifest,
 } from './manifest'
-
-const PERMISSION_KEYS = [
-  'student_profile:read_own', 'student_profile:edit_own',
-  'student_education:read_own', 'student_education:edit_own', 'student_education:delete_own',
-  'student_certification:read_own', 'student_certification:edit_own', 'student_certification:delete_own',
-  'student_research:read_own', 'student_research:edit_own', 'student_research:delete_own',
-  'student_patent:read_own', 'student_patent:edit_own', 'student_patent:delete_own',
-  'student_project:read_own', 'student_project:edit_own', 'student_project:delete_own',
-  'student_internship:read_own', 'student_internship:edit_own', 'student_internship:delete_own',
-  'student_skill:read_own', 'student_skill:create_own', 'student_skill:edit_own', 'student_skill:delete_own',
-  'student_semester:read_own', 'student_semester:create_own', 'student_semester:edit_own', 'student_semester:delete_own',
-  'achievement:read_own', 'achievement:create_own', 'achievement:edit_own', 'achievement:delete_own',
-  'student_placement:read_own', 'student_placement:edit_own', 'student_placement:delete_own',
-  'student_outcome:read_own', 'student_outcome:edit_own',
-  'record:verify',
-  'faculty_profile:read_own', 'faculty_profile:edit_own',
-  'faculty_education:read_own', 'faculty_education:edit_own', 'faculty_education:delete_own',
-  'faculty_experience:read_own', 'faculty_experience:edit_own', 'faculty_experience:delete_own',
-  'faculty_certification:read_own', 'faculty_certification:edit_own', 'faculty_certification:delete_own',
-  'faculty_research:read_own', 'faculty_research:edit_own', 'faculty_research:delete_own',
-  'faculty_patent:read_own', 'faculty_patent:edit_own', 'faculty_patent:delete_own',
-  'faculty_fdp:read_own', 'faculty_fdp:edit_own', 'faculty_fdp:delete_own',
-  'faculty_teaching:read_own', 'faculty_teaching:edit_own', 'faculty_teaching:delete_own',
-  'faculty_grant:read_own', 'faculty_grant:edit_own', 'faculty_grant:delete_own',
-  'faculty_consultancy:read_own', 'faculty_consultancy:edit_own', 'faculty_consultancy:delete_own',
-  'faculty_contribution:read_own', 'faculty_contribution:edit_own', 'faculty_contribution:delete_own',
-  'institution:manage', 'department:manage', 'course:manage',
-  'user:manage', 'user:import', 'event:create', 'event:archive', 'event:enter_results', 'event:participate',
-  'report:view', 'document:upload', 'document:read_own',
-] as const
-
-const ROLE_DEFS: Array<{ key: string; name: string; permissions: string[] }> = [
-  { key: 'INSTITUTION_ADMIN', name: 'Institution Admin', permissions: [...PERMISSION_KEYS] },
-  {
-    key: 'DEPARTMENT_COORDINATOR',
-    name: 'Department Coordinator',
-    permissions: [
-      'department:manage', 'course:manage', 'event:create', 'event:archive', 'event:enter_results',
-      'record:verify', 'report:view', 'document:upload', 'document:read_own',
-      'faculty_profile:read_own', 'faculty_profile:edit_own',
-      'faculty_education:read_own', 'faculty_education:edit_own', 'faculty_education:delete_own',
-      'faculty_experience:read_own', 'faculty_experience:edit_own', 'faculty_experience:delete_own',
-      'faculty_certification:read_own', 'faculty_certification:edit_own', 'faculty_certification:delete_own',
-      'faculty_research:read_own', 'faculty_research:edit_own', 'faculty_research:delete_own',
-      'faculty_patent:read_own', 'faculty_patent:edit_own', 'faculty_patent:delete_own',
-      'faculty_fdp:read_own', 'faculty_fdp:edit_own', 'faculty_fdp:delete_own',
-      'faculty_teaching:read_own', 'faculty_teaching:edit_own', 'faculty_teaching:delete_own',
-      'faculty_grant:read_own', 'faculty_grant:edit_own', 'faculty_grant:delete_own',
-      'faculty_consultancy:read_own', 'faculty_consultancy:edit_own', 'faculty_consultancy:delete_own',
-      'faculty_contribution:read_own', 'faculty_contribution:edit_own', 'faculty_contribution:delete_own',
-    ],
-  },
-  {
-    key: 'FACULTY',
-    name: 'Faculty',
-    permissions: [
-      'event:participate', 'record:verify', 'report:view', 'document:upload', 'document:read_own',
-      'faculty_profile:read_own', 'faculty_profile:edit_own',
-      'faculty_education:read_own', 'faculty_education:edit_own', 'faculty_education:delete_own',
-      'faculty_experience:read_own', 'faculty_experience:edit_own', 'faculty_experience:delete_own',
-      'faculty_certification:read_own', 'faculty_certification:edit_own', 'faculty_certification:delete_own',
-      'faculty_research:read_own', 'faculty_research:edit_own', 'faculty_research:delete_own',
-      'faculty_patent:read_own', 'faculty_patent:edit_own', 'faculty_patent:delete_own',
-      'faculty_fdp:read_own', 'faculty_fdp:edit_own', 'faculty_fdp:delete_own',
-      'faculty_teaching:read_own', 'faculty_teaching:edit_own', 'faculty_teaching:delete_own',
-      'faculty_grant:read_own', 'faculty_grant:edit_own', 'faculty_grant:delete_own',
-      'faculty_consultancy:read_own', 'faculty_consultancy:edit_own', 'faculty_consultancy:delete_own',
-      'faculty_contribution:read_own', 'faculty_contribution:edit_own', 'faculty_contribution:delete_own',
-    ],
-  },
-  {
-    key: 'STUDENT',
-    name: 'Student',
-    permissions: [
-      'event:participate', 'document:upload', 'document:read_own',
-      'student_profile:read_own', 'student_profile:edit_own',
-      'student_education:read_own', 'student_education:edit_own', 'student_education:delete_own',
-      'student_certification:read_own', 'student_certification:edit_own', 'student_certification:delete_own',
-      'student_research:read_own', 'student_research:edit_own', 'student_research:delete_own',
-      'student_patent:read_own', 'student_patent:edit_own', 'student_patent:delete_own',
-      'student_project:read_own', 'student_project:edit_own', 'student_project:delete_own',
-      'student_internship:read_own', 'student_internship:edit_own', 'student_internship:delete_own',
-      'student_skill:read_own', 'student_skill:create_own', 'student_skill:edit_own', 'student_skill:delete_own',
-      'student_semester:read_own', 'student_semester:create_own', 'student_semester:edit_own', 'student_semester:delete_own',
-      'achievement:read_own', 'achievement:create_own', 'achievement:edit_own', 'achievement:delete_own',
-      'student_placement:read_own', 'student_placement:edit_own', 'student_placement:delete_own',
-      'student_outcome:read_own', 'student_outcome:edit_own',
-    ],
-  },
-]
 
 const ACHIEVEMENT_CATEGORIES = [
   { code: 'TECHNICAL', name: 'Technical Events', subcategories: ['Coding Contest', 'Paper Presentation', 'Tech Symposium', 'Robotics'], sortOrder: 1 },
@@ -143,8 +58,33 @@ function mapCategoryCodeToLegacy(code: string): 'TECHNICAL' | 'NON_TECHNICAL' | 
   return 'NON_TECHNICAL'
 }
 
-function syntheticSha256(tag: string): string {
-  return createHash('sha256').update(`DEMO / NOT VALID AS OFFICIAL EVIDENCE:${tag}`).digest('hex')
+function buildSyntheticPdfBytes(label: string): Buffer {
+  const safeText = label.replace(/[()\\]/g, '_')
+  const content = `BT /F1 12 Tf 40 740 Td (DEMO / NOT VALID AS OFFICIAL EVIDENCE - ${safeText}) Tj ET`
+  const pdf = [
+    '%PDF-1.4',
+    '1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj',
+    '2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj',
+    '3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj',
+    `4 0 obj<< /Length ${content.length} >>stream\n${content}\nendstream endobj`,
+    '5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj',
+    'xref\n0 6\n0000000000 65535 f \ntrailer<< /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF',
+  ].join('\n')
+  return Buffer.from(pdf, 'utf8')
+}
+
+function createRealSyntheticEvidenceFile(pathname: string, label: string): {
+  sizeBytes: number
+  sha256: string
+  scanStatus: DocumentScanStatus
+} {
+  const bytes = buildSyntheticPdfBytes(label)
+  const scan = scanDocumentBuffer(bytes)
+  const localPath = resolveLocalBlobPath(pathname)
+  fs.mkdirSync(path.dirname(localPath), { recursive: true })
+  fs.writeFileSync(localPath, bytes)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  return { sizeBytes: bytes.length, sha256, scanStatus: scan.status }
 }
 
 export interface SeedResult {
@@ -165,9 +105,11 @@ export async function generateDypsemDemoDataset(
   }
 
   const startedAt = Date.now()
-  const rng = mulberry32(13022026)
   const refDate = new Date(`${config.referenceDate}T12:00:00.000Z`)
-  const passwordHash = await hash(config.demoPassword, 10)
+  const demoSecret = process.env.DEMO_SEED_PASSWORD ?? config.demoPassword ?? 'AttainlyDemo!2026'
+  const allowlistedSet = new Set(config.allowlistedEmails)
+  const hashForAllowlisted = async (email: string): Promise<string | null> =>
+    allowlistedSet.has(email) ? hash(demoSecret, 10) : null
   const instId = config.institution.id
 
   // 1. Institution + InstitutionConfig
@@ -200,13 +142,13 @@ export async function generateDypsemDemoDataset(
     },
   })
 
-  // 2. Permissions & Roles
+  // 2. Permissions & Roles (AUD-12: strictly canonical role registry)
   await prisma.permission.createMany({
-    data: PERMISSION_KEYS.map((key) => ({
-      id: demoId('perm', `${instId}:${key}`),
+    data: CANONICAL_PERMISSIONS.map((p) => ({
+      id: demoId('perm', `${instId}:${p.key}`),
       institutionId: instId,
-      key,
-      description: `Demo permission ${key}`,
+      key: p.key,
+      description: p.description,
     })),
     skipDuplicates: true,
   })
@@ -214,13 +156,14 @@ export async function generateDypsemDemoDataset(
   const permMap = new Map(dbPerms.map((p) => [p.key, p.id]))
 
   const roleMap = new Map<string, string>()
-  for (const r of ROLE_DEFS) {
+  for (const r of CANONICAL_ROLE_DEFINITIONS) {
     const role = await prisma.role.upsert({
       where: { institutionId_key: { institutionId: instId, key: r.key } },
       update: { name: r.name },
       create: { id: demoId('role', `${instId}:${r.key}`), institutionId: instId, key: r.key, name: r.name },
     })
     roleMap.set(r.key, role.id)
+    await prisma.rolePermission.deleteMany({ where: { institutionId: instId, roleId: role.id } })
     await prisma.rolePermission.createMany({
       data: r.permissions
         .map((pk) => permMap.get(pk))
@@ -331,7 +274,7 @@ export async function generateDypsemDemoDataset(
       institutionId: instId,
       roleId: roleMap.get('INSTITUTION_ADMIN')!,
       email: `admin@${config.institution.emailDomain}`,
-      passwordHash,
+      passwordHash: await hashForAllowlisted(`admin@${config.institution.emailDomain}`),
       firstName: 'Dr. Rajendra',
       lastName: 'Kulkarni',
       isActive: true,
@@ -342,7 +285,7 @@ export async function generateDypsemDemoDataset(
       institutionId: instId,
       roleId: roleMap.get('DEPARTMENT_COORDINATOR')!,
       email: `coordinator.cse@${config.institution.emailDomain}`,
-      passwordHash,
+      passwordHash: await hashForAllowlisted(`coordinator.cse@${config.institution.emailDomain}`),
       firstName: 'Prof. Snehal',
       lastName: 'Deshmukh',
       isActive: true,
@@ -357,7 +300,7 @@ export async function generateDypsemDemoDataset(
 
   // 7. Faculty (90 total: CSE 36, DSE 14, ETC 14, EE 14, GE 12)
   const facultyUsers: Array<{
-    id: string; institutionId: string; roleId: string; email: string; passwordHash: string;
+    id: string; institutionId: string; roleId: string; email: string; passwordHash: string | null;
     firstName: string; lastName: string; isActive: boolean; mustChangePassword: boolean;
   }> = []
   const facultyProfiles: Array<Record<string, unknown>> = []
@@ -396,15 +339,16 @@ export async function generateDypsemDemoDataset(
         ? `faculty.cse.rich@${config.institution.emailDomain}`
         : `faculty.${deptSpec.code.toLowerCase()}.${String(i + 1).padStart(2, '0')}@${config.institution.emailDomain}`
 
+      const facAllowlisted = allowlistedSet.has(email)
       facultyUsers.push({
         id: uid,
         institutionId: instId,
         roleId: roleMap.get('FACULTY')!,
         email,
-        passwordHash,
+        passwordHash: await hashForAllowlisted(email),
         firstName: isRich ? 'Dr. Milind' : firstName,
         lastName: isRich ? 'Joshi' : lastName,
-        isActive: true,
+        isActive: facAllowlisted,
         mustChangePassword: false,
       })
 
@@ -603,8 +547,17 @@ export async function generateDypsemDemoDataset(
   const auditLogs: Array<Record<string, unknown>> = []
   const verificationAssignments: Array<Record<string, unknown>> = []
 
-  const studentsByDept = new Map<'CSE' | 'DSE' | 'ETC' | 'EE', Array<{ userId: string; profileId: string; deptId: string; courseId: string; admissionYear: number }>>([
+  const studentsByDept = new Map<'CSE' | 'DSE' | 'ETC' | 'EE', Array<{ userId: string; profileId: string; deptId: string; deptCode: 'CSE' | 'DSE' | 'ETC' | 'EE'; courseId: string; admissionYear: number }>>([
     ['CSE', []], ['DSE', []], ['ETC', []], ['EE', []],
+  ])
+  const certIdByProfileId = new Map<string, string>()
+
+  const deptReviewerByCode = new Map<DepartmentSpec['code'], string>([
+    ['CSE', coordCseUserId],
+    ['DSE', facultyByDept.get('DSE')![0]],
+    ['ETC', facultyByDept.get('ETC')![0]],
+    ['EE', facultyByDept.get('EE')![0]],
+    ['GE', facultyByDept.get('GE')![0]],
   ])
 
   let richStudentUserId = ''
@@ -630,6 +583,7 @@ export async function generateDypsemDemoDataset(
           userId: uid,
           profileId: spid,
           deptId,
+          deptCode,
           courseId,
           admissionYear: batch.admissionYear,
         })
@@ -656,15 +610,16 @@ export async function generateDypsemDemoDataset(
 
         const city = MAHARASHTRA_CITIES[studentGlobalIdx % MAHARASHTRA_CITIES.length]
 
+        const stuAllowlisted = allowlistedSet.has(email)
         studentUsers.push({
           id: uid,
           institutionId: instId,
           roleId: roleMap.get('STUDENT')!,
           email,
-          passwordHash,
+          passwordHash: await hashForAllowlisted(email),
           firstName,
           lastName,
-          isActive: true,
+          isActive: stuAllowlisted,
           mustChangePassword: false,
         })
 
@@ -767,7 +722,9 @@ export async function generateDypsemDemoDataset(
         if (studentGlobalIdx % 2 === 0 || isRichStudent) {
           const cert = dc.certifications[studentGlobalIdx % dc.certifications.length]
           const certId = demoId('scert', `${spid}:1`)
+          certIdByProfileId.set(spid, certId)
           const vStatus = studentGlobalIdx % 10 === 0 ? 'PENDING' : 'VERIFIED'
+          const deptRevId = deptReviewerByCode.get(deptCode) ?? adminUserId
           studentCerts.push({
             id: certId,
             institutionId: instId,
@@ -779,7 +736,7 @@ export async function generateDypsemDemoDataset(
             credentialId: `DEMO-CERT-${deptCode}-${studentGlobalIdx}`,
             issuedAt: clampDateToRef(new Date(`${Math.min(2026, batch.admissionYear + 1)}-09-15T00:00:00.000Z`), refDate),
             verificationStatus: vStatus,
-            verifiedByUserId: vStatus === 'VERIFIED' ? coordCseUserId : null,
+            verifiedByUserId: vStatus === 'VERIFIED' ? deptRevId : null,
             verifiedAt: vStatus === 'VERIFIED' ? refDate : null,
           })
         }
@@ -787,6 +744,7 @@ export async function generateDypsemDemoDataset(
         // Internships & Placements for 3rd/4th year
         if (batch.admissionYear <= 2024 && (studentGlobalIdx % 3 === 0 || isRichStudent)) {
           const intern = dc.internships[studentGlobalIdx % dc.internships.length]
+          const deptRevId = deptReviewerByCode.get(deptCode) ?? adminUserId
           studentInternships.push({
             id: demoId('sint', `${spid}:1`),
             institutionId: instId,
@@ -801,7 +759,7 @@ export async function generateDypsemDemoDataset(
             stipendAmount: 'INR 15,000/mo (Synthetic)',
             offerType: isRichStudent ? 'PPO_OFFERED' : 'NONE',
             verificationStatus: 'VERIFIED',
-            verifiedByUserId: coordCseUserId,
+            verifiedByUserId: deptRevId,
             verifiedAt: refDate,
           })
         }
@@ -881,7 +839,8 @@ export async function generateDypsemDemoDataset(
     const evTemplate = dc.eventTitles[evIdx % dc.eventTitles.length]
     const ayIdx = evIdx % config.academicYears.length
     const ayYear = 2023 + ayIdx
-    const month = ((evIdx * 2) % 10) + 1
+    // AUD-03: All events strictly inside configured academic years (>= 2023-07-01 and <= 2026-11-25)
+    const month = ayYear === 2023 ? 7 + (evIdx % 4) : (evIdx * 2) % 11
     const startDt = clampDateToRef(new Date(Date.UTC(ayYear, month, 10, 4, 0, 0)), new Date('2026-11-25T00:00:00.000Z'))
     const endDt = new Date(startDt.getTime() + 8 * 3600 * 1000)
 
@@ -909,11 +868,14 @@ export async function generateDypsemDemoDataset(
       completedAt: endDt,
     })
 
-    // 30 participations per event = 2,400 total
+    // 30 participations per event = 2,400 total; AUD-03: only students already admitted by event date
     const poolDept = deptSpec.code === 'GE' ? allDeptCodes[evIdx % 4] : deptSpec.code
-    const deptStudents = studentsByDept.get(poolDept)!
+    const eligibleDeptStudents = studentsByDept.get(poolDept)!.filter(
+      (s) => s.admissionYear < startDt.getUTCFullYear() || (s.admissionYear === startDt.getUTCFullYear() && startDt.getUTCMonth() >= 6),
+    )
+    const deptRevId = deptReviewerByCode.get(poolDept) ?? adminUserId
     for (let p = 0; p < 30; p++) {
-      const stu = deptStudents[(evIdx * 17 + p * 7) % deptStudents.length]
+      const stu = eligibleDeptStudents[(evIdx * 17 + p * 7) % eligibleDeptStudents.length]
       const isWinner = p < 3
       const achId = demoId('ach', `${instId}:ev:${evIdx}:stu:${stu.profileId}`)
       const vStatus = (evIdx + p) % 15 === 0 ? 'PENDING' : (evIdx + p) % 29 === 0 ? 'REJECTED' : 'VERIFIED'
@@ -925,7 +887,7 @@ export async function generateDypsemDemoDataset(
         userId: stu.userId,
         role: isWinner ? 'WINNER' : 'PARTICIPANT',
         registrationStatus: 'CONFIRMED',
-        attendanceStatus: 'ATTENDED',
+        attendanceStatus: 'PRESENT',
         position: isWinner ? `${p + 1}${p === 0 ? 'st' : p === 1 ? 'nd' : 'rd'} Place` : null,
         syncedAchievementId: achId,
         confirmedAt: endDt,
@@ -947,7 +909,7 @@ export async function generateDypsemDemoDataset(
         result: isWinner ? `Rank ${p + 1}` : 'Completed',
         organizer: config.institution.name,
         verificationStatus: vStatus,
-        verifiedByUserId: vStatus === 'VERIFIED' ? coordCseUserId : null,
+        verifiedByUserId: vStatus === 'VERIFIED' ? deptRevId : null,
         verifiedAt: vStatus === 'VERIFIED' ? refDate : null,
         rejectionReason: vStatus === 'REJECTED' ? 'Synthetic test rejection: attach certificate copy.' : null,
         awardedAt: endDt,
@@ -961,7 +923,7 @@ export async function generateDypsemDemoDataset(
           itemType: 'ACHIEVEMENT',
           itemId: achId,
           action: vStatus === 'PENDING' ? 'SUBMITTED' : vStatus,
-          actorUserId: vStatus === 'PENDING' ? stu.userId : coordCseUserId,
+          actorUserId: vStatus === 'PENDING' ? stu.userId : deptRevId,
           comment: `Synthetic audit entry (${vStatus})`,
         })
       }
@@ -971,7 +933,7 @@ export async function generateDypsemDemoDataset(
           institutionId: instId,
           itemType: 'ACHIEVEMENT',
           itemId: achId,
-          assignedToUserId: coordCseUserId,
+          assignedToUserId: deptRevId,
           assignedByUserId: adminUserId,
         })
       }
@@ -1006,30 +968,32 @@ export async function generateDypsemDemoDataset(
   await chunkInsert(auditLogs, (b) => prisma.verificationAuditLog.createMany({ data: b as never, skipDuplicates: true }))
   await chunkInsert(verificationAssignments, (b) => prisma.verificationAssignment.createMany({ data: b as never, skipDuplicates: true }))
 
-  // 10. Synthetic Safe Documents (CLEAN, watermarked metadata)
+  // 10. Synthetic Safe Documents (AUD-04: real PDF bytes + real SHA-256 + real scan + valid entityId)
   const documentIds: string[] = []
   const sampleStudents = [
-    ...studentsByDept.get('CSE')!.slice(0, 8),
-    ...studentsByDept.get('DSE')!.slice(0, 4),
-    ...studentsByDept.get('ETC')!.slice(0, 4),
-    ...studentsByDept.get('EE')!.slice(0, 4),
+    ...studentsByDept.get('CSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 8),
+    ...studentsByDept.get('DSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
+    ...studentsByDept.get('ETC')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
+    ...studentsByDept.get('EE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
   ]
   for (let i = 0; i < sampleStudents.length; i++) {
     const s = sampleStudents[i]
     const docId = demoId('doc', `${instId}:stu:${s.userId}`)
+    const pathname = `demo/dypsem/evidence/DEMO-DOC-${String(i + 1).padStart(3, '0')}.pdf`
+    const fileInfo = createRealSyntheticEvidenceFile(pathname, `${s.deptCode}-${i + 1}`)
     documentIds.push(docId)
     documents.push({
       id: docId,
       institutionId: instId,
       ownerUserId: s.userId,
-      pathname: `demo/dypsem/evidence/DEMO-DOC-${String(i + 1).padStart(3, '0')}.pdf`,
+      pathname,
       originalFilename: `DEMO_NOT_OFFICIAL_EVIDENCE_${i + 1}.pdf`,
       mimeType: 'application/pdf',
-      sizeBytes: 2048 + i * 128,
-      sha256: syntheticSha256(`${instId}:${s.userId}`),
-      entityType: 'STUDENT_CERTIFICATE',
-      entityId: s.profileId,
-      scanStatus: 'CLEAN',
+      sizeBytes: fileInfo.sizeBytes,
+      sha256: fileInfo.sha256,
+      entityType: 'STUDENT_CERTIFICATION',
+      entityId: certIdByProfileId.get(s.profileId)!,
+      scanStatus: fileInfo.scanStatus,
       scannedAt: refDate,
     })
   }
@@ -1119,7 +1083,7 @@ export async function generateDypsemDemoDataset(
         requestedByUserId: adminUserId,
         jobType: 'INSPECTION_PACKAGE',
         collectionId: inspectionIds[0],
-        specificationJson: { framework: 'NAAC', syntheticDemo: true },
+        specificationJson: { framework: 'NAAC', syntheticDemo: true, syntheticFixtureOnly: true },
         status: 'COMPLETED',
         totalItems: 5,
         processedItems: 5,
@@ -1142,6 +1106,7 @@ export async function generateDypsemDemoDataset(
         importType: 'STUDENT_PROFILES',
         fileName: 'DEMO_DYPSEM_COHORT_2026.csv',
         fileFormat: 'CSV',
+        summaryJson: { syntheticFixtureOnly: true },
         status: 'COMPLETED',
         totalRows: 300,
         validRows: 300,
@@ -1194,7 +1159,7 @@ export async function generateDypsemDemoDataset(
         institutionId: ctrlId,
         roleId: ctrlRoleAdmin.id,
         email: `admin@${config.controlInstitution.emailDomain}`,
-        passwordHash,
+        passwordHash: await hashForAllowlisted(`admin@${config.controlInstitution.emailDomain}`),
         firstName: 'Control',
         lastName: 'Admin',
         isActive: true,
@@ -1205,7 +1170,7 @@ export async function generateDypsemDemoDataset(
         institutionId: ctrlId,
         roleId: ctrlRoleStu.id,
         email: `student@${config.controlInstitution.emailDomain}`,
-        passwordHash,
+        passwordHash: await hashForAllowlisted(`student@${config.controlInstitution.emailDomain}`),
         firstName: 'Control',
         lastName: 'Student',
         isActive: true,
@@ -1213,6 +1178,14 @@ export async function generateDypsemDemoDataset(
       },
     ],
     skipDuplicates: true,
+  })
+  // AUD-01: Reconcile any previously seeded non-allowlisted users so they cannot authenticate
+  await prisma.user.updateMany({
+    where: {
+      institutionId: { in: [instId, ctrlId] },
+      email: { notIn: config.allowlistedEmails },
+    },
+    data: { isActive: false, passwordHash: null },
   })
   await prisma.studentProfile.createMany({
     data: [
@@ -1229,6 +1202,7 @@ export async function generateDypsemDemoDataset(
     ],
     skipDuplicates: true,
   })
+  const ctrlDocInfo = createRealSyntheticEvidenceFile('demo/control/CTRL-DOC-001.pdf', 'CTRL-001')
   await prisma.document.createMany({
     data: [
       {
@@ -1238,9 +1212,9 @@ export async function generateDypsemDemoDataset(
         pathname: 'demo/control/CTRL-DOC-001.pdf',
         originalFilename: 'CTRL_EVIDENCE.pdf',
         mimeType: 'application/pdf',
-        sizeBytes: 1024,
-        sha256: syntheticSha256(`${ctrlId}:stu1`),
-        scanStatus: 'CLEAN',
+        sizeBytes: ctrlDocInfo.sizeBytes,
+        sha256: ctrlDocInfo.sha256,
+        scanStatus: ctrlDocInfo.scanStatus,
         scannedAt: refDate,
       },
     ],

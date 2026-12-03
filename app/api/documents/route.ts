@@ -38,12 +38,15 @@ export async function POST(request: NextRequest) {
     const allowDuplicate = formData.get('allowDuplicate') === 'true'
     if (!(file instanceof File)) return NextResponse.json({ error: 'Choose a document to upload.' }, { status: 400 })
 
-    const uploaded = await uploadDocument({ principal, storage, file })
+    // AUD-13: Check duplicate checksum before uploading to storage to avoid orphan blobs
     if (!allowDuplicate) {
+      const { createHash } = await import('node:crypto')
+      const preBuf = Buffer.from(await file.arrayBuffer())
+      const preSha = createHash('sha256').update(preBuf).digest('hex')
       const existing = await findOwnDocumentBySha256({
         institutionId: principal.institutionId,
         ownerUserId: principal.userId,
-        sha256: uploaded.sha256,
+        sha256: preSha,
       })
       if (existing) {
         return NextResponse.json(
@@ -63,6 +66,8 @@ export async function POST(request: NextRequest) {
         )
       }
     }
+
+    const uploaded = await uploadDocument({ principal, storage, file })
 
     const doc = await documentRepository.createDocument({
       institutionId: principal.institutionId,

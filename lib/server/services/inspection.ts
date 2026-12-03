@@ -100,17 +100,16 @@ export async function generateInspectionZipPackage(
   const reportTypes = (collection.reportIds.length
     ? collection.reportIds
     : ['ACHIEVEMENTS', 'EVENTS', 'RESEARCH_PUBLICATIONS']) as ReportEntityType[]
-  const deptId = collection.departmentIds.length === 1 ? collection.departmentIds[0] : undefined
-  const ayId = collection.academicYearIds.length === 1 ? collection.academicYearIds[0] : undefined
+  const departmentIds = collection.departmentIds.length > 0 ? collection.departmentIds : undefined
+  const academicYearIds = collection.academicYearIds.length > 0 ? collection.academicYearIds : undefined
 
   for (const rt of reportTypes) {
     try {
       const result = await runStudioReport(principal, rt, {
-        departmentId: deptId,
-        academicYearId: ayId,
+        departmentIds,
+        academicYearIds,
         includeUnverified: collection.includeUnverified,
-        page: 1,
-        pageSize: 5000,
+        exportAll: true,
       })
       const csv = buildCsvContent(result)
       const xlsx = await buildNativeXlsxBuffer(result)
@@ -129,6 +128,7 @@ export async function generateInspectionZipPackage(
   const docs = await prisma.document.findMany({
     where: {
       institutionId,
+      scanStatus: 'CLEAN',
       ...(collection.documentIds.length ? { id: { in: collection.documentIds } } : {}),
       ...(allowedDepts
         ? {

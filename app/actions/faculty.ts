@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import { PrismaFacultyProfileRepository } from '@/lib/server/repositories/faculty-profile-repository'
 import { PrismaFacultyEducationRepository } from '@/lib/server/repositories/faculty-education-repository'
 import { PrismaFacultyExperienceRepository } from '@/lib/server/repositories/faculty-experience-repository'
@@ -97,7 +98,7 @@ export async function saveFacultyProfile(_previous: FacultyActionState, formData
     revalidateFacultyRoutes('/faculty/profile')
     return { status: 'success', message: 'Profile saved successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not save profile. Check fields and try again.'
+    const message = sanitizeActionError(error, 'Could not save profile. Check fields and try again.')
     return { status: 'error', message }
   }
 }
@@ -121,7 +122,7 @@ export async function addFacultyEducation(_previous: FacultyActionState, formDat
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Education added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add education record.'
+    const message = sanitizeActionError(error, 'Could not add education record.')
     return { status: 'error', message }
   }
 }
@@ -148,7 +149,7 @@ export async function updateFacultyEducation(_previous: FacultyActionState, form
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Education record updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update education record.'
+    const message = sanitizeActionError(error, 'Could not update education record.')
     return { status: 'error', message }
   }
 }
@@ -168,7 +169,7 @@ export async function deleteFacultyEducation(_previous: FacultyActionState, form
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Education record deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete education record.'
+    const message = sanitizeActionError(error, 'Could not delete education record.')
     return { status: 'error', message }
   }
 }
@@ -196,7 +197,7 @@ export async function addFacultyExperience(_previous: FacultyActionState, formDa
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Experience added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add experience record.'
+    const message = sanitizeActionError(error, 'Could not add experience record.')
     return { status: 'error', message }
   }
 }
@@ -226,7 +227,7 @@ export async function updateFacultyExperience(_previous: FacultyActionState, for
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Experience record updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update experience record.'
+    const message = sanitizeActionError(error, 'Could not update experience record.')
     return { status: 'error', message }
   }
 }
@@ -246,7 +247,7 @@ export async function deleteFacultyExperience(_previous: FacultyActionState, for
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Experience record deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete experience record.'
+    const message = sanitizeActionError(error, 'Could not delete experience record.')
     return { status: 'error', message }
   }
 }
@@ -280,7 +281,7 @@ export async function addFacultyCertification(_previous: FacultyActionState, for
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Certification added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add certification.'
+    const message = sanitizeActionError(error, 'Could not add certification.')
     return { status: 'error', message }
   }
 }
@@ -316,7 +317,7 @@ export async function updateFacultyCertification(_previous: FacultyActionState, 
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Certification updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update certification.'
+    const message = sanitizeActionError(error, 'Could not update certification.')
     return { status: 'error', message }
   }
 }
@@ -336,7 +337,7 @@ export async function deleteFacultyCertification(_previous: FacultyActionState, 
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Certification deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete certification.'
+    const message = sanitizeActionError(error, 'Could not delete certification.')
     return { status: 'error', message }
   }
 }
@@ -371,7 +372,7 @@ export async function addFacultyResearchPaper(_previous: FacultyActionState, for
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Research paper added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add research paper.'
+    const message = sanitizeActionError(error, 'Could not add research paper.')
     return { status: 'error', message }
   }
 }
@@ -408,7 +409,7 @@ export async function updateFacultyResearchPaper(_previous: FacultyActionState, 
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Research paper updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update research paper.'
+    const message = sanitizeActionError(error, 'Could not update research paper.')
     return { status: 'error', message }
   }
 }
@@ -428,7 +429,7 @@ export async function deleteFacultyResearchPaper(_previous: FacultyActionState, 
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Research paper deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete research paper.'
+    const message = sanitizeActionError(error, 'Could not delete research paper.')
     return { status: 'error', message }
   }
 }
@@ -463,7 +464,7 @@ export async function addFacultyPatent(_previous: FacultyActionState, formData: 
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Patent added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add patent.'
+    const message = sanitizeActionError(error, 'Could not add patent.')
     return { status: 'error', message }
   }
 }
@@ -500,7 +501,7 @@ export async function updateFacultyPatent(_previous: FacultyActionState, formDat
     revalidateFacultyRoutes('/faculty/qualifications', '/faculty/experience', '/faculty/development', '/faculty/research')
     return { status: 'success', message: 'Patent updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update patent.'
+    const message = sanitizeActionError(error, 'Could not update patent.')
     return { status: 'error', message }
   }
 }
@@ -520,7 +521,7 @@ export async function deleteFacultyPatent(_previous: FacultyActionState, formDat
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Patent deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete patent.'
+    const message = sanitizeActionError(error, 'Could not delete patent.')
     return { status: 'error', message }
   }
 }
@@ -553,7 +554,7 @@ export async function addFacultyFdpAction(_previous: FacultyActionState, formDat
     revalidateFacultyRoutes('/faculty/development')
     return { status: 'success', message: 'Development program added.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not add program.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not add program.') }
   }
 }
 
@@ -577,7 +578,7 @@ export async function updateFacultyFdpAction(_previous: FacultyActionState, form
     revalidateFacultyRoutes('/faculty/development')
     return { status: 'success', message: 'Development program updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update program.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update program.') }
   }
 }
 
@@ -589,7 +590,7 @@ export async function deleteFacultyFdpAction(_previous: FacultyActionState, form
     revalidateFacultyRoutes('/faculty/development')
     return { status: 'success', message: 'Development program deleted.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not delete program.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not delete program.') }
   }
 }
 
@@ -610,7 +611,7 @@ export async function addTeachingLoadAction(_previous: FacultyActionState, formD
     revalidateFacultyRoutes('/faculty/experience')
     return { status: 'success', message: 'Teaching workload added.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not add teaching load.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not add teaching load.') }
   }
 }
 
@@ -632,7 +633,7 @@ export async function updateTeachingLoadAction(_previous: FacultyActionState, fo
     revalidateFacultyRoutes('/faculty/experience')
     return { status: 'success', message: 'Teaching workload updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update teaching load.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update teaching load.') }
   }
 }
 
@@ -644,7 +645,7 @@ export async function deleteTeachingLoadAction(_previous: FacultyActionState, fo
     revalidateFacultyRoutes('/faculty/experience')
     return { status: 'success', message: 'Teaching workload deleted.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not delete teaching load.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not delete teaching load.') }
   }
 }
 
@@ -681,7 +682,7 @@ export async function addCanonicalPublicationAction(_previous: FacultyActionStat
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Publication saved and linked to your profile.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not save publication.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not save publication.') }
   }
 }
 
@@ -707,7 +708,7 @@ export async function updateCanonicalPublicationAction(_previous: FacultyActionS
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Publication updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update publication.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update publication.') }
   }
 }
 
@@ -719,7 +720,7 @@ export async function deleteCanonicalPublicationAction(_previous: FacultyActionS
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Publication removed from your profile.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not remove publication.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not remove publication.') }
   }
 }
 
@@ -753,7 +754,7 @@ export async function addFacultyGrantAction(_previous: FacultyActionState, formD
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Research project / grant added.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not add grant.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not add grant.') }
   }
 }
 
@@ -779,7 +780,7 @@ export async function updateFacultyGrantAction(_previous: FacultyActionState, fo
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Research grant updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update grant.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update grant.') }
   }
 }
 
@@ -791,7 +792,7 @@ export async function deleteFacultyGrantAction(_previous: FacultyActionState, fo
     revalidateFacultyRoutes('/faculty/research')
     return { status: 'success', message: 'Research grant deleted.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not delete grant.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not delete grant.') }
   }
 }
 
@@ -823,7 +824,7 @@ export async function addFacultyConsultancyAction(_previous: FacultyActionState,
     revalidateFacultyRoutes('/faculty/consultancy')
     return { status: 'success', message: 'Consultancy record added.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not add consultancy.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not add consultancy.') }
   }
 }
 
@@ -847,7 +848,7 @@ export async function updateFacultyConsultancyAction(_previous: FacultyActionSta
     revalidateFacultyRoutes('/faculty/consultancy')
     return { status: 'success', message: 'Consultancy record updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update consultancy.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update consultancy.') }
   }
 }
 
@@ -859,7 +860,7 @@ export async function deleteFacultyConsultancyAction(_previous: FacultyActionSta
     revalidateFacultyRoutes('/faculty/consultancy')
     return { status: 'success', message: 'Consultancy record deleted.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not delete consultancy.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not delete consultancy.') }
   }
 }
 
@@ -892,7 +893,7 @@ export async function addFacultyContributionAction(_previous: FacultyActionState
     revalidateFacultyRoutes('/faculty/contributions')
     return { status: 'success', message: 'Contribution added.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not add contribution.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not add contribution.') }
   }
 }
 
@@ -917,7 +918,7 @@ export async function updateFacultyContributionAction(_previous: FacultyActionSt
     revalidateFacultyRoutes('/faculty/contributions')
     return { status: 'success', message: 'Contribution updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update contribution.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update contribution.') }
   }
 }
 
@@ -929,6 +930,6 @@ export async function deleteFacultyContributionAction(_previous: FacultyActionSt
     revalidateFacultyRoutes('/faculty/contributions')
     return { status: 'success', message: 'Contribution deleted.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not delete contribution.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not delete contribution.') }
   }
 }

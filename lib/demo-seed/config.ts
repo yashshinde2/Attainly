@@ -47,7 +47,8 @@ export interface DemoSeedConfig {
   batches: BatchSpec[]
   eventsTarget: number
   participationsTarget: number
-  demoPassword: string
+  allowlistedEmails: string[]
+  demoPassword?: string
 }
 
 export const DEFAULT_DEMO_SEED_CONFIG: DemoSeedConfig = {
@@ -174,5 +175,13 @@ export const DEFAULT_DEMO_SEED_CONFIG: DemoSeedConfig = {
   ],
   eventsTarget: 80,
   participationsTarget: 2400,
-  demoPassword: 'AttainlyDemo!2026',
+  allowlistedEmails: [
+    'admin@dypsem.attainly.demo',
+    'coordinator.cse@dypsem.attainly.demo',
+    'faculty.cse.rich@dypsem.attainly.demo',
+    'student.cse.rich@dypsem.attainly.demo',
+    'student.cse.empty@dypsem.attainly.demo',
+    'admin@control.attainly.demo',
+    'student@control.attainly.demo',
+  ],
 }

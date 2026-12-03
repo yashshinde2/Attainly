@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import { PrismaStudentProfileRepository } from '@/lib/server/repositories/student-profile-repository'
 import { PrismaStudentAchievementRepository } from '@/lib/server/repositories/student-achievement-repository'
 import { PrismaStudentEducationRepository } from '@/lib/server/repositories/student-education-repository'
@@ -123,7 +124,7 @@ export async function saveStudentProfile(_previous: StudentActionState, formData
     revalidateStudentRoutes('/student/profile')
     return { status: 'success', message: 'Profile updated successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not save your profile. Check fields and try again.'
+    const message = sanitizeActionError(error, 'Could not save your profile. Check fields and try again.')
     return { status: 'error', message }
   }
 }
@@ -169,7 +170,7 @@ export async function addStudentAchievement(_previous: StudentActionState, formD
     revalidateStudentRoutes('/student/achievements')
     return { status: 'success', message: 'Achievement added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add achievement.'
+    const message = sanitizeActionError(error, 'Could not add achievement.')
     return { status: 'error', message }
   }
 }
@@ -217,7 +218,7 @@ export async function updateStudentAchievement(_previous: StudentActionState, fo
     revalidateStudentRoutes('/student/achievements')
     return { status: 'success', message: 'Achievement updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update achievement.'
+    const message = sanitizeActionError(error, 'Could not update achievement.')
     return { status: 'error', message }
   }
 }
@@ -234,7 +235,7 @@ export async function deleteStudentAchievement(_previous: StudentActionState, fo
     revalidateStudentRoutes('/student/achievements')
     return { status: 'success', message: 'Achievement deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete achievement.'
+    const message = sanitizeActionError(error, 'Could not delete achievement.')
     return { status: 'error', message }
   }
 }
@@ -261,7 +262,7 @@ export async function addStudentEducation(_previous: StudentActionState, formDat
     revalidatePath('/student')
     return { status: 'success', message: 'Education added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add education record.'
+    const message = sanitizeActionError(error, 'Could not add education record.')
     return { status: 'error', message }
   }
 }
@@ -290,7 +291,7 @@ export async function updateStudentEducation(_previous: StudentActionState, form
     revalidatePath('/student')
     return { status: 'success', message: 'Education record updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update education record.'
+    const message = sanitizeActionError(error, 'Could not update education record.')
     return { status: 'error', message }
   }
 }
@@ -307,7 +308,7 @@ export async function deleteStudentEducation(_previous: StudentActionState, form
     revalidatePath('/student')
     return { status: 'success', message: 'Education record deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete education record.'
+    const message = sanitizeActionError(error, 'Could not delete education record.')
     return { status: 'error', message }
   }
 }
@@ -347,7 +348,7 @@ export async function addStudentCertification(_previous: StudentActionState, for
     revalidateStudentRoutes('/student/certifications')
     return { status: 'success', message: 'Certification added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add certification.'
+    const message = sanitizeActionError(error, 'Could not add certification.')
     return { status: 'error', message }
   }
 }
@@ -389,7 +390,7 @@ export async function updateStudentCertification(_previous: StudentActionState, 
     revalidateStudentRoutes('/student/certifications')
     return { status: 'success', message: 'Certification updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update certification.'
+    const message = sanitizeActionError(error, 'Could not update certification.')
     return { status: 'error', message }
   }
 }
@@ -406,7 +407,7 @@ export async function deleteStudentCertification(_previous: StudentActionState, 
     revalidatePath('/student')
     return { status: 'success', message: 'Certification deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete certification.'
+    const message = sanitizeActionError(error, 'Could not delete certification.')
     return { status: 'error', message }
   }
 }
@@ -441,7 +442,7 @@ export async function addStudentResearchPaper(_previous: StudentActionState, for
     revalidatePath('/student')
     return { status: 'success', message: 'Research paper added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add research paper.'
+    const message = sanitizeActionError(error, 'Could not add research paper.')
     return { status: 'error', message }
   }
 }
@@ -478,7 +479,7 @@ export async function updateStudentResearchPaper(_previous: StudentActionState, 
     revalidatePath('/student')
     return { status: 'success', message: 'Research paper updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update research paper.'
+    const message = sanitizeActionError(error, 'Could not update research paper.')
     return { status: 'error', message }
   }
 }
@@ -495,7 +496,7 @@ export async function deleteStudentResearchPaper(_previous: StudentActionState, 
     revalidatePath('/student')
     return { status: 'success', message: 'Research paper deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete research paper.'
+    const message = sanitizeActionError(error, 'Could not delete research paper.')
     return { status: 'error', message }
   }
 }
@@ -530,7 +531,7 @@ export async function addStudentPatent(_previous: StudentActionState, formData: 
     revalidatePath('/student')
     return { status: 'success', message: 'Patent added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add patent.'
+    const message = sanitizeActionError(error, 'Could not add patent.')
     return { status: 'error', message }
   }
 }
@@ -567,7 +568,7 @@ export async function updateStudentPatent(_previous: StudentActionState, formDat
     revalidatePath('/student')
     return { status: 'success', message: 'Patent updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update patent.'
+    const message = sanitizeActionError(error, 'Could not update patent.')
     return { status: 'error', message }
   }
 }
@@ -584,7 +585,7 @@ export async function deleteStudentPatent(_previous: StudentActionState, formDat
     revalidatePath('/student')
     return { status: 'success', message: 'Patent deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete patent.'
+    const message = sanitizeActionError(error, 'Could not delete patent.')
     return { status: 'error', message }
   }
 }
@@ -614,7 +615,7 @@ export async function addStudentProject(_previous: StudentActionState, formData:
     revalidateStudentRoutes('/student/projects')
     return { status: 'success', message: 'Project added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add project.'
+    const message = sanitizeActionError(error, 'Could not add project.')
     return { status: 'error', message }
   }
 }
@@ -646,7 +647,7 @@ export async function updateStudentProject(_previous: StudentActionState, formDa
     revalidateStudentRoutes('/student/projects')
     return { status: 'success', message: 'Project updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update project.'
+    const message = sanitizeActionError(error, 'Could not update project.')
     return { status: 'error', message }
   }
 }
@@ -663,7 +664,7 @@ export async function deleteStudentProject(_previous: StudentActionState, formDa
     revalidatePath('/student')
     return { status: 'success', message: 'Project deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete project.'
+    const message = sanitizeActionError(error, 'Could not delete project.')
     return { status: 'error', message }
   }
 }
@@ -695,7 +696,7 @@ export async function addStudentInternship(_previous: StudentActionState, formDa
     revalidateStudentRoutes('/student/projects')
     return { status: 'success', message: 'Internship added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add internship.'
+    const message = sanitizeActionError(error, 'Could not add internship.')
     return { status: 'error', message }
   }
 }
@@ -729,7 +730,7 @@ export async function updateStudentInternship(_previous: StudentActionState, for
     revalidateStudentRoutes('/student/projects')
     return { status: 'success', message: 'Internship updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update internship.'
+    const message = sanitizeActionError(error, 'Could not update internship.')
     return { status: 'error', message }
   }
 }
@@ -746,7 +747,7 @@ export async function deleteStudentInternship(_previous: StudentActionState, for
     revalidatePath('/student')
     return { status: 'success', message: 'Internship deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete internship.'
+    const message = sanitizeActionError(error, 'Could not delete internship.')
     return { status: 'error', message }
   }
 }
@@ -765,7 +766,7 @@ export async function addStudentSkill(_previous: StudentActionState, formData: F
     revalidatePath('/student')
     return { status: 'success', message: 'Skill added.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add skill.'
+    const message = sanitizeActionError(error, 'Could not add skill.')
     return { status: 'error', message }
   }
 }
@@ -786,7 +787,7 @@ export async function updateStudentSkill(_previous: StudentActionState, formData
     revalidatePath('/student')
     return { status: 'success', message: 'Skill updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update skill.'
+    const message = sanitizeActionError(error, 'Could not update skill.')
     return { status: 'error', message }
   }
 }
@@ -803,7 +804,7 @@ export async function deleteStudentSkill(_previous: StudentActionState, formData
     revalidatePath('/student')
     return { status: 'success', message: 'Skill deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete skill.'
+    const message = sanitizeActionError(error, 'Could not delete skill.')
     return { status: 'error', message }
   }
 }
@@ -825,7 +826,7 @@ export async function addStudentSemesterRecord(_previous: StudentActionState, fo
     revalidatePath('/student')
     return { status: 'success', message: 'Semester record added.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add semester record.'
+    const message = sanitizeActionError(error, 'Could not add semester record.')
     return { status: 'error', message }
   }
 }
@@ -849,7 +850,7 @@ export async function updateStudentSemesterRecord(_previous: StudentActionState,
     revalidatePath('/student')
     return { status: 'success', message: 'Semester record updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update semester record.'
+    const message = sanitizeActionError(error, 'Could not update semester record.')
     return { status: 'error', message }
   }
 }
@@ -866,7 +867,7 @@ export async function deleteStudentSemesterRecord(_previous: StudentActionState,
     revalidateStudentRoutes('/student/academics')
     return { status: 'success', message: 'Semester record deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete semester record.'
+    const message = sanitizeActionError(error, 'Could not delete semester record.')
     return { status: 'error', message }
   }
 }
@@ -892,7 +893,7 @@ export async function addPlacementOfferAction(_previous: StudentActionState, for
     revalidateStudentRoutes('/student/career')
     return { status: 'success', message: 'Placement offer added.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add placement offer.'
+    const message = sanitizeActionError(error, 'Could not add placement offer.')
     return { status: 'error', message }
   }
 }
@@ -920,7 +921,7 @@ export async function updatePlacementOfferAction(_previous: StudentActionState, 
     revalidateStudentRoutes('/student/career')
     return { status: 'success', message: 'Placement offer updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update placement offer.'
+    const message = sanitizeActionError(error, 'Could not update placement offer.')
     return { status: 'error', message }
   }
 }
@@ -935,7 +936,7 @@ export async function deletePlacementOfferAction(_previous: StudentActionState, 
     revalidateStudentRoutes('/student/career')
     return { status: 'success', message: 'Placement offer deleted.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete placement offer.'
+    const message = sanitizeActionError(error, 'Could not delete placement offer.')
     return { status: 'error', message }
   }
 }
@@ -959,7 +960,7 @@ export async function saveGraduateOutcomeAction(_previous: StudentActionState, f
     revalidateStudentRoutes('/student/career')
     return { status: 'success', message: 'Graduate outcome saved.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not save graduate outcome.'
+    const message = sanitizeActionError(error, 'Could not save graduate outcome.')
     return { status: 'error', message }
   }
 }

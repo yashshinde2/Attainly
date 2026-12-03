@@ -4,30 +4,31 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
 import { listInstitutionCourses, listInstitutionDepartments } from '@/lib/server/services/department'
 import { listAdminStudentsDirectory, resolveDepartmentScope } from '@/lib/server/services/admin-command'
+import { parseBoundedIntParam, parseBoundedPage, parseStringParam } from '@/lib/url-params'
 
 const departmentRepository = new PrismaDepartmentRepository()
 
 export default async function AdminStudentsPage({
   searchParams,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
   const params = await searchParams
   const principal = await getCurrentPrincipal()
-  const page = Math.max(1, Number(params.page) || 1)
+  const page = parseBoundedPage(params.page)
 
   const allowedDeptIds = await resolveDepartmentScope(principal)
   const [directory, departments, courses] = await Promise.all([
     listAdminStudentsDirectory({
       principal,
-      q: params.q,
-      departmentId: params.departmentId || undefined,
-      courseId: params.courseId || undefined,
-      batchYear: params.batchYear ? Number(params.batchYear) : undefined,
-      semester: params.semester ? Number(params.semester) : undefined,
-      academicStatus: params.academicStatus || undefined,
-      placementStatus: params.placementStatus || undefined,
-      completenessBand: params.completenessBand || undefined,
+      q: parseStringParam(params.q),
+      departmentId: parseStringParam(params.departmentId),
+      courseId: parseStringParam(params.courseId),
+      batchYear: parseBoundedIntParam(params.batchYear, 1990, 2100),
+      semester: parseBoundedIntParam(params.semester, 1, 12),
+      academicStatus: parseStringParam(params.academicStatus),
+      placementStatus: parseStringParam(params.placementStatus),
+      completenessBand: parseStringParam(params.completenessBand),
       page,
       pageSize: 15,
     }),
@@ -46,7 +47,8 @@ export default async function AdminStudentsPage({
 
   const cleanFilters: Record<string, string> = {}
   for (const [k, v] of Object.entries(params)) {
-    if (v) cleanFilters[k] = v
+    const val = parseStringParam(v)
+    if (val) cleanFilters[k] = val
   }
 
   return (

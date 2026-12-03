@@ -14,6 +14,11 @@ export interface ValidationReport {
     participationsCount: number
     achievementsCount: number
     futureSemesterRecordsCount: number
+    preAdmissionActivitiesCount: number
+    outOfRangeEventsCount: number
+    activeNonAllowlistedUsersCount: number
+    legacyAttendedRowsCount: number
+    invalidDocumentTargetsCount: number
     duplicateEnrollments: number
     duplicateEmployeeIds: number
     orphanAchievements: number
@@ -123,6 +128,76 @@ export async function validateDypsemDataset(
   const participationsCount = await prisma.eventParticipation.count({ where: { institutionId: instId } })
   const achievementsCount = await prisma.achievement.count({ where: { institutionId: instId } })
 
+  // AUD-03: Check zero events outside configured academic years (2023-07-01 .. referenceDate)
+  const minAyStart = new Date(config.academicYears[0].startDate)
+  const maxRefEnd = new Date(`${config.referenceDate}T23:59:59.999Z`)
+  const outOfRangeEventsCount = await prisma.event.count({
+    where: {
+      institutionId: instId,
+      OR: [{ startsAt: { lt: minAyStart } }, { endsAt: { gt: maxRefEnd } }],
+    },
+  })
+  if (outOfRangeEventsCount > 0) {
+    errors.push(`Found ${outOfRangeEventsCount} events outside configured academic years`)
+  }
+
+  // AUD-03: Check zero student achievements predating admissionYear-07-01
+  const preAdmissionRows = await prisma.$queryRawUnsafe<Array<{ cnt: string }>>(
+    `SELECT COUNT(*)::text AS cnt
+     FROM "Achievement" a
+     JOIN "StudentProfile" sp
+       ON sp.institution_id = a.institution_id AND sp.id = a."studentProfileId"
+     WHERE a.institution_id = $1
+       AND a."awardedAt" IS NOT NULL
+       AND sp."admissionYear" IS NOT NULL
+       AND a."awardedAt" < make_date(sp."admissionYear", 7, 1)`,
+    instId,
+  )
+  const preAdmissionActivitiesCount = Number(preAdmissionRows[0]?.cnt ?? 0)
+  if (preAdmissionActivitiesCount > 0) {
+    errors.push(`Found ${preAdmissionActivitiesCount} pre-admission achievements`)
+  }
+
+  // AUD-01: Check zero active non-allowlisted users
+  const activeNonAllowlistedUsersCount = await prisma.user.count({
+    where: {
+      institutionId: instId,
+      isActive: true,
+      email: { notIn: config.allowlistedEmails },
+    },
+  })
+  if (activeNonAllowlistedUsersCount > 0) {
+    errors.push(`Found ${activeNonAllowlistedUsersCount} active non-allowlisted users`)
+  }
+
+  // AUD-16: Check zero legacy 'ATTENDED' attendanceStatus rows
+  const legacyAttendedRowsCount = await prisma.eventParticipation.count({
+    where: { institutionId: instId, attendanceStatus: 'ATTENDED' },
+  })
+  if (legacyAttendedRowsCount > 0) {
+    errors.push(`Found ${legacyAttendedRowsCount} legacy ATTENDED attendanceStatus rows`)
+  }
+
+  // AUD-04: Check documents reference valid StudentCertification IDs
+  const docs = await prisma.document.findMany({
+    where: { institutionId: instId },
+    select: { id: true, entityType: true, entityId: true },
+  })
+  const certIds = new Set(
+    (
+      await prisma.studentCertification.findMany({
+        where: { institutionId: instId, id: { in: docs.map((d) => d.entityId).filter((x): x is string => Boolean(x)) } },
+        select: { id: true },
+      })
+    ).map((c) => c.id),
+  )
+  const invalidDocumentTargetsCount = docs.filter(
+    (d) => d.entityType !== 'STUDENT_CERTIFICATION' || !d.entityId || !certIds.has(d.entityId),
+  ).length
+  if (invalidDocumentTargetsCount > 0) {
+    errors.push(`Found ${invalidDocumentTargetsCount} documents with invalid entity references`)
+  }
+
   if (eventsCount < config.eventsTarget) errors.push(`Events count ${eventsCount} < ${config.eventsTarget}`)
   if (participationsCount < config.participationsTarget) errors.push(`Participations count ${participationsCount} < ${config.participationsTarget}`)
   if (duplicateEnrollments > 0) errors.push(`Duplicate enrollments: ${duplicateEnrollments}`)
@@ -141,6 +216,11 @@ export async function validateDypsemDataset(
       participationsCount,
       achievementsCount,
       futureSemesterRecordsCount,
+      preAdmissionActivitiesCount,
+      outOfRangeEventsCount,
+      activeNonAllowlistedUsersCount,
+      legacyAttendedRowsCount,
+      invalidDocumentTargetsCount,
       duplicateEnrollments,
       duplicateEmployeeIds,
       orphanAchievements,

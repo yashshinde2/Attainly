@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import {
   createInspectionCollection,
   deleteInspectionCollection,
@@ -38,7 +39,7 @@ export async function createInspectionCollectionAction(
     revalidatePath('/admin/inspections')
     return { status: 'success', message: 'Inspection collection created.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not create collection.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not create collection.') }
   }
 }
 
@@ -54,7 +55,7 @@ export async function deleteInspectionCollectionAction(
     revalidatePath('/admin/inspections')
     return { status: 'success', message: 'Collection deleted.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not delete collection.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not delete collection.') }
   }
 }
 
@@ -81,7 +82,7 @@ export async function createDataCollectionRequestsAction(
     revalidatePath('/faculty/notifications')
     return { status: 'success', message: `Sent ${res.createdCount} data collection request(s).` }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not create requests.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not create requests.') }
   }
 }
 
@@ -99,7 +100,7 @@ export async function sendDataRequestReminderAction(
     revalidatePath('/faculty/notifications')
     return { status: 'success', message: 'Reminder recorded.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not send reminder.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not send reminder.') }
   }
 }
 
@@ -127,7 +128,7 @@ export async function completeDataRequestAction(
       message: result.status === 'SUBMITTED' ? 'Submitted for administrator review.' : 'Request marked as completed.',
     }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not complete request.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not complete request.') }
   }
 }
 
@@ -147,6 +148,6 @@ export async function reviewDataRequestAction(
     revalidatePath('/faculty/notifications')
     return { status: 'success', message: `Request updated to ${status.toLowerCase().replace('_', ' ')}.` }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not review request.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not review request.') }
   }
 }

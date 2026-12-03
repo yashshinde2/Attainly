@@ -5,22 +5,23 @@ import {
   listInstitutionAchievementCategories,
   listOwnAchievementsPaginated,
 } from '@/lib/server/services/student-achievements'
+import { parseBoundedPage, parseStringParam } from '@/lib/url-params'
 
 export default async function StudentAchievementsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; category?: string; status?: string; q?: string }>
+  searchParams: Promise<{ page?: string | string[]; category?: string | string[]; status?: string | string[]; q?: string | string[] }>
 }) {
   const params = await searchParams
   const principal = await getCurrentPrincipal()
-  const page = Math.max(1, Number(params.page) || 1)
-  const categoryCode = params.category?.trim() || undefined
-  const rawStatus = params.status?.trim().toUpperCase()
+  const page = parseBoundedPage(params.page)
+  const categoryCode = parseStringParam(params.category)
+  const rawStatus = parseStringParam(params.status)?.toUpperCase()
   const status =
     rawStatus === 'VERIFIED' || rawStatus === 'PENDING' || rawStatus === 'REJECTED'
       ? rawStatus
       : undefined
-  const q = params.q?.trim() || undefined
+  const q = parseStringParam(params.q)
 
   const [paginated, categories] = await Promise.all([
     listOwnAchievementsPaginated({ principal, page, pageSize: 10, categoryCode, status, q }),

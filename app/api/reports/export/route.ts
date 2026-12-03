@@ -19,8 +19,7 @@ export async function POST(request: Request) {
 
     const report = await runStudioReport(principal, body.entityType, {
       ...(body.filters ?? {}),
-      page: 1,
-      pageSize: 5000,
+      exportAll: true,
     })
 
     const buffer = await buildNativeXlsxBuffer(report)
@@ -32,6 +31,7 @@ export async function POST(request: Request) {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'Content-Disposition': `attachment; filename="${filename}"`,
         'Cache-Control': 'no-store',
+        ...(report.truncated ? { 'X-Attainly-Export-Truncated': 'true' } : {}),
       },
     })
   } catch (error) {
@@ -41,7 +41,6 @@ export async function POST(request: Request) {
     if (error instanceof AuthorizationError) {
       return NextResponse.json({ error: error.message }, { status: 403 })
     }
-    const message = error instanceof Error ? error.message : 'XLSX export failed.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return NextResponse.json({ error: 'XLSX export failed.' }, { status: 400 })
   }
 }

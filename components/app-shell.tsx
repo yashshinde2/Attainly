@@ -163,25 +163,37 @@ export function AppShell({
     setMobileOpen(false)
   }, [pathname])
 
+  const searchSeqRef = useRef(0)
+
   useEffect(() => {
     const q = globalSearch.trim()
     if (q.length < 2) {
+      searchSeqRef.current += 1
       setSearchResults([])
       return
     }
+    const seq = ++searchSeqRef.current
+    const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`)
-        if (res.ok) {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+        })
+        if (res.ok && seq === searchSeqRef.current) {
           const json = (await res.json()) as { results: typeof searchResults }
-          setSearchResults(json.results ?? [])
-          setSearchOpen(true)
+          if (seq === searchSeqRef.current) {
+            setSearchResults(json.results ?? [])
+            setSearchOpen(true)
+          }
         }
       } catch {
-        // Ignore transient search errors
+        // Ignore aborted or transient search errors
       }
     }, 220)
-    return () => clearTimeout(timer)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
   }, [globalSearch])
 
   useEffect(() => {

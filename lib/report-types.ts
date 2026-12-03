@@ -5,8 +5,10 @@ export type { ReportEntityType }
 
 export interface ReportFilterValues {
   departmentId?: string
+  departmentIds?: string[]
   courseId?: string
   academicYearId?: string
+  academicYearIds?: string[]
   batchYear?: number | null
   semester?: number | null
   categoryCode?: string
@@ -25,6 +27,7 @@ export interface ReportFilterValues {
   sortDir?: 'asc' | 'desc'
   page?: number
   pageSize?: number
+  exportAll?: boolean
   selectedColumns?: string[]
 }
 
@@ -56,6 +59,7 @@ export interface ReportTableResult {
   totalRows?: number
   page?: number
   pageSize?: number
+  truncated?: boolean
   generatedAt: string
 }
 

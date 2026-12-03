@@ -293,12 +293,17 @@ export function buildCanonicalResumeData(input: CanonicalResumeInput): Canonical
     }))
 
   const seenAch = new Set<string>()
+  const seenEventIds = new Set<string>()
+  const suppressedEventIds = new Set<string>()
   const achievements: CanonicalResumeAchievementItem[] = []
   for (const a of input.achievements) {
+    if (a.sourceEventId) suppressedEventIds.add(a.sourceEventId)
     if ((verifiedOnly && a.verificationStatus !== 'VERIFIED') || !isIncluded('achievements', a.id)) continue
-    const k = normalizeKey(a.title)
-    if (!k || seenAch.has(k)) continue
+    if (a.sourceEventId && seenEventIds.has(a.sourceEventId)) continue
+    const k = `${normalizeKey(a.title)}::${formatYearMonth(a.awardedAt) ?? ''}`
+    if (!normalizeKey(a.title) || seenAch.has(k)) continue
     seenAch.add(k)
+    if (a.sourceEventId) seenEventIds.add(a.sourceEventId)
     const code = resolveEffectiveCategoryCode(a)
     achievements.push({
       id: a.id,
@@ -311,10 +316,12 @@ export function buildCanonicalResumeData(input: CanonicalResumeInput): Canonical
   }
   for (const ep of input.participations) {
     if (!isIncluded('achievements', ep.id)) continue
-    const k = normalizeKey(ep.event.title)
-    if (!k || seenAch.has(k)) continue
+    if (seenEventIds.has(ep.eventId) || suppressedEventIds.has(ep.eventId)) continue
+    const k = `${normalizeKey(ep.event.title)}::${formatYearMonth(ep.event.startsAt) ?? ''}`
+    if (!normalizeKey(ep.event.title) || seenAch.has(k)) continue
     if (verifiedOnly && !ep.certificateUrl && ep.attendanceStatus !== 'ATTENDED' && ep.attendanceStatus !== 'PRESENT') continue
     seenAch.add(k)
+    seenEventIds.add(ep.eventId)
     achievements.push({
       id: ep.id,
       title: ep.event.title,

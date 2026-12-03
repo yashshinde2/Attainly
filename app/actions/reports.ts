@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import {
   deleteSavedReportDefinition,
   saveReportDefinition,
@@ -26,7 +27,7 @@ export async function runReportAction(input: {
     )
     return { status: 'success', result }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to run report.'
+    const message = sanitizeActionError(error, 'Failed to run report.')
     return { status: 'error', message }
   }
 }
@@ -50,7 +51,7 @@ export async function saveReportAction(input: {
     revalidatePath('/admin/reports')
     return { status: 'success', savedReport }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not save report.'
+    const message = sanitizeActionError(error, 'Could not save report.')
     return { status: 'error', message }
   }
 }
@@ -68,7 +69,7 @@ export async function createReportSnapshotAction(input: {
     revalidatePath('/admin/reports')
     return { status: 'success', snapshotId: snapshot.id }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not save snapshot.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not save snapshot.') }
   }
 }
 
@@ -82,7 +83,7 @@ export async function deleteSavedReportAction(
     revalidatePath('/admin/reports')
     return { status: 'success' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete saved report.'
+    const message = sanitizeActionError(error, 'Could not delete saved report.')
     return { status: 'error', message }
   }
 }

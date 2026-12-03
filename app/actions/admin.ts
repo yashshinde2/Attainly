@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
 import { PrismaInstitutionUserRepository } from '@/lib/server/repositories/institution-user-repository'
 import { PrismaUserImportRepository } from '@/lib/server/repositories/user-import-repository'
@@ -77,7 +78,7 @@ export async function addDepartment(_previous: AdminActionState, formData: FormD
     revalidatePath('/admin/departments')
     return { status: 'success', message: 'Department added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add department.'
+    const message = sanitizeActionError(error, 'Could not add department.')
     return { status: 'error', message: message || 'Could not add department. Check the fields and try again.' }
   }
 }
@@ -103,7 +104,7 @@ export async function addCourse(_previous: AdminActionState, formData: FormData)
     revalidatePath('/faculty/courses')
     return { status: 'success', message: 'Course added successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add course.'
+    const message = sanitizeActionError(error, 'Could not add course.')
     return { status: 'error', message: message || 'Could not add course. Check the fields and try again.' }
   }
 }
@@ -123,7 +124,7 @@ export async function deleteCourseAction(courseId: string): Promise<AdminActionS
     revalidatePath('/faculty/courses')
     return { status: 'success', message: 'Course deleted successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not delete course.'
+    const message = sanitizeActionError(error, 'Could not delete course.')
     return { status: 'error', message: message || 'Could not delete course.' }
   }
 }
@@ -164,7 +165,7 @@ export async function addUser(_previous: AdminActionState, formData: FormData): 
       },
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not create user.'
+    const message = sanitizeActionError(error, 'Could not create user.')
     return { status: 'error', message: message || 'Could not create user. Check the fields and try again.' }
   }
 }
@@ -205,7 +206,7 @@ export async function importUsersCsvAction(_previous: AdminActionState, formData
       importResult: result,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not import users.'
+    const message = sanitizeActionError(error, 'Could not import users.')
     return { status: 'error', message: message || 'Could not import users. Check CSV formatting and try again.' }
   }
 }
@@ -239,7 +240,7 @@ export async function resetUserPasswordAction(userId: string): Promise<AdminActi
       },
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not reset password.'
+    const message = sanitizeActionError(error, 'Could not reset password.')
     return { status: 'error', message: message || 'Could not reset password.' }
   }
 }
@@ -262,7 +263,7 @@ export async function updateInstitutionSettingsAction(
     revalidatePath('/admin/settings')
     return { status: 'success', message: 'Institution settings updated successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update institution settings.'
+    const message = sanitizeActionError(error, 'Could not update institution settings.')
     return { status: 'error', message: message || 'Could not update institution settings.' }
   }
 }
@@ -284,7 +285,7 @@ export async function addCriterionCodeAction(
     revalidatePath('/admin/settings')
     return { status: 'success', message: `Criterion "${item.code}" added successfully.`, newCriterion: item }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not add criterion code.'
+    const message = sanitizeActionError(error, 'Could not add criterion code.')
     return { status: 'error', message: message || 'Could not add criterion code.' }
   }
 }
@@ -314,7 +315,7 @@ export async function updateStudentIdentityAction(
     revalidatePath('/student')
     return { status: 'success', message: 'Student institutional identity updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update student identity.'
+    const message = sanitizeActionError(error, 'Could not update student identity.')
     return { status: 'error', message }
   }
 }
@@ -340,7 +341,7 @@ export async function updateFacultyIdentityAction(
     revalidatePath('/faculty')
     return { status: 'success', message: 'Faculty institutional identity updated.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update faculty identity.'
+    const message = sanitizeActionError(error, 'Could not update faculty identity.')
     return { status: 'error', message }
   }
 }
@@ -359,7 +360,7 @@ export async function toggleUserActiveAction(
     revalidatePath('/admin')
     return { status: 'success', message: isActive ? 'Account enabled.' : 'Account disabled.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not update account status.'
+    const message = sanitizeActionError(error, 'Could not update account status.')
     return { status: 'error', message }
   }
 }
@@ -383,7 +384,7 @@ export async function addAcademicYearAction(
     revalidatePath('/admin/settings')
     return { status: 'success', message: 'Academic year created.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not create academic year.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not create academic year.') }
   }
 }
 
@@ -403,7 +404,7 @@ export async function addBatchAction(
     revalidatePath('/admin/settings')
     return { status: 'success', message: 'Batch created.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not create batch.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not create batch.') }
   }
 }
 
@@ -420,6 +421,6 @@ export async function assignDepartmentCoordinatorAction(
     revalidatePath('/admin/departments')
     return { status: 'success', message: 'Department coordinator updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not assign coordinator.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not assign coordinator.') }
   }
 }

@@ -78,3 +78,27 @@ export function apiErrorResponse(error: unknown, fallbackMessage: string, defaul
   const status = explicitStatus && explicitStatus >= 500 ? explicitStatus : 500
   return NextResponse.json({ error: fallbackMessage }, { status })
 }
+
+/**
+ * Sanitizes errors caught in Next.js Server Actions so internal SQL/paths/stacks
+ * are never leaked to the client while preserving safe domain/validation messages.
+ */
+export function sanitizeActionError(error: unknown, fallbackMessage: string): string {
+  if (error instanceof AuthenticationRequiredError) return 'Authentication is required.'
+  if (error instanceof AuthorizationError) return error.message
+  if (error instanceof ClientError) return error.message
+  if (
+    error instanceof Error &&
+    error.name === 'ZodError' &&
+    'issues' in error &&
+    Array.isArray((error as { issues?: unknown[] }).issues)
+  ) {
+    const first = (error as unknown as { issues: Array<{ message?: string }> }).issues[0]?.message
+    if (first && isSafeClientMessage(first)) return first
+    return fallbackMessage
+  }
+  if (error instanceof Error && isSafeClientMessage(error.message)) {
+    return error.message
+  }
+  return fallbackMessage
+}

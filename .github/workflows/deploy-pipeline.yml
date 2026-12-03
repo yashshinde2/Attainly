@@ -9,9 +9,25 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_pg17_password
+          POSTGRES_DB: attainly_test
+        ports:
+          - 55435:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      # Placeholder URL for prisma.config.ts during offline CI generate/build (no DB connection made)
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/attainly_ci
+      DATABASE_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
+      DIRECT_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
+      ATTAINLY_PG17_ADMIN_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
+      ATTAINLY_PG17_TEST_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -23,9 +39,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate Prisma Client
         run: pnpm exec prisma generate
+      - name: Apply Prisma migrations to isolated PG17
+        run: pnpm exec prisma migrate deploy
+      - name: Seed Phase 13B synthetic dataset on isolated PG17
+        run: pnpm exec tsx --import ./tests/server-only-stub.mjs scripts/seed-dypsem-demo.ts
       - name: TypeScript typecheck
         run: pnpm exec tsc --noEmit
-      - name: Run automated tests
+      - name: Run mandatory PG17 automated tests
         run: pnpm test
       - name: Production Next.js build
         run: pnpm build

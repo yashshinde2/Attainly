@@ -57,6 +57,7 @@ function buildDocumentWhereForCollection(
   const effectiveDepts = allowedDepts ?? (collection.departmentIds.length > 0 ? collection.departmentIds : null)
   return {
     institutionId,
+    scanStatus: 'CLEAN',
     ...(collection.documentIds.length ? { id: { in: collection.documentIds } } : {}),
     ...(effectiveDepts
       ? {
@@ -415,8 +416,8 @@ export async function processExportJob(job: { institutionId: string; id: string 
     const requestedReportIds = collection.reportIds.length
       ? collection.reportIds
       : ['ACHIEVEMENTS', 'EVENTS', 'RESEARCH_PUBLICATIONS']
-    const deptId = collection.departmentIds.length === 1 ? collection.departmentIds[0] : undefined
-    const ayId = collection.academicYearIds.length === 1 ? collection.academicYearIds[0] : undefined
+    const departmentIds = collection.departmentIds.length > 0 ? collection.departmentIds : undefined
+    const academicYearIds = collection.academicYearIds.length > 0 ? collection.academicYearIds : undefined
 
     const docs = await prisma.document.findMany({
       where: buildDocumentWhereForCollection(record.institutionId, collection, allowedDepts),
@@ -452,11 +453,10 @@ export async function processExportJob(job: { institutionId: string; id: string 
       }
       try {
         const result = await runStudioReport(principal, rt as ReportEntityType, {
-          departmentId: deptId,
-          academicYearId: ayId,
+          departmentIds,
+          academicYearIds,
           includeUnverified: collection.includeUnverified,
-          page: 1,
-          pageSize: 5000,
+          exportAll: true,
         })
         const csvPath = allocateUniqueArchivePath(['reports'], `${rt.toLowerCase()}.csv`, usedPaths)
         const xlsxPath = allocateUniqueArchivePath(['reports'], `${rt.toLowerCase()}.xlsx`, usedPaths)
@@ -481,6 +481,7 @@ export async function processExportJob(job: { institutionId: string; id: string 
       where: {
         institutionId: record.institutionId,
         entityType: { in: requestedReportIds },
+        ...(allowedDepts ? { createdByUserId: record.requestedByUserId } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: 10,
@@ -534,7 +535,10 @@ export async function processExportJob(job: { institutionId: string; id: string 
       const fetched = await Promise.all(
         batch.map(async (d) => ({
           doc: d,
-          res: await fetchBlobStreamWithRetry(d.pathname),
+          res:
+            d.scanStatus === 'CLEAN'
+              ? await fetchBlobStreamWithRetry(d.pathname)
+              : ({ status: 'failed', note: `Blocked scanStatus: ${d.scanStatus}` } as const),
         })),
       )
 
