@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 
 export const userRowSchema = z.object({
-  email: z.string().trim().email().max(254),
+  email: z.string().trim().toLowerCase().email().max(254),
   firstName: z.string().trim().min(1).max(100),
   lastName: z.string().trim().min(1).max(100),
   roleKey: z.string().trim().min(1).max(80),

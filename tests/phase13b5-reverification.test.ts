@@ -1355,6 +1355,74 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
       assert.equal(creds.length, 1)
       const impAuth = await auth.authenticate(`imp.stu.${ts}@onb.test`, creds[0].temporaryPassword)
       assert.equal(impAuth?.mustChangePassword, true)
+
+      // 7. Identity, duplicate prevention & lifecycle preservation on PG17
+      // 7a. Same email allowed in different institutions; rejected case-insensitively within same institution
+      const sameEmail = `dup.${ts}@onb.test`
+      await createInstitutionUser({
+        principal: adminPrincipal as never,
+        repository: repo,
+        data: { email: `  ${sameEmail.toUpperCase()}  `, firstName: 'Dup', lastName: 'A', roleKey: 'STUDENT' },
+      })
+      await assert.rejects(
+        () =>
+          createInstitutionUser({
+            principal: adminPrincipal as never,
+            repository: repo,
+            data: { email: sameEmail, firstName: 'Dup', lastName: 'A2', roleKey: 'STUDENT' },
+          }),
+        /already exists/i,
+      )
+      await prisma.role.create({ data: { institutionId: instB, key: 'STUDENT', name: 'Student' } })
+      await createInstitutionUser({
+        principal: { ...adminPrincipal, institutionId: instB } as never,
+        repository: repo,
+        data: { email: sameEmail, firstName: 'Dup', lastName: 'B', roleKey: 'STUDENT' },
+      })
+      // Cross-institution shared email without institutionSlug fails closed rather than leaking cross-tenant accounts
+      assert.equal(await auth.authenticate(sameEmail, 'anything'), null)
+
+      // 7b. Within-file duplicate email in STUDENT_IDENTITY CSV flagged during stageImportJob
+      const dupCsv = [
+        'enrollment_number,first_name,last_name,email,department_code,admission_year,current_semester,academic_status',
+        `E1_${ts},A,One,shared.${ts}@onb.test,CSE,2025,2,ACTIVE`,
+        `E2_${ts},B,Two,SHARED.${ts}@onb.test,CSE,2025,2,ACTIVE`,
+      ].join('\n')
+      const dupStaged = await stageImportJob({
+        principal: adminPrincipal as never,
+        importType: 'STUDENT_IDENTITY',
+        conflictMode: 'CREATE_ONLY',
+        fileName: 'dup-email.csv',
+        fileBuffer: Buffer.from(dupCsv, 'utf8'),
+      })
+      assert.equal(dupStaged.invalidRows, 1)
+      assert.match(dupStaged.previewRows[1]?.errorMessage ?? '', /Duplicate email within file/i)
+
+      // 7c. Account deactivation & reactivation preserves StudentProfile identity and academic records
+      const ach = await prisma.achievement.create({
+        data: {
+          institutionId: instA,
+          studentProfileId: stuCreated.user.student!.id,
+          title: 'Preserved Hackathon Win',
+          category: 'TECHNICAL',
+          status: 'WINNER',
+        },
+      })
+      await appPrisma.user.update({
+        where: { institutionId_id: { institutionId: instA, id: stuCreated.user.id } },
+        data: { isActive: false },
+      })
+      assert.equal(await auth.authenticate(stuCreated.user.email, newPwd), null)
+      await appPrisma.user.update({
+        where: { institutionId_id: { institutionId: instA, id: stuCreated.user.id } },
+        data: { isActive: true },
+      })
+      const reactivated = await auth.authenticate(stuCreated.user.email, newPwd)
+      assert.equal(reactivated?.userId, stuCreated.user.id)
+      const preservedAch = await appPrisma.achievement.findUnique({
+        where: { institutionId_id: { institutionId: instA, id: ach.id } },
+      })
+      assert.ok(preservedAch, 'Deactivation/reactivation must preserve academic history')
     } finally {
       try {
         await prisma.institution.deleteMany({ where: { id: { in: [instA, instB] } } })

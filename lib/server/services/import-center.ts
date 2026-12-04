@@ -347,6 +347,7 @@ export async function stageImportJob(input: {
 
   // First pass: pure validation & duplicate detection within file
   const seenMatchKeys = new Map<string, number>()
+  const seenEmails = new Map<string, number>()
   const stagedRows: Array<{
     rowNumber: number
     rawPayload: Record<string, string>
@@ -369,6 +370,14 @@ export async function stageImportJob(input: {
       const priorRow = seenMatchKeys.get(validated.matchKey)
       if (priorRow !== undefined) {
         throw new Error(`Duplicate record identifier within file (matches row ${priorRow}).`)
+      }
+      if (typeof validated.normalized.email === 'string' && validated.normalized.email.trim()) {
+        const normEmail = validated.normalized.email.trim().toLowerCase()
+        const priorEmailRow = seenEmails.get(normEmail)
+        if (priorEmailRow !== undefined) {
+          throw new Error(`Duplicate email within file (matches row ${priorEmailRow}).`)
+        }
+        seenEmails.set(normEmail, rowNumber)
       }
       seenMatchKeys.set(validated.matchKey, rowNumber)
       validNorms.push(validated.normalized)
