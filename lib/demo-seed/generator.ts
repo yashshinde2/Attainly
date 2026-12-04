@@ -30,6 +30,7 @@ import {
   writeManifest,
   type DemoSeedManifest,
 } from './manifest'
+import { validateDypsemDataset } from './validator'
 
 const ACHIEVEMENT_CATEGORIES = [
   { code: 'TECHNICAL', name: 'Technical Events', subcategories: ['Coding Contest', 'Paper Presentation', 'Tech Symposium', 'Robotics'], sortOrder: 1 },
@@ -120,7 +121,7 @@ export interface SeedResult {
 }
 
 export async function generateDypsemDemoDataset(
-  prisma: PrismaClient,
+  rootPrisma: PrismaClient,
   config: DemoSeedConfig = DEFAULT_DEMO_SEED_CONFIG,
   options?: {
     manifestPath?: string
@@ -129,13 +130,15 @@ export async function generateDypsemDemoDataset(
     targetFingerprint?: string
     targetHost?: string
     targetDatabase?: string
+    injectFailureStage?: 'after_institution' | 'after_departments' | 'after_users' | 'before_commit'
   },
 ): Promise<SeedResult> {
   const isProd = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
   const isLiveFlag = process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
   const isDemoFlag = process.env.ATTAINLY_ALLOW_DEMO_SEED === 'true'
+  const isLiveMode = isProd || isLiveFlag
 
-  if ((isProd || isLiveFlag) && !isDemoFlag) {
+  if (isLiveMode && !isDemoFlag) {
     throw new Error('Demo seed generator is blocked in live/production mode unless ATTAINLY_ALLOW_DEMO_SEED=true and ATTAINLY_ALLOW_LIVE_DEMO_SEED=true.')
   }
 
@@ -151,18 +154,17 @@ export async function generateDypsemDemoDataset(
   const startedAt = Date.now()
   const refDate = new Date(`${config.referenceDate}T12:00:00.000Z`)
   const allowlistedSet = new Set(config.allowlistedEmails)
-  const requireExternal = isProd || isLiveFlag || isDemoFlag
+  const requireExternal = isLiveMode || isDemoFlag
   const allowlistedCreds = resolveDemoSeedCredentials({
     allowlistedEmails: config.allowlistedEmails,
     overrides: config.allowlistedCredentials,
     requireExternal,
   })
-  const includeControlTenant = options?.includeControlTenant ?? !(isProd || isLiveFlag)
+  const includeControlTenant = isLiveMode ? false : (options?.includeControlTenant ?? true)
   const instId = config.institution.id
 
-  // G02: Run actual collision checks in BOTH dry-run and live execution before any writes
-  if (isProd || isLiveFlag) {
-    const existingInst = await prisma.institution.findFirst({
+  const checkFreshInstitutionCollisions = async (db: PrismaClient) => {
+    const existingInst = await db.institution.findFirst({
       where: { OR: [{ id: instId }, { slug: config.institution.slug }] },
       select: { id: true, slug: true },
     })
@@ -171,12 +173,17 @@ export async function generateDypsemDemoDataset(
         `Live reseed is disabled: institution (${existingInst.slug}) already exists. Only one-time fresh-institution live seed is permitted.`,
       )
     }
-    const existingUsers = await prisma.user.count({
+    const existingUsers = await db.user.count({
       where: { email: { in: config.allowlistedEmails } },
     })
     if (existingUsers > 0) {
       throw new Error('Live seed aborted: one or more allowlisted demo emails already exist in target database.')
     }
+  }
+
+  // G02: Run actual collision checks in BOTH dry-run and live execution before any writes
+  if (isLiveMode) {
+    await checkFreshInstitutionCollisions(rootPrisma)
   }
 
   if (options?.dryRun) {
@@ -231,43 +238,52 @@ export async function generateDypsemDemoDataset(
     return hash(secret, 10)
   }
 
-  // G02: Protect against concurrent live seeds using a PostgreSQL advisory lock
-  let advisoryLockAcquired = false
-  if ((isProd || isLiveFlag) && typeof prisma.$queryRawUnsafe === 'function') {
-    const lockRows = (await prisma.$queryRawUnsafe(
-      `SELECT pg_try_advisory_lock(hashtext('dypsem_demo_seed_' || $1)) AS acquired`,
-      instId,
-    )) as Array<{ acquired: boolean }>
-    if (!lockRows[0]?.acquired) {
-      throw new Error('Concurrent live seed detected: another seed process holds the advisory lock for this institution.')
-    }
-    advisoryLockAcquired = true
+  const runSeedBody = async (prisma: PrismaClient): Promise<DemoSeedManifest> => {
+  // 1. Institution + InstitutionConfig (create-only in live mode; idempotent upsert in local test mode)
+  if (isLiveMode) {
+    await prisma.institution.create({
+      data: { id: instId, name: config.institution.name, slug: config.institution.slug },
+    })
+    await prisma.institutionConfig.create({
+      data: {
+        institutionId: instId,
+        reportHeaderTitle: config.institution.name,
+        reportHeaderSubtitle: `${config.demoBannerText} | ${config.institution.location}`,
+        brandPrimaryColor: '#1E3A8A',
+        studentIdLabel: 'PRN / Enrollment Number',
+        facultyIdLabel: 'Employee Code',
+        academicYearStartMonth: 7,
+        gradingScaleType: 'CGPA_10',
+        gradingScaleMax: 10,
+        requireEvidenceForClaims: false,
+      },
+    })
+  } else {
+    await prisma.institution.upsert({
+      where: { id: instId },
+      update: {},
+      create: { id: instId, name: config.institution.name, slug: config.institution.slug },
+    })
+    await prisma.institutionConfig.upsert({
+      where: { institutionId: instId },
+      update: {},
+      create: {
+        institutionId: instId,
+        reportHeaderTitle: config.institution.name,
+        reportHeaderSubtitle: `${config.demoBannerText} | ${config.institution.location}`,
+        brandPrimaryColor: '#1E3A8A',
+        studentIdLabel: 'PRN / Enrollment Number',
+        facultyIdLabel: 'Employee Code',
+        academicYearStartMonth: 7,
+        gradingScaleType: 'CGPA_10',
+        gradingScaleMax: 10,
+        requireEvidenceForClaims: false,
+      },
+    })
   }
-
-  try {
-  // 1. Institution + InstitutionConfig (P1.10: never overwrite existing config on reseed)
-  await prisma.institution.upsert({
-    where: { id: instId },
-    update: {},
-    create: { id: instId, name: config.institution.name, slug: config.institution.slug },
-  })
-
-  await prisma.institutionConfig.upsert({
-    where: { institutionId: instId },
-    update: {},
-    create: {
-      institutionId: instId,
-      reportHeaderTitle: config.institution.name,
-      reportHeaderSubtitle: `${config.demoBannerText} | ${config.institution.location}`,
-      brandPrimaryColor: '#1E3A8A',
-      studentIdLabel: 'PRN / Enrollment Number',
-      facultyIdLabel: 'Employee Code',
-      academicYearStartMonth: 7,
-      gradingScaleType: 'CGPA_10',
-      gradingScaleMax: 10,
-      requireEvidenceForClaims: false,
-    },
-  })
+  if (options?.injectFailureStage === 'after_institution') {
+    throw new Error('Injected seed failure at stage: after_institution')
+  }
 
   // 2. Permissions & Roles (AUD-12: strictly canonical role registry)
   await prisma.permission.createMany({
@@ -284,11 +300,15 @@ export async function generateDypsemDemoDataset(
 
   const roleMap = new Map<string, string>()
   for (const r of CANONICAL_ROLE_DEFINITIONS) {
-    const role = await prisma.role.upsert({
-      where: { institutionId_key: { institutionId: instId, key: r.key } },
-      update: {},
-      create: { id: demoId('role', `${instId}:${r.key}`), institutionId: instId, key: r.key, name: r.name },
-    })
+    const role = isLiveMode
+      ? await prisma.role.create({
+          data: { id: demoId('role', `${instId}:${r.key}`), institutionId: instId, key: r.key, name: r.name },
+        })
+      : await prisma.role.upsert({
+          where: { institutionId_key: { institutionId: instId, key: r.key } },
+          update: {},
+          create: { id: demoId('role', `${instId}:${r.key}`), institutionId: instId, key: r.key, name: r.name },
+        })
     roleMap.set(r.key, role.id)
     await prisma.rolePermission.createMany({
       data: r.permissions
@@ -330,18 +350,29 @@ export async function generateDypsemDemoDataset(
   // 4. Academic Years
   const academicYearMap = new Map<string, string>()
   for (const ay of config.academicYears) {
-    const row = await prisma.academicYear.upsert({
-      where: { institutionId_label: { institutionId: instId, label: ay.label } },
-      update: { isCurrent: ay.isCurrent },
-      create: {
-        id: demoId('ay', `${instId}:${ay.label}`),
-        institutionId: instId,
-        label: ay.label,
-        startDate: new Date(ay.startDate),
-        endDate: new Date(ay.endDate),
-        isCurrent: ay.isCurrent,
-      },
-    })
+    const row = isLiveMode
+      ? await prisma.academicYear.create({
+          data: {
+            id: demoId('ay', `${instId}:${ay.label}`),
+            institutionId: instId,
+            label: ay.label,
+            startDate: new Date(ay.startDate),
+            endDate: new Date(ay.endDate),
+            isCurrent: ay.isCurrent,
+          },
+        })
+      : await prisma.academicYear.upsert({
+          where: { institutionId_label: { institutionId: instId, label: ay.label } },
+          update: { isCurrent: ay.isCurrent },
+          create: {
+            id: demoId('ay', `${instId}:${ay.label}`),
+            institutionId: instId,
+            label: ay.label,
+            startDate: new Date(ay.startDate),
+            endDate: new Date(ay.endDate),
+            isCurrent: ay.isCurrent,
+          },
+        })
     academicYearMap.set(ay.label, row.id)
   }
 
@@ -349,31 +380,51 @@ export async function generateDypsemDemoDataset(
   const deptMap = new Map<DepartmentSpec['code'], string>()
   const courseMap = new Map<DepartmentSpec['code'], string>()
   for (const d of config.departments) {
-    const dept = await prisma.department.upsert({
-      where: { institutionId_code: { institutionId: instId, code: d.code } },
-      update: { name: d.name },
-      create: {
-        id: demoId('dept', `${instId}:${d.code}`),
-        institutionId: instId,
-        code: d.code,
-        name: d.name,
-      },
-    })
+    const dept = isLiveMode
+      ? await prisma.department.create({
+          data: {
+            id: demoId('dept', `${instId}:${d.code}`),
+            institutionId: instId,
+            code: d.code,
+            name: d.name,
+          },
+        })
+      : await prisma.department.upsert({
+          where: { institutionId_code: { institutionId: instId, code: d.code } },
+          update: { name: d.name },
+          create: {
+            id: demoId('dept', `${instId}:${d.code}`),
+            institutionId: instId,
+            code: d.code,
+            name: d.name,
+          },
+        })
     deptMap.set(d.code, dept.id)
 
     if (d.courseCode && d.courseName) {
-      const course = await prisma.course.upsert({
-        where: { institutionId_code: { institutionId: instId, code: d.courseCode } },
-        update: { name: d.courseName, departmentId: dept.id },
-        create: {
-          id: demoId('course', `${instId}:${d.courseCode}`),
-          institutionId: instId,
-          departmentId: dept.id,
-          code: d.courseCode,
-          name: d.courseName,
-          description: `${d.courseName} — ${config.institution.name} (Synthetic)`,
-        },
-      })
+      const course = isLiveMode
+        ? await prisma.course.create({
+            data: {
+              id: demoId('course', `${instId}:${d.courseCode}`),
+              institutionId: instId,
+              departmentId: dept.id,
+              code: d.courseCode,
+              name: d.courseName,
+              description: `${d.courseName} — ${config.institution.name} (Synthetic)`,
+            },
+          })
+        : await prisma.course.upsert({
+            where: { institutionId_code: { institutionId: instId, code: d.courseCode } },
+            update: { name: d.courseName, departmentId: dept.id },
+            create: {
+              id: demoId('course', `${instId}:${d.courseCode}`),
+              institutionId: instId,
+              departmentId: dept.id,
+              code: d.courseCode,
+              name: d.courseName,
+              description: `${d.courseName} — ${config.institution.name} (Synthetic)`,
+            },
+          })
       courseMap.set(d.code, course.id)
     }
   }
@@ -390,6 +441,9 @@ export async function generateDypsemDemoDataset(
   })
 
   // 6. Admin & Department Coordinator Users
+  if (options?.injectFailureStage === 'after_departments') {
+    throw new Error('Injected seed failure at stage: after_departments')
+  }
   const adminUserId = demoId('user', `${instId}:admin`)
   const coordCseUserId = demoId('user', `${instId}:coord:CSE`)
   const userIds: string[] = [adminUserId, coordCseUserId]
@@ -1094,11 +1148,13 @@ export async function generateDypsemDemoDataset(
   await chunkInsert(auditLogs, (b) => prisma.verificationAuditLog.createMany({ data: b as never, skipDuplicates: true }))
   await chunkInsert(verificationAssignments, (b) => prisma.verificationAssignment.createMany({ data: b as never, skipDuplicates: true }))
 
-  // 10. Synthetic Safe Documents (P1.9 / R13: omit live evidence unless Blob + ClamAV CLEAN are active)
+  // 10. Synthetic Safe Documents (G02: omit live evidence binaries unconditionally in live mode)
+  if (options?.injectFailureStage === 'after_users') {
+    throw new Error('Injected seed failure at stage: after_users')
+  }
   const documentIds: string[] = []
-  const blobToken = resolveBlobReadWriteToken() ?? undefined
-  const clamEnabled = process.env.ATTAINLY_ENABLE_CLAMAV === 'true'
-  const allowSyntheticEvidenceWrite = !(isProd || isLiveFlag) || (Boolean(blobToken) && clamEnabled)
+  const blobToken: string | undefined = undefined
+  const allowSyntheticEvidenceWrite = !isLiveMode
   const sampleStudents = [
     ...studentsByDept.get('CSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 8),
     ...studentsByDept.get('DSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
@@ -1132,21 +1188,37 @@ export async function generateDypsemDemoDataset(
 
   // 11. Data Collection Templates & Requests
   const tplId = demoId('dctpl', `${instId}:1`)
-  await prisma.dataCollectionTemplate.upsert({
-    where: { institutionId_id: { institutionId: instId, id: tplId } },
-    update: {},
-    create: {
-      id: tplId,
-      institutionId: instId,
-      name: 'NAAC SSR Evidence Collection (Synthetic)',
-      title: 'Upload Verified Semester & Internship Evidence',
-      description: `${config.evidenceWatermarkText} — Synthetic data collection request.`,
-      targetType: 'DOCUMENT',
-      requireEvidence: true,
-      defaultDueDays: 14,
-      createdByUserId: adminUserId,
-    },
-  })
+  if (isLiveMode) {
+    await prisma.dataCollectionTemplate.create({
+      data: {
+        id: tplId,
+        institutionId: instId,
+        name: 'NAAC SSR Evidence Collection (Synthetic)',
+        title: 'Upload Verified Semester & Internship Evidence',
+        description: `${config.evidenceWatermarkText} — Synthetic data collection request.`,
+        targetType: 'DOCUMENT',
+        requireEvidence: true,
+        defaultDueDays: 14,
+        createdByUserId: adminUserId,
+      },
+    })
+  } else {
+    await prisma.dataCollectionTemplate.upsert({
+      where: { institutionId_id: { institutionId: instId, id: tplId } },
+      update: {},
+      create: {
+        id: tplId,
+        institutionId: instId,
+        name: 'NAAC SSR Evidence Collection (Synthetic)',
+        title: 'Upload Verified Semester & Internship Evidence',
+        description: `${config.evidenceWatermarkText} — Synthetic data collection request.`,
+        targetType: 'DOCUMENT',
+        requireEvidence: true,
+        defaultDueDays: 14,
+        createdByUserId: adminUserId,
+      },
+    })
+  }
 
   const dataRequestIds: string[] = []
   const dataRequests = sampleStudents.slice(0, 10).map((s, idx) => {
@@ -1418,28 +1490,43 @@ export async function generateDypsemDemoDataset(
     ],
   }
 
+  if (options?.injectFailureStage === 'before_commit') {
+    throw new Error('Injected seed failure at stage: before_commit')
+  }
+  return manifest
+  }
+
+  let manifest: DemoSeedManifest
+  if (isLiveMode) {
+    manifest = await rootPrisma.$transaction(
+      async (tx) => {
+        const txPrisma = tx as unknown as PrismaClient
+        if (typeof txPrisma.$queryRawUnsafe === 'function') {
+          const lockRows = (await txPrisma.$queryRawUnsafe(
+            `SELECT pg_try_advisory_xact_lock(hashtext('dypsem_demo_seed_' || $1)) AS acquired`,
+            instId,
+          )) as Array<{ acquired: boolean }>
+          if (!lockRows[0]?.acquired) {
+            throw new Error(
+              'Concurrent live seed detected: another seed process holds the transaction advisory lock for this institution.',
+            )
+          }
+        }
+        await checkFreshInstitutionCollisions(txPrisma)
+        const seededManifest = await runSeedBody(txPrisma)
+        const validation = await validateDypsemDataset(txPrisma, config)
+        if (!validation.ok) {
+          throw new Error(`Pre-commit dataset validation failed: ${validation.errors.join('; ')}`)
+        }
+        return seededManifest
+      },
+      { timeout: 120000 },
+    )
+  } else {
+    manifest = await runSeedBody(rootPrisma)
+  }
+
   writeManifest(manifest, manifestPath)
 
   return { manifest, durationMs: Date.now() - startedAt }
-  } catch (err) {
-    if (isProd || isLiveFlag) {
-      try {
-        await prisma.institution.deleteMany({ where: { id: instId } })
-      } catch {
-        // Best-effort recovery cleanup for partial fresh-institution insertion
-      }
-    }
-    throw err
-  } finally {
-    if (advisoryLockAcquired && typeof prisma.$queryRawUnsafe === 'function') {
-      try {
-        await prisma.$queryRawUnsafe(
-          `SELECT pg_advisory_unlock(hashtext('dypsem_demo_seed_' || $1))`,
-          instId,
-        )
-      } catch {
-        // Ignore unlock errors on disconnect
-      }
-    }
-  }
 }

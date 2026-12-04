@@ -10,7 +10,7 @@ import { PrismaClient } from '../generated/prisma/client'
 import { resolveDemoSeedCredentials, DEFAULT_DEMO_SEED_CONFIG, DEMO_CREDENTIAL_ENV_KEYS } from '../lib/demo-seed/config'
 import { generateDypsemDemoDataset } from '../lib/demo-seed/generator'
 import { cleanupDypsemDemoDataset } from '../lib/demo-seed/cleanup'
-import { resolveSeedOrCleanupTarget, computeTargetFingerprint } from '../lib/demo-seed/target-guard'
+import { resolveSeedOrCleanupTarget, computeTargetFingerprint, verifyConnectedMaintenanceTarget } from '../lib/demo-seed/target-guard'
 import {
   validateCompletedSemesterChronology,
   resolveProgrammeMaxSemesters,
@@ -885,8 +885,9 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
   })
 
   it('G04: resolveIstTimestampWindow converts academic-year boundaries into Asia/Kolkata window for EVENTS report', async (t) => {
-    if (!PG17_URL) return t.skip('ATTAINLY_PG17_TEST_URL not set')
-    const pool = new Pool({ connectionString: PG17_URL })
+    const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? PG17_URL
+    if (!adminUrl) return t.skip('ATTAINLY_PG17_TEST_URL not set')
+    const pool = new Pool({ connectionString: adminUrl })
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
     const instId = `inst_g04_${Date.now()}`
     try {
@@ -1000,6 +1001,172 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
       else process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT = prevBg
       if (prevRb === undefined) delete process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK
       else process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK = prevRb
+    }
+  })
+
+  it('G02-atomic: rejects mismatched Supabase project/system_identifier, concurrent advisory lock, and injected mid-tx failures with zero partial rows', async (t) => {
+    const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? PG17_URL
+    if (!adminUrl) return t.skip('ATTAINLY_PG17_TEST_URL not set')
+
+    // 1. Mismatched Supabase project reference & missing approved system_identifier
+    const saved = {
+      live: process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED,
+      demo: process.env.ATTAINLY_ALLOW_DEMO_SEED,
+      direct: process.env.DIRECT_URL,
+      host: process.env.ATTAINLY_CONFIRM_DB_HOST,
+      db: process.env.ATTAINLY_CONFIRM_DB_NAME,
+      ref: process.env.ATTAINLY_CONFIRM_SUPABASE_PROJECT_REF,
+      sid: process.env.ATTAINLY_APPROVED_DB_SYSTEM_IDENTIFIER,
+    }
+    try {
+      process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED = 'true'
+      process.env.ATTAINLY_ALLOW_DEMO_SEED = 'true'
+      process.env.DIRECT_URL = 'postgresql://postgres:secret@db.actualprojref.supabase.co:5432/postgres'
+      process.env.ATTAINLY_CONFIRM_DB_HOST = 'db.actualprojref.supabase.co'
+      process.env.ATTAINLY_CONFIRM_DB_NAME = 'postgres'
+      process.env.ATTAINLY_CONFIRM_SUPABASE_PROJECT_REF = 'wrongprojref'
+      process.env.ATTAINLY_APPROVED_DB_SYSTEM_IDENTIFIER = '1234567890'
+      assert.throws(
+        () => resolveSeedOrCleanupTarget(['--target-live', `--confirm-institution=${DEFAULT_DEMO_SEED_CONFIG.institution.slug}`], 'seed'),
+        /project reference mismatch/i,
+      )
+      process.env.ATTAINLY_CONFIRM_SUPABASE_PROJECT_REF = 'actualprojref'
+      delete process.env.ATTAINLY_APPROVED_DB_SYSTEM_IDENTIFIER
+      assert.throws(
+        () => resolveSeedOrCleanupTarget(['--target-live', `--confirm-institution=${DEFAULT_DEMO_SEED_CONFIG.institution.slug}`], 'seed'),
+        /ATTAINLY_APPROVED_DB_SYSTEM_IDENTIFIER is required/i,
+      )
+    } finally {
+      for (const [k, envKey] of [
+        ['live', 'ATTAINLY_ALLOW_LIVE_DEMO_SEED'],
+        ['demo', 'ATTAINLY_ALLOW_DEMO_SEED'],
+        ['direct', 'DIRECT_URL'],
+        ['host', 'ATTAINLY_CONFIRM_DB_HOST'],
+        ['db', 'ATTAINLY_CONFIRM_DB_NAME'],
+        ['ref', 'ATTAINLY_CONFIRM_SUPABASE_PROJECT_REF'],
+        ['sid', 'ATTAINLY_APPROVED_DB_SYSTEM_IDENTIFIER'],
+      ] as const) {
+        if (saved[k] === undefined) delete process.env[envKey]
+        else process.env[envKey] = saved[k]
+      }
+    }
+
+    // 2. Concurrent advisory lock + injected failure stages leave zero partial records
+    const pool = new Pool({ connectionString: adminUrl })
+    const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
+    const ts = Date.now()
+    const instId = `inst_g02_atomic_${ts}`
+    const slug = `g02-atomic-${ts}`
+    const testConfig = {
+      ...DEFAULT_DEMO_SEED_CONFIG,
+      institution: {
+        ...DEFAULT_DEMO_SEED_CONFIG.institution,
+        id: instId,
+        slug,
+        emailDomain: `g02atomic-${ts}.attainly.demo`,
+      },
+      allowlistedEmails: [],
+    }
+    const manifestPath = path.join(os.tmpdir(), `g02-atomic-${Date.now()}.json`)
+    const prevCreds: Record<string, string | undefined> = {}
+    const prevDemo = process.env.ATTAINLY_ALLOW_DEMO_SEED
+    const prevLive = process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED
+
+    try {
+      process.env.ATTAINLY_ALLOW_DEMO_SEED = 'true'
+      process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED = 'true'
+      DEFAULT_DEMO_SEED_CONFIG.allowlistedEmails.forEach((email, idx) => {
+        const envKey = DEMO_CREDENTIAL_ENV_KEYS[email]
+        if (envKey) {
+          prevCreds[envKey] = process.env[envKey]
+          process.env[envKey] = `AtomicSeed_${idx}_2026_Secure!`
+        }
+      })
+
+      // Verify verifyConnectedMaintenanceTarget rejects mismatched approvedSystemIdentifier
+      const sysRows = await prisma.$queryRawUnsafe<Array<{ sid: string }>>(`SELECT system_identifier::text AS sid FROM pg_control_system()`)
+      const actualSid = sysRows[0]?.sid ?? ''
+      await assert.rejects(
+        () =>
+          verifyConnectedMaintenanceTarget(prisma, {
+            connectionString: adminUrl,
+            host: '127.0.0.1',
+            port: '55435',
+            database: new URL(adminUrl).pathname.replace(/^\/+/, ''),
+            projectRef: 'local',
+            approvedSystemIdentifier: `${actualSid}_mismatch`,
+            targetFingerprint: 'fp',
+            isLive: true,
+            dryRun: false,
+          }),
+        /Target mismatch/i,
+      )
+
+      // Hold transaction advisory lock on a second connection -> concurrent live seed must fail immediately
+      const lockClient = await pool.connect()
+      try {
+        await lockClient.query('BEGIN')
+        await lockClient.query(`SELECT pg_advisory_xact_lock(hashtext('dypsem_demo_seed_' || $1))`, [instId])
+        await assert.rejects(
+          () => generateDypsemDemoDataset(prisma, testConfig, { manifestPath }),
+          /Concurrent live seed detected/i,
+        )
+        await lockClient.query('ROLLBACK')
+      } finally {
+        lockClient.release()
+      }
+
+      // Inject failures at multiple insertion stages inside tx -> rollback leaves 0 partial rows & no manifest
+      for (const stage of ['after_institution', 'after_departments', 'after_users', 'before_commit'] as const) {
+        await assert.rejects(
+          () => generateDypsemDemoDataset(prisma, testConfig, { manifestPath, injectFailureStage: stage }),
+          new RegExp(`Injected seed failure at stage: ${stage}`, 'i'),
+        )
+        assert.equal(await prisma.institution.count({ where: { id: instId } }), 0, `Stage ${stage} left partial Institution`)
+        assert.equal(await prisma.department.count({ where: { institutionId: instId } }), 0, `Stage ${stage} left partial Department`)
+        assert.equal(await prisma.user.count({ where: { institutionId: instId } }), 0, `Stage ${stage} left partial User`)
+        assert.equal(fs.existsSync(manifestPath), false, `Stage ${stage} wrote manifest despite rollback`)
+      }
+    } finally {
+      if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath)
+      for (const [k, v] of Object.entries(prevCreds)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      if (prevDemo === undefined) delete process.env.ATTAINLY_ALLOW_DEMO_SEED
+      else process.env.ATTAINLY_ALLOW_DEMO_SEED = prevDemo
+      if (prevLive === undefined) delete process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED
+      else process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED = prevLive
+      await prisma.$disconnect()
+      await pool.end()
+    }
+  })
+
+  it('G03-runtime-matrix: attainly_runtime is denied Role/Permission writes, _prisma_migrations, audit/history mutations, and Institution INSERT/DELETE', async (t) => {
+    if (!PG17_URL) return t.skip('ATTAINLY_PG17_TEST_URL not set')
+    const pool = new Pool({ connectionString: PG17_URL })
+    const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
+    try {
+      const roleRows = await prisma.$queryRawUnsafe<Array<{ cu: string }>>(`SELECT current_user AS cu`)
+      if (roleRows[0]?.cu !== 'attainly_runtime') {
+        return t.skip(`Connected as ${roleRows[0]?.cu}, not attainly_runtime`)
+      }
+      // Denied migration access
+      await assert.rejects(() => prisma.$queryRawUnsafe(`SELECT count(*) FROM "_prisma_migrations"`), /permission denied/i)
+      // Denied Role/Permission/RolePermission modifications
+      await assert.rejects(() => prisma.$executeRawUnsafe(`INSERT INTO "Role" (id, institution_id, key, name) VALUES ('r_deny', 'inst_alpha', 'STUDENT', 'Hack')`), /permission denied/i)
+      await assert.rejects(() => prisma.$executeRawUnsafe(`UPDATE "Permission" SET description = 'hacked' WHERE institution_id = 'inst_alpha'`), /permission denied/i)
+      await assert.rejects(() => prisma.$executeRawUnsafe(`DELETE FROM "RolePermission" WHERE institution_id = 'inst_alpha'`), /permission denied/i)
+      // Denied audit/history mutations
+      await assert.rejects(() => prisma.$executeRawUnsafe(`UPDATE "VerificationAuditLog" SET action = 'HACKED' WHERE id = 'nonexistent'`), /permission denied/i)
+      await assert.rejects(() => prisma.$executeRawUnsafe(`DELETE FROM "StudentLifecycleEvent" WHERE id = 'nonexistent'`), /permission denied/i)
+      await assert.rejects(() => prisma.$executeRawUnsafe(`UPDATE "FacultyLifecycleEvent" SET notes = 'x' WHERE id = 'nonexistent'`), /permission denied/i)
+      // Denied unauthorized Institution INSERT / DELETE
+      await assert.rejects(() => prisma.$executeRawUnsafe(`INSERT INTO "Institution" (id, name, slug, "updatedAt") VALUES ('inst_deny', 'Deny', 'deny', NOW())`), /permission denied/i)
+      await assert.rejects(() => prisma.$executeRawUnsafe(`DELETE FROM "Institution" WHERE id = 'inst_alpha'`), /permission denied/i)
+    } finally {
+      await prisma.$disconnect()
+      await pool.end()
     }
   })
 })
