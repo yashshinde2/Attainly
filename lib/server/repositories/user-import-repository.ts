@@ -40,32 +40,34 @@ export class PrismaUserImportRepository implements UserImportRepository<UserImpo
       const roleId = roleIds.get(user.roleKey)!
 
       try {
-        const created = await prisma.user.create({
-          data: {
-            institutionId: input.institutionId,
-            email: user.email,
-            firstName: user.firstName,
-            lastName: user.lastName,
-            roleId,
-            passwordHash,
-            mustChangePassword: true,
-            isActive: true,
-          },
-        })
+        await prisma.$transaction(async (tx) => {
+          const created = await tx.user.create({
+            data: {
+              institutionId: input.institutionId,
+              email: user.email,
+              firstName: user.firstName,
+              lastName: user.lastName,
+              roleId,
+              passwordHash,
+              mustChangePassword: true,
+              isActive: true,
+            },
+          })
 
-        if (user.roleKey === 'STUDENT') {
-          await prisma.studentProfile.upsert({
-            where: { institutionId_userId: { institutionId: input.institutionId, userId: created.id } },
-            update: {},
-            create: { institutionId: input.institutionId, userId: created.id },
-          })
-        } else if (user.roleKey === 'FACULTY') {
-          await prisma.facultyProfile.upsert({
-            where: { institutionId_userId: { institutionId: input.institutionId, userId: created.id } },
-            update: {},
-            create: { institutionId: input.institutionId, userId: created.id },
-          })
-        }
+          if (user.roleKey === 'STUDENT') {
+            await tx.studentProfile.upsert({
+              where: { institutionId_userId: { institutionId: input.institutionId, userId: created.id } },
+              update: {},
+              create: { institutionId: input.institutionId, userId: created.id },
+            })
+          } else if (user.roleKey === 'FACULTY') {
+            await tx.facultyProfile.upsert({
+              where: { institutionId_userId: { institutionId: input.institutionId, userId: created.id } },
+              update: {},
+              create: { institutionId: input.institutionId, userId: created.id },
+            })
+          }
+        })
 
         existingEmails.add(user.email)
         createdUsers.push({

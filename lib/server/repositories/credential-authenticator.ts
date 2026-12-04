@@ -64,6 +64,7 @@ export class PrismaCredentialAuthenticator implements CredentialAuthenticator {
 
     if (matches.length !== 1) return null
     const user = matches[0]
+    if (Buffer.byteLength(password, 'utf8') > 72) return null
     if (!user.passwordHash || !(await compare(password, user.passwordHash))) return null
 
     // Reset rate limit asynchronously so successful sign-in does not wait an extra DB round-trip

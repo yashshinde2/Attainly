@@ -33,6 +33,11 @@ import { stageImportJob, confirmImportJob, rollbackImportJob } from '../lib/serv
 import { previewImportRollback, executeConflictAwareRollback } from '../lib/server/services/import-rollback'
 import { uploadDocument } from '../lib/server/services/uploads'
 import { enqueueInspectionExportJob, processExportJob } from '../lib/server/services/export-jobs'
+import { PrismaInstitutionUserRepository } from '../lib/server/repositories/institution-user-repository'
+import { createInstitutionUser, listInstitutionUsers, resetInstitutionUserPassword } from '../lib/server/services/institution-user'
+import { PrismaCredentialAuthenticator } from '../lib/server/repositories/credential-authenticator'
+import { resolveActivePrincipalFromRecord } from '../lib/server/current-principal'
+import { resolvePostLoginDestination } from '../lib/auth-redirect'
 
 const PG17_URL = process.env.ATTAINLY_PG17_TEST_URL
 
@@ -1165,6 +1170,197 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
       await assert.rejects(() => prisma.$executeRawUnsafe(`INSERT INTO "Institution" (id, name, slug, "updatedAt") VALUES ('inst_deny', 'Deny', 'deny', NOW())`), /permission denied/i)
       await assert.rejects(() => prisma.$executeRawUnsafe(`DELETE FROM "Institution" WHERE id = 'inst_alpha'`), /permission denied/i)
     } finally {
+      await prisma.$disconnect()
+      await pool.end()
+    }
+  })
+
+  it('Onboarding & Auth PG17: safe DTOs without passwordHash, transactional student/faculty creation, CSV activation creds, reset restrictions & bcrypt 72-byte limit', async (t) => {
+    const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? PG17_URL
+    if (!adminUrl) return t.skip('ATTAINLY_PG17_TEST_URL not set')
+    const pool = new Pool({ connectionString: adminUrl })
+    const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
+    const { prisma: appPrisma } = await import('../lib/server/db')
+    const { hash } = await import('bcryptjs')
+    const ts = Date.now()
+    const instA = `inst_onb_a_${ts}`
+    const instB = `inst_onb_b_${ts}`
+
+    try {
+      await prisma.institution.create({ data: { id: instA, name: 'Onboarding A', slug: `onb-a-${ts}` } })
+      await prisma.institution.create({ data: { id: instB, name: 'Onboarding B', slug: `onb-b-${ts}` } })
+      const roleAdminA = await prisma.role.create({ data: { institutionId: instA, key: 'INSTITUTION_ADMIN', name: 'Admin' } })
+      const roleCoordA = await prisma.role.create({ data: { institutionId: instA, key: 'DEPARTMENT_COORDINATOR', name: 'Coordinator' } })
+      await prisma.role.create({ data: { institutionId: instA, key: 'STUDENT', name: 'Student' } })
+      await prisma.role.create({ data: { institutionId: instA, key: 'FACULTY', name: 'Faculty' } })
+      await prisma.department.create({ data: { institutionId: instA, code: 'CSE', name: 'Computer Science' } })
+      const adminUser = await prisma.user.create({
+        data: { institutionId: instA, roleId: roleAdminA.id, email: `admin.${ts}@onb.test`, firstName: 'Onb', lastName: 'Admin' },
+      })
+
+      const adminPrincipal = {
+        userId: adminUser.id,
+        institutionId: instA,
+        roleId: roleAdminA.id,
+        roleKey: 'INSTITUTION_ADMIN',
+        permissions: ['user:manage', 'user:import', 'institution:manage', 'record:verify'],
+      }
+      const coordPrincipal = {
+        userId: `coord_${ts}`,
+        institutionId: instA,
+        roleId: roleCoordA.id,
+        roleKey: 'DEPARTMENT_COORDINATOR',
+        permissions: ['department:manage', 'record:verify'],
+      }
+
+      const repo = new PrismaInstitutionUserRepository()
+      // 1. Unauthorized role creation / reset blocked for coordinator without user:manage
+      await assert.rejects(
+        () =>
+          createInstitutionUser({
+            principal: coordPrincipal as never,
+            repository: repo,
+            data: { email: `unauth.${ts}@onb.test`, firstName: 'Un', lastName: 'Auth', roleKey: 'INSTITUTION_ADMIN' },
+          }),
+        /Missing required permission/i,
+      )
+
+      // 2. Admin-created student & faculty -> transactional profile creation + safe DTO (no passwordHash)
+      const stuCreated = await createInstitutionUser({
+        principal: adminPrincipal as never,
+        repository: repo,
+        data: { email: `stu.${ts}@onb.test`, firstName: 'Stu', lastName: 'One', roleKey: 'STUDENT' },
+      })
+      const facCreated = await createInstitutionUser({
+        principal: adminPrincipal as never,
+        repository: repo,
+        data: { email: `fac.${ts}@onb.test`, firstName: 'Fac', lastName: 'One', roleKey: 'FACULTY' },
+      })
+      assert.ok(!('passwordHash' in (stuCreated.user as Record<string, unknown>)), 'createUser must not expose passwordHash')
+      assert.ok(stuCreated.user.student, 'StudentProfile must be created transactionally')
+      assert.ok(facCreated.user.faculty, 'FacultyProfile must be created transactionally')
+      assert.equal(stuCreated.temporaryPassword.length, 14)
+
+      const listed = await listInstitutionUsers({ principal: adminPrincipal as never, repository: repo })
+      for (const u of listed) {
+        assert.ok(!('passwordHash' in (u as Record<string, unknown>)), 'listUsers must never serialize passwordHash')
+      }
+
+      // 3. First-login temp credential authentication, portal routing & password change
+      const auth = new PrismaCredentialAuthenticator()
+      const stuAuth = await auth.authenticate(stuCreated.user.email, stuCreated.temporaryPassword)
+      assert.equal(stuAuth?.mustChangePassword, true)
+      assert.ok(
+        resolvePostLoginDestination({
+          roleKey: stuAuth!.roleKey,
+          mustChangePassword: stuAuth!.mustChangePassword,
+          origin: 'http://localhost:3000',
+        }).endsWith('/change-password'),
+      )
+      assert.throws(
+        () =>
+          resolveActivePrincipalFromRecord({
+            id: stuCreated.user.id,
+            institutionId: instA,
+            roleId: stuCreated.user.roleId,
+            isActive: true,
+            mustChangePassword: true,
+            role: { key: 'STUDENT', rolePermissions: [] },
+          }),
+        /password/i,
+      )
+
+      // Simulate completed password change -> old temp password fails, new password succeeds -> /student & /faculty
+      const newPwd = 'NewStrongPass!2026'
+      await appPrisma.user.update({
+        where: { institutionId_id: { institutionId: instA, id: stuCreated.user.id } },
+        data: { passwordHash: await hash(newPwd, 12), mustChangePassword: false },
+      })
+      assert.equal(await auth.authenticate(stuCreated.user.email, stuCreated.temporaryPassword), null)
+      const newLogin = await auth.authenticate(stuCreated.user.email, newPwd)
+      assert.equal(newLogin?.mustChangePassword, false)
+      assert.ok(
+        resolvePostLoginDestination({
+          roleKey: newLogin!.roleKey,
+          mustChangePassword: false,
+          origin: 'http://localhost:3000',
+        }).endsWith('/student'),
+      )
+      assert.ok(
+        resolvePostLoginDestination({
+          roleKey: 'FACULTY',
+          mustChangePassword: false,
+          origin: 'http://localhost:3000',
+        }).endsWith('/faculty'),
+      )
+
+      // 4. Bcrypt > 72-byte password rejected cleanly
+      const over72 = `${newPwd}${'A'.repeat(70)}`
+      assert.equal(await auth.authenticate(stuCreated.user.email, over72), null)
+
+      // 5. Cross-institution reset blocked, self-reset blocked, and controlled-demo prod reset blocked
+      await assert.rejects(
+        () =>
+          resetInstitutionUserPassword({
+            principal: { ...adminPrincipal, institutionId: instB } as never,
+            repository: repo,
+            userId: stuCreated.user.id,
+          }),
+        /User not found/i,
+      )
+      await assert.rejects(
+        () =>
+          resetInstitutionUserPassword({
+            principal: adminPrincipal as never,
+            repository: repo,
+            userId: adminUser.id,
+          }),
+        /password change flow/i,
+      )
+      const prevEnv = process.env.ATTAINLY_ENV
+      process.env.ATTAINLY_ENV = 'production'
+      try {
+        await assert.rejects(
+          () =>
+            resetInstitutionUserPassword({
+              principal: adminPrincipal as never,
+              repository: repo,
+              userId: stuCreated.user.id,
+            }),
+          /disabled in controlled live demo/i,
+        )
+      } finally {
+        if (prevEnv === undefined) delete process.env.ATTAINLY_ENV
+        else process.env.ATTAINLY_ENV = prevEnv
+      }
+
+      // 6. STUDENT_IDENTITY CSV import returns usable temporary activation credential
+      const csv = [
+        'enrollment_number,first_name,last_name,email,department_code,admission_year,current_semester,academic_status',
+        `ONB${ts},Imp,Student,imp.stu.${ts}@onb.test,CSE,2025,2,ACTIVE`,
+      ].join('\n')
+      const staged = await stageImportJob({
+        principal: adminPrincipal as never,
+        importType: 'STUDENT_IDENTITY',
+        conflictMode: 'CREATE_ONLY',
+        fileName: 'onb-students.csv',
+        fileBuffer: Buffer.from(csv, 'utf8'),
+      })
+      const confirmed = await confirmImportJob({
+        principal: adminPrincipal as never,
+        jobId: staged.jobId,
+        runInBackground: false,
+      })
+      const creds = (confirmed as { generatedCredentials?: Array<{ email: string; temporaryPassword: string }> }).generatedCredentials ?? []
+      assert.equal(creds.length, 1)
+      const impAuth = await auth.authenticate(`imp.stu.${ts}@onb.test`, creds[0].temporaryPassword)
+      assert.equal(impAuth?.mustChangePassword, true)
+    } finally {
+      try {
+        await prisma.institution.deleteMany({ where: { id: { in: [instA, instB] } } })
+      } catch {
+        // ignore if non-admin
+      }
       await prisma.$disconnect()
       await pool.end()
     }

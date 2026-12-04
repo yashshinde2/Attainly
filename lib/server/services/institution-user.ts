@@ -1,6 +1,7 @@
 import 'server-only'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '../api-error'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { userRowSchema } from './user-import'
 
@@ -46,7 +47,7 @@ export async function createInstitutionUser<TUser, TRole>(input: {
   repository: InstitutionUserRepository<TUser, TRole>
   data: unknown
 }): Promise<{ user: TUser; temporaryPassword: string }> {
-  requirePermission(input.principal, resolveUserManagePermission(input.principal))
+  requirePermission(input.principal, 'user:manage')
   const data = userRowSchema.parse(input.data)
   return input.repository.createUser({ institutionId: input.principal.institutionId, data })
 }
@@ -56,7 +57,20 @@ export async function resetInstitutionUserPassword<TUser, TRole>(input: {
   repository: InstitutionUserRepository<TUser, TRole>
   userId: string
 }): Promise<{ user: TUser; temporaryPassword: string }> {
-  requirePermission(input.principal, resolveUserManagePermission(input.principal))
+  requirePermission(input.principal, 'user:manage')
+  const isProdOrLive =
+    process.env.NODE_ENV === 'production' ||
+    process.env.ATTAINLY_ENV === 'production' ||
+    process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+  if (isProdOrLive && process.env.ATTAINLY_ALLOW_ADMIN_PASSWORD_RESET !== 'true') {
+    throw new ClientError(
+      'Admin-assisted password reset is disabled in controlled live demo until sessionVersion revocation is deployed.',
+      403,
+    )
+  }
+  if (input.userId === input.principal.userId) {
+    throw new ClientError('Use the password change flow for your own account.', 400)
+  }
   return input.repository.resetPassword({
     institutionId: input.principal.institutionId,
     userId: input.userId,

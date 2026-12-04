@@ -5,23 +5,31 @@ import type { Prisma, Role } from '@/generated/prisma/client'
 import { generateTemporaryPassword } from '../password'
 import type { CreateInstitutionUserInput, InstitutionUserRepository } from '../services/institution-user'
 
+const SAFE_USER_SELECT = {
+  id: true,
+  institutionId: true,
+  email: true,
+  firstName: true,
+  lastName: true,
+  roleId: true,
+  isActive: true,
+  mustChangePassword: true,
+  createdAt: true,
+  updatedAt: true,
+  role: true,
+  student: { include: { department: true, course: true } },
+  faculty: { include: { department: true } },
+} satisfies Prisma.UserSelect
+
 export type UserWithRole = Prisma.UserGetPayload<{
-  include: {
-    role: true
-    student: { include: { department: true; course: true } }
-    faculty: { include: { department: true } }
-  }
+  select: typeof SAFE_USER_SELECT
 }>
 
 export class PrismaInstitutionUserRepository implements InstitutionUserRepository<UserWithRole, Role> {
   async listUsers(input: { institutionId: string }): Promise<UserWithRole[]> {
     return prisma.user.findMany({
       where: { institutionId: input.institutionId },
-      include: {
-        role: true,
-        student: { include: { department: true, course: true } },
-        faculty: { include: { department: true } },
-      },
+      select: SAFE_USER_SELECT,
       orderBy: { createdAt: 'desc' },
     })
   }
@@ -37,7 +45,7 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
     institutionId: string
     data: CreateInstitutionUserInput
   }): Promise<{ user: UserWithRole; temporaryPassword: string }> {
-    const email = input.data.email.toLowerCase()
+    const email = input.data.email.trim().toLowerCase()
     const role = await prisma.role.findUnique({
       where: {
         institutionId_key: {
@@ -55,37 +63,40 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
     const passwordHash = await hash(temporaryPassword, 12)
 
     try {
-      const user = await prisma.user.create({
-        data: {
-          institutionId: input.institutionId,
-          email,
-          firstName: input.data.firstName,
-          lastName: input.data.lastName,
-          roleId: role.id,
-          passwordHash,
-          mustChangePassword: true,
-          isActive: true,
-        },
-        include: {
-          role: true,
-          student: { include: { department: true, course: true } },
-          faculty: { include: { department: true } },
-        },
-      })
+      const user = await prisma.$transaction(async (tx) => {
+        const created = await tx.user.create({
+          data: {
+            institutionId: input.institutionId,
+            email,
+            firstName: input.data.firstName,
+            lastName: input.data.lastName,
+            roleId: role.id,
+            passwordHash,
+            mustChangePassword: true,
+            isActive: true,
+          },
+          select: SAFE_USER_SELECT,
+        })
 
-      if (input.data.roleKey === 'STUDENT') {
-        await prisma.studentProfile.upsert({
-          where: { institutionId_userId: { institutionId: input.institutionId, userId: user.id } },
-          update: {},
-          create: { institutionId: input.institutionId, userId: user.id },
+        if (input.data.roleKey === 'STUDENT') {
+          await tx.studentProfile.upsert({
+            where: { institutionId_userId: { institutionId: input.institutionId, userId: created.id } },
+            update: {},
+            create: { institutionId: input.institutionId, userId: created.id },
+          })
+        } else if (input.data.roleKey === 'FACULTY') {
+          await tx.facultyProfile.upsert({
+            where: { institutionId_userId: { institutionId: input.institutionId, userId: created.id } },
+            update: {},
+            create: { institutionId: input.institutionId, userId: created.id },
+          })
+        }
+
+        return tx.user.findUniqueOrThrow({
+          where: { institutionId_id: { institutionId: input.institutionId, id: created.id } },
+          select: SAFE_USER_SELECT,
         })
-      } else if (input.data.roleKey === 'FACULTY') {
-        await prisma.facultyProfile.upsert({
-          where: { institutionId_userId: { institutionId: input.institutionId, userId: user.id } },
-          update: {},
-          create: { institutionId: input.institutionId, userId: user.id },
-        })
-      }
+      })
 
       return { user, temporaryPassword }
     } catch (error: any) {
@@ -102,15 +113,14 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
   }): Promise<{ user: UserWithRole; temporaryPassword: string }> {
     const user = await prisma.user.findFirst({
       where: { id: input.userId, institutionId: input.institutionId },
-      include: {
-        role: true,
-        student: { include: { department: true, course: true } },
-        faculty: { include: { department: true } },
-      },
+      select: { id: true, isActive: true },
     })
 
     if (!user) {
       throw new Error('User not found.')
+    }
+    if (!user.isActive) {
+      throw new Error('Cannot reset password for a disabled account.')
     }
 
     const temporaryPassword = generateTemporaryPassword(14)
@@ -122,11 +132,7 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
         passwordHash,
         mustChangePassword: true,
       },
-      include: {
-        role: true,
-        student: { include: { department: true, course: true } },
-        faculty: { include: { department: true } },
-      },
+      select: SAFE_USER_SELECT,
     })
 
     return { user: updated, temporaryPassword }

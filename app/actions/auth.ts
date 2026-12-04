@@ -3,7 +3,7 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { getServerSession } from 'next-auth/next'
-import { hash } from 'bcryptjs'
+import { compare, hash } from 'bcryptjs'
 import { encode } from 'next-auth/jwt'
 import { z } from 'zod'
 import { authOptions } from '@/lib/auth'
@@ -18,7 +18,11 @@ export type ChangePasswordState = {
 }
 
 const passwordSchema = z.object({
-  newPassword: z.string().min(8, 'Password must be at least 8 characters long.'),
+  newPassword: z
+    .string()
+    .min(8, 'Password must be at least 8 characters long.')
+    .max(72, 'Password must not exceed 72 characters.')
+    .refine((val) => Buffer.byteLength(val, 'utf8') <= 72, 'Password must not exceed 72 UTF-8 bytes.'),
   confirmPassword: z.string().min(8, 'Confirm password must be at least 8 characters long.'),
 }).refine((data) => data.newPassword === data.confirmPassword, {
   message: 'Passwords do not match.',
@@ -45,11 +49,46 @@ export async function changePasswordAction(
 
     const newPassword = formData.get('newPassword')
     const confirmPassword = formData.get('confirmPassword')
+    const currentPassword = formData.get('currentPassword')
 
     const parsed = passwordSchema.safeParse({ newPassword, confirmPassword })
     if (!parsed.success) {
       const errorMsg = parsed.error.issues[0]?.message ?? 'Invalid password.'
       return { status: 'error', message: errorMsg }
+    }
+
+    const dbUser = await prisma.user.findUnique({
+      where: {
+        institutionId_id: {
+          institutionId: principal.institutionId,
+          id: principal.userId,
+        },
+      },
+      select: {
+        isActive: true,
+        mustChangePassword: true,
+        passwordHash: true,
+      },
+    })
+
+    if (!dbUser || !dbUser.isActive) {
+      return { status: 'error', message: 'Your account is disabled or unavailable.' }
+    }
+
+    if (!dbUser.mustChangePassword) {
+      if (
+        typeof currentPassword !== 'string' ||
+        !currentPassword ||
+        Buffer.byteLength(currentPassword, 'utf8') > 72 ||
+        !dbUser.passwordHash ||
+        !(await compare(currentPassword, dbUser.passwordHash))
+      ) {
+        return { status: 'error', message: 'Current password is required and must be valid.' }
+      }
+    }
+
+    if (dbUser.passwordHash && (await compare(parsed.data.newPassword, dbUser.passwordHash))) {
+      return { status: 'error', message: 'New password must be different from your current password.' }
     }
 
     const passwordHash = await hash(parsed.data.newPassword, 12)

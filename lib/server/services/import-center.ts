@@ -640,6 +640,7 @@ async function applySingleImportRow(input: {
   targetModel: string
   targetRecordId: string
   beforeSnapshot?: Record<string, unknown> | null
+  generatedCredential?: { email: string; roleKey: 'STUDENT' | 'FACULTY'; temporaryPassword: string }
 }> {
   const { ctx, principal, importType, conflictMode, trustedProvenance, norm } = input
   const { institutionId } = ctx
@@ -799,7 +800,12 @@ async function applySingleImportRow(input: {
         departmentId: createdProfile.departmentId,
         enrollmentNumber,
       })
-      return { outcome: 'CREATED', targetModel: 'StudentProfile', targetRecordId: createdProfile.id }
+      return {
+        outcome: 'CREATED',
+        targetModel: 'StudentProfile',
+        targetRecordId: createdProfile.id,
+        generatedCredential: { email, roleKey: 'STUDENT' as const, temporaryPassword: tempPwd },
+      }
     }
 
     case 'FACULTY_IDENTITY': {
@@ -886,7 +892,12 @@ async function applySingleImportRow(input: {
         departmentId: createdProfile.departmentId,
         employeeId,
       })
-      return { outcome: 'CREATED', targetModel: 'FacultyProfile', targetRecordId: createdProfile.id }
+      return {
+        outcome: 'CREATED',
+        targetModel: 'FacultyProfile',
+        targetRecordId: createdProfile.id,
+        generatedCredential: { email, roleKey: 'FACULTY' as const, temporaryPassword: tempPwd },
+      }
     }
 
     case 'STUDENT_EDUCATION': {
@@ -2054,6 +2065,7 @@ export async function processImportJob(input: {
   let skippedCount = countMap.get('SKIPPED') ?? 0
   let failedCount = (countMap.get('FAILED') ?? 0) + (countMap.get('INVALID') ?? 0)
   let processedRows = createdCount + updatedCount + skippedCount + failedCount
+  const generatedCredentials: Array<{ email: string; roleKey: 'STUDENT' | 'FACULTY'; temporaryPassword: string }> = []
 
   try {
     let cursorRowNumber = 0
@@ -2142,8 +2154,12 @@ export async function processImportJob(input: {
               errorMessage: null,
             })
 
-            if (result.outcome === 'CREATED') createdCount += 1
-            else if (result.outcome === 'UPDATED') updatedCount += 1
+            if (result.outcome === 'CREATED') {
+              createdCount += 1
+              if ('generatedCredential' in result && result.generatedCredential) {
+                generatedCredentials.push(result.generatedCredential)
+              }
+            } else if (result.outcome === 'UPDATED') updatedCount += 1
             else skippedCount += 1
           } catch (err) {
             failedCount += 1
@@ -2184,7 +2200,7 @@ export async function processImportJob(input: {
 
     invalidateInstitutionOverviewCache(job.institutionId)
 
-    return prisma.importJob.update({
+    const finalJob = await prisma.importJob.update({
       where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
       data: {
         status: finalStatus,
@@ -2197,6 +2213,7 @@ export async function processImportJob(input: {
         completedAt: new Date(),
       },
     })
+    return { ...finalJob, generatedCredentials }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Import job failed.'
     const canRetry =
