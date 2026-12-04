@@ -5,6 +5,7 @@ import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { sanitizeActionError } from '@/lib/server/api-error'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { parseIstDatetimeInput } from '@/lib/date-time'
 import { PrismaEventRepository } from '@/lib/server/repositories/event-repository'
 import {
   archiveEvent,
@@ -67,9 +68,9 @@ function parseEventFormData(formData: FormData) {
     venue: emptyToNull(formData.get('venue')),
     mode: emptyToNull(formData.get('mode')) ?? 'OFFLINE',
     level: emptyToNull(formData.get('level')) ?? 'INSTITUTION',
-    startsAt: startsAt ? new Date(String(startsAt)) : undefined,
-    endsAt: endsAt ? new Date(String(endsAt)) : undefined,
-    registrationDeadline: regDeadline ? new Date(regDeadline) : null,
+    startsAt: startsAt ? parseIstDatetimeInput(String(startsAt)) : undefined,
+    endsAt: endsAt ? parseIstDatetimeInput(String(endsAt)) : undefined,
+    registrationDeadline: regDeadline ? (parseIstDatetimeInput(regDeadline) ?? null) : null,
     capacity: capacityRaw ? Number(capacityRaw) : null,
     allowTeamRegistration: formData.get('allowTeamRegistration') === 'on',
     maxTeamSize: maxTeamRaw ? Number(maxTeamRaw) : null,

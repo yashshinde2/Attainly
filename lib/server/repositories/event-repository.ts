@@ -118,32 +118,35 @@ export class PrismaEventRepository implements EventRepository<EventWithDetails, 
 
   async enterResults(input: { institutionId: string; eventId: string; results: EventResultInput }): Promise<void> {
     await prisma.$transaction(async (transaction) => {
-      await Promise.all(
-        input.results.map((result) =>
-          transaction.eventParticipation.upsert({
-            where: {
-              institutionId_eventId_userId: {
-                institutionId: input.institutionId,
-                eventId: input.eventId,
-                userId: result.userId,
-              },
-            },
-            create: {
+      for (const result of input.results) {
+        const existing = await transaction.eventParticipation.findUnique({
+          where: {
+            institutionId_eventId_userId: {
               institutionId: input.institutionId,
               eventId: input.eventId,
               userId: result.userId,
-              role: result.role,
-              position: result.position,
-              certificateUrl: result.certificateUrl,
             },
-            update: {
-              role: result.role,
-              position: result.position,
-              certificateUrl: result.certificateUrl,
+          },
+          select: { id: true, registrationStatus: true },
+        })
+        if (!existing || existing.registrationStatus === 'CANCELLED') {
+          throw new Error(`Participant ${result.userId} must be actively registered before entering results.`)
+        }
+        await transaction.eventParticipation.update({
+          where: {
+            institutionId_eventId_userId: {
+              institutionId: input.institutionId,
+              eventId: input.eventId,
+              userId: result.userId,
             },
-          }),
-        ),
-      )
+          },
+          data: {
+            role: result.role,
+            position: result.position,
+            certificateUrl: result.certificateUrl,
+          },
+        })
+      }
     })
   }
 

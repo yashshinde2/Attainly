@@ -23,46 +23,46 @@ export interface RollbackPreviewResult {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function getDelegate(targetModel: string): any | null {
+function getDelegate(targetModel: string, db: typeof prisma = prisma): any | null {
   switch (targetModel) {
     case 'StudentProfile':
-      return prisma.studentProfile
+      return db.studentProfile
     case 'FacultyProfile':
-      return prisma.facultyProfile
+      return db.facultyProfile
     case 'StudentEducation':
-      return prisma.studentEducation
+      return db.studentEducation
     case 'StudentSemesterRecord':
-      return prisma.studentSemesterRecord
+      return db.studentSemesterRecord
     case 'ACHIEVEMENT':
-      return prisma.achievement
+      return db.achievement
     case 'CERTIFICATION':
-      return prisma.studentCertification
+      return db.studentCertification
     case 'StudentProject':
-      return prisma.studentProject
+      return db.studentProject
     case 'INTERNSHIP':
-      return prisma.studentInternship
+      return db.studentInternship
     case 'PLACEMENT_OFFER':
-      return prisma.studentPlacementOffer
+      return db.studentPlacementOffer
     case 'GRADUATE_OUTCOME':
-      return prisma.studentGraduateOutcome
+      return db.studentGraduateOutcome
     case 'FacultyEducation':
-      return prisma.facultyEducation
+      return db.facultyEducation
     case 'FacultyExperience':
-      return prisma.facultyExperience
+      return db.facultyExperience
     case 'FACULTY_FDP':
-      return prisma.facultyDevelopmentProgram
+      return db.facultyDevelopmentProgram
     case 'CANONICAL_PUBLICATION':
-      return prisma.canonicalPublication
+      return db.canonicalPublication
     case 'PATENT':
-      return prisma.studentPatent
+      return db.studentPatent
     case 'FACULTY_PATENT':
-      return prisma.facultyPatent
+      return db.facultyPatent
     case 'FACULTY_CONSULTANCY':
-      return prisma.facultyConsultancy
+      return db.facultyConsultancy
     case 'FACULTY_CONTRIBUTION':
-      return prisma.facultyContribution
+      return db.facultyContribution
     case 'FacultyTeachingLoad':
-      return prisma.facultyTeachingLoad
+      return db.facultyTeachingLoad
     default:
       return null
   }
@@ -72,8 +72,9 @@ export async function snapshotTargetRecord(
   institutionId: string,
   targetModel: string,
   targetRecordId: string,
+  db: typeof prisma = prisma,
 ): Promise<Record<string, unknown> | null> {
-  const delegate = getDelegate(targetModel)
+  const delegate = getDelegate(targetModel, db)
   if (!delegate) return null
   try {
     const rec = await delegate.findFirst({
@@ -216,7 +217,7 @@ export async function previewImportRollback(input: {
     const rowExecutedAt = r.updatedAt.getTime()
     const currentVersion = typeof current.version === 'number' ? current.version : 1
 
-    if (currentUpdatedAt > rowExecutedAt + 2000) {
+    if (currentUpdatedAt > rowExecutedAt) {
       conflictCount += 1
       items.push({
         rowId: r.id,
@@ -312,75 +313,111 @@ export async function executeConflictAwareRollback(input: {
   const { institutionId } = input.principal
   const preview = await previewImportRollback(input)
 
-  const rowRecords = await prisma.importJobRow.findMany({
-    where: {
-      institutionId,
-      importJobId: input.jobId,
-      id: { in: preview.rows.map((r) => r.rowId) },
-    },
-    select: { id: true, beforeSnapshotJson: true },
-  })
-  const snapshotByRowId = new Map(rowRecords.map((r) => [r.id, r.beforeSnapshotJson]))
+  const result = await prisma.$transaction(async (tx) => {
+    const txDb = tx as unknown as typeof prisma
+    const rowRecords = await tx.importJobRow.findMany({
+      where: {
+        institutionId,
+        importJobId: input.jobId,
+        id: { in: preview.rows.map((r) => r.rowId) },
+      },
+      select: { id: true, beforeSnapshotJson: true, updatedAt: true },
+    })
+    const rowById = new Map(rowRecords.map((r) => [r.id, r]))
 
-  let deletedCount = 0
-  let restoredCount = 0
-  const rolledBackRowIds: string[] = []
-  const skippedOrConflicted: RollbackPreviewItem[] = []
+    let deletedCount = 0
+    let restoredCount = 0
+    const rolledBackRowIds: string[] = []
+    const skippedOrConflicted: RollbackPreviewItem[] = []
 
-  for (const item of preview.rows) {
-    if (item.action === 'CONFLICT' || item.action === 'SKIPPED') {
-      skippedOrConflicted.push(item)
-      await prisma.importJobRow.update({
-        where: { institutionId_id: { institutionId, id: item.rowId } },
-        data: { errorMessage: `Rollback ${item.action.toLowerCase()}: ${item.reason}` },
-      })
-      continue
-    }
-
-    if (!item.targetModel || !item.targetRecordId) continue
-    const delegate = getDelegate(item.targetModel)
-    if (!delegate) continue
-
-    if (item.action === 'WILL_DELETE') {
-      await delegate.deleteMany({
-        where: { institutionId, id: item.targetRecordId },
-      })
-      deletedCount += 1
-      rolledBackRowIds.push(item.rowId)
-    } else if (item.action === 'WILL_RESTORE') {
-      const before = snapshotByRowId.get(item.rowId)
-      if (before && typeof before === 'object' && !Array.isArray(before)) {
-        const restoreData = sanitizeRestoreData(before as Record<string, unknown>)
-        await delegate.update({
-          where: { institutionId_id: { institutionId, id: item.targetRecordId } },
-          data: restoreData,
+    for (const item of preview.rows) {
+      if (item.action === 'CONFLICT' || item.action === 'SKIPPED') {
+        skippedOrConflicted.push(item)
+        await tx.importJobRow.update({
+          where: { institutionId_id: { institutionId, id: item.rowId } },
+          data: { errorMessage: `Rollback ${item.action.toLowerCase()}: ${item.reason}` },
         })
-        restoredCount += 1
+        continue
+      }
+
+      if (!item.targetModel || !item.targetRecordId) continue
+      const delegate = getDelegate(item.targetModel, txDb)
+      if (!delegate) continue
+
+      const rowRec = rowById.get(item.rowId)
+      const fresh = await snapshotTargetRecord(institutionId, item.targetModel, item.targetRecordId, txDb)
+      if (!fresh) {
+        skippedOrConflicted.push({ ...item, action: 'SKIPPED', reason: 'Target record deleted before rollback.' })
+        continue
+      }
+      const freshUpdatedAt =
+        fresh.updatedAt instanceof Date
+          ? fresh.updatedAt.getTime()
+          : typeof fresh.updatedAt === 'string'
+            ? new Date(fresh.updatedAt).getTime()
+            : 0
+      if (rowRec && freshUpdatedAt > rowRec.updatedAt.getTime()) {
+        const conflictItem: RollbackPreviewItem = {
+          ...item,
+          action: 'CONFLICT',
+          reason: 'Record was modified between rollback preview and execution.',
+        }
+        skippedOrConflicted.push(conflictItem)
+        await tx.importJobRow.update({
+          where: { institutionId_id: { institutionId, id: item.rowId } },
+          data: { errorMessage: `Rollback conflict: ${conflictItem.reason}` },
+        })
+        continue
+      }
+
+      if (item.action === 'WILL_DELETE') {
+        await delegate.deleteMany({
+          where: { institutionId, id: item.targetRecordId },
+        })
+        deletedCount += 1
         rolledBackRowIds.push(item.rowId)
+      } else if (item.action === 'WILL_RESTORE') {
+        const before = rowRec?.beforeSnapshotJson
+        if (before && typeof before === 'object' && !Array.isArray(before)) {
+          const restoreData = sanitizeRestoreData(before as Record<string, unknown>)
+          await delegate.update({
+            where: { institutionId_id: { institutionId, id: item.targetRecordId } },
+            data: restoreData,
+          })
+          restoredCount += 1
+          rolledBackRowIds.push(item.rowId)
+        }
       }
     }
-  }
 
-  if (rolledBackRowIds.length > 0) {
-    await prisma.importJobRow.updateMany({
-      where: { institutionId, importJobId: input.jobId, id: { in: rolledBackRowIds } },
-      data: { status: 'ROLLED_BACK' },
+    if (rolledBackRowIds.length > 0) {
+      await tx.importJobRow.updateMany({
+        where: { institutionId, importJobId: input.jobId, id: { in: rolledBackRowIds } },
+        data: { status: 'ROLLED_BACK' },
+      })
+    }
+
+    const updatedJob = await tx.importJob.update({
+      where: { institutionId_id: { institutionId, id: input.jobId } },
+      data: {
+        status: 'ROLLED_BACK',
+        rolledBackAt: new Date(),
+        ...(skippedOrConflicted.length > 0
+          ? { errorMessage: `Partial rollback: ${skippedOrConflicted.length} row(s) skipped/conflicted and preserved.` }
+          : {}),
+      },
     })
-  }
 
-  invalidateInstitutionOverviewCache(institutionId)
-
-  const updatedJob = await prisma.importJob.update({
-    where: { institutionId_id: { institutionId, id: input.jobId } },
-    data: { status: 'ROLLED_BACK', rolledBackAt: new Date() },
+    return {
+      job: updatedJob,
+      rolledBackCount: deletedCount + restoredCount,
+      deletedCount,
+      restoredCount,
+      skippedOrConflictedCount: skippedOrConflicted.length,
+      conflicts: skippedOrConflicted,
+    }
   })
 
-  return {
-    job: updatedJob,
-    rolledBackCount: deletedCount + restoredCount,
-    deletedCount,
-    restoredCount,
-    skippedOrConflictedCount: skippedOrConflicted.length,
-    conflicts: skippedOrConflicted,
-  }
+  invalidateInstitutionOverviewCache(institutionId)
+  return result
 }

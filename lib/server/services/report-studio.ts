@@ -32,6 +32,7 @@ async function resolveDateWindow(
 ): Promise<{ window?: DateWindow; label?: string }> {
   let from: Date | undefined
   let to: Date | undefined
+  let intervals: Array<{ from: Date; to: Date }> | undefined
   let label: string | undefined
 
   const ayIds = filters.academicYearIds?.length
@@ -45,24 +46,31 @@ async function resolveDateWindow(
       where: { institutionId, id: { in: ayIds } },
     })
     if (ays.length > 0) {
-      from = new Date(Math.min(...ays.map((a) => a.startDate.getTime())))
-      to = new Date(Math.max(...ays.map((a) => a.endDate.getTime())))
+      if (ays.length === 1) {
+        from = new Date(ays[0].startDate)
+        to = new Date(ays[0].endDate)
+      } else {
+        intervals = ays.map((a) => ({ from: new Date(a.startDate), to: new Date(a.endDate) }))
+      }
       label = ays.map((a) => a.label).join(', ')
     }
   }
   if (filters.dateFrom) {
     const d = new Date(filters.dateFrom)
-    if (!Number.isNaN(d.getTime())) from = d
+    if (Number.isNaN(d.getTime())) throw new Error('Invalid dateFrom filter.')
+    from = d
   }
   if (filters.dateTo) {
     const d = new Date(filters.dateTo)
-    if (!Number.isNaN(d.getTime())) {
-      d.setUTCHours(23, 59, 59, 999)
-      to = d
-    }
+    if (Number.isNaN(d.getTime())) throw new Error('Invalid dateTo filter.')
+    d.setUTCHours(23, 59, 59, 999)
+    to = d
+  }
+  if (from && to && from.getTime() > to.getTime()) {
+    throw new Error('dateFrom cannot be after dateTo.')
   }
   return {
-    window: from || to ? { from, to } : undefined,
+    window: from || to || (intervals && intervals.length > 0) ? { from, to, intervals } : undefined,
     label,
   }
 }
@@ -279,13 +287,23 @@ export async function runStudioReport(
       }
       const dateWhere: Prisma.AchievementWhereInput = includeMissing
         ? {}
-        : {
-            awardedAt: {
-              not: null,
-              ...(dateWindow?.from ? { gte: dateWindow.from } : {}),
-              ...(dateWindow?.to ? { lte: dateWindow.to } : {}),
-            },
-          }
+        : dateWindow?.intervals?.length
+          ? {
+              AND: [
+                { awardedAt: { not: null } },
+                { OR: dateWindow.intervals.map((iv) => ({ awardedAt: { gte: iv.from, lte: iv.to } })) },
+                ...(dateWindow.from || dateWindow.to
+                  ? [{ awardedAt: { ...(dateWindow.from ? { gte: dateWindow.from } : {}), ...(dateWindow.to ? { lte: dateWindow.to } : {}) } }]
+                  : []),
+              ],
+            }
+          : {
+              awardedAt: {
+                not: null,
+                ...(dateWindow?.from ? { gte: dateWindow.from } : {}),
+                ...(dateWindow?.to ? { lte: dateWindow.to } : {}),
+              },
+            }
 
       const canSqlPaginate =
         !includeMissing &&
@@ -330,62 +348,74 @@ export async function runStudioReport(
         const startOffset = (reqPage - 1) * reqPageSize
         const chunkLimit = 5000
 
-        const [totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
-          prisma.achievement.count({ where: snapshotWhere }),
-          prisma.achievement
-            .groupBy({ by: ['studentProfileId'], where: snapshotWhere })
-            .then((g) => g.length),
-          prisma.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
-        ])
+        const runSqlQuery = async (db: typeof prisma) => {
+          const [totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
+            db.achievement.count({ where: snapshotWhere }),
+            db.achievement
+              .groupBy({ by: ['studentProfileId'], where: snapshotWhere })
+              .then((g) => g.length),
+            db.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
+          ])
 
-        const targetTotal = Math.min(totalCount, startOffset + reqPageSize)
-        const pagedAch: Array<Prisma.AchievementGetPayload<{ select: typeof achSelect }>> = []
-        const seenIds = new Set<string>()
-        if (filters.exportAll) {
-          // P1.7: Keyset cursor pagination eliminates offset drift under concurrent inserts/deletes/updates
-          let lastCursor: { createdAt: Date; id: string } | null = null
-          while (pagedAch.length < targetTotal) {
-            const take = Math.min(chunkLimit, targetTotal - pagedAch.length)
-            const cursorWhere: Prisma.AchievementWhereInput = lastCursor
-              ? {
-                  AND: [
-                    snapshotWhere,
-                    {
-                      OR: [
-                        { createdAt: { lt: lastCursor.createdAt } },
-                        { createdAt: lastCursor.createdAt, id: { gt: lastCursor.id } },
-                      ],
-                    },
-                  ],
+          const targetTotal = Math.min(totalCount, startOffset + reqPageSize)
+          const rows: Array<Prisma.AchievementGetPayload<{ select: typeof achSelect }>> = []
+          const seenIds = new Set<string>()
+          if (filters.exportAll) {
+            let lastCursor: { createdAt: Date; id: string } | null = null
+            while (rows.length < targetTotal) {
+              const take = Math.min(chunkLimit, targetTotal - rows.length)
+              const cursorWhere: Prisma.AchievementWhereInput = lastCursor
+                ? {
+                    AND: [
+                      snapshotWhere,
+                      {
+                        OR: [
+                          { createdAt: { lt: lastCursor.createdAt } },
+                          { createdAt: lastCursor.createdAt, id: { gt: lastCursor.id } },
+                        ],
+                      },
+                    ],
+                  }
+                : snapshotWhere
+              const batch = await db.achievement.findMany({
+                where: cursorWhere,
+                select: achSelect,
+                orderBy: achOrderBy,
+                take,
+              })
+              if (batch.length === 0) break
+              for (const row of batch) {
+                if (!seenIds.has(row.id)) {
+                  seenIds.add(row.id)
+                  rows.push(row)
                 }
-              : snapshotWhere
-            const batch = await prisma.achievement.findMany({
-              where: cursorWhere,
+              }
+              const last = batch[batch.length - 1]
+              lastCursor = { createdAt: last.createdAt, id: last.id }
+              if (batch.length < take) break
+            }
+          } else {
+            const batch = await db.achievement.findMany({
+              where: snapshotWhere,
               select: achSelect,
               orderBy: achOrderBy,
-              take,
+              skip: startOffset,
+              take: Math.min(chunkLimit, reqPageSize),
             })
-            if (batch.length === 0) break
-            for (const row of batch) {
-              if (!seenIds.has(row.id)) {
-                seenIds.add(row.id)
-                pagedAch.push(row)
-              }
-            }
-            const last = batch[batch.length - 1]
-            lastCursor = { createdAt: last.createdAt, id: last.id }
-            if (batch.length < take) break
+            rows.push(...batch)
           }
-        } else {
-          const batch = await prisma.achievement.findMany({
-            where: snapshotWhere,
-            select: achSelect,
-            orderBy: achOrderBy,
-            skip: startOffset,
-            take: Math.min(chunkLimit, reqPageSize),
-          })
-          pagedAch.push(...batch)
+          return { pagedAch: rows, totalCount, uniqueGroups, missingAwardedCount }
         }
+
+        const { pagedAch, totalCount, uniqueGroups, missingAwardedCount } =
+          filters.exportAll && typeof (prisma as unknown as { $transaction?: unknown }).$transaction === 'function'
+            ? await prisma
+                .$transaction((tx) => runSqlQuery(tx as unknown as typeof prisma), { isolationLevel: 'RepeatableRead' })
+                .catch((err) => {
+                  if (err instanceof TypeError) return runSqlQuery(prisma)
+                  throw err
+                })
+            : await runSqlQuery(prisma)
 
         excludedMissingDateCount += missingAwardedCount
         sqlTotalRows = totalCount
@@ -1284,7 +1314,7 @@ export async function runStudioReport(
           pageSize: filters.exportAll
             ? effectiveRows.length || 1
             : Math.min(500, Math.max(1, filters.pageSize ?? 25)),
-          truncated: Boolean(filters.exportAll && sqlTotalRows > EXPORT_MAX_ROWS),
+          truncated: Boolean(filters.exportAll && (sqlTotalRows > EXPORT_MAX_ROWS || sqlTotalRows > effectiveRows.length)),
         }
       : applySortAndPaginate(effectiveRows, filters)
 

@@ -1,12 +1,14 @@
 import { createRequire } from 'node:module'
-const require = createRequire('d:/Attainly/package.json')
+import * as path from 'node:path'
+const require = createRequire(path.join(process.cwd(), 'package.json'))
 const { Pool } = require('pg')
 const { PrismaPg } = require('@prisma/adapter-pg')
-import { PrismaClient } from 'd:/Attainly/generated/prisma/client'
-import { listAdminStudentsDirectory } from 'd:/Attainly/lib/server/services/admin-command'
-import { runStudioReport } from 'd:/Attainly/lib/server/services/report-studio'
+import { PrismaClient } from '../../generated/prisma/client'
+import { listAdminStudentsDirectory } from '../../lib/server/services/admin-command'
+import { runStudioReport } from '../../lib/server/services/report-studio'
 
-const PG17_ADMIN = 'postgresql://postgres@127.0.0.1:55435/attainly_test'
+const PG17_ADMIN = process.env.ATTAINLY_PG17_ADMIN_URL
+if (!PG17_ADMIN) throw new Error('ATTAINLY_PG17_ADMIN_URL is required.')
 
 function pct(arr: number[], p: number): number {
   const s = [...arr].sort((a, b) => a - b)

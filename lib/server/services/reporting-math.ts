@@ -1,6 +1,7 @@
 export interface DateWindow {
   from?: Date
   to?: Date
+  intervals?: Array<{ from: Date; to: Date }>
 }
 
 export interface ActivityDateResolution {
@@ -65,6 +66,10 @@ export function resolveEffectiveActivityDate(primaryDate: Date | null | undefine
 
 export function isWithinDateWindow(date: Date, window?: DateWindow): boolean {
   if (!window) return true
+  if (window.intervals && window.intervals.length > 0) {
+    const inAny = window.intervals.some((iv) => date >= iv.from && date <= iv.to)
+    if (!inAny) return false
+  }
   if (window.from && date < window.from) return false
   if (window.to && date > window.to) return false
   return true

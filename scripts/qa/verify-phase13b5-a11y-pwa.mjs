@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 
-const require = createRequire('d:/Attainly/package.json')
+import * as path from 'node:path'
+const require = createRequire(path.join(process.cwd(), 'package.json'))
 const { chromium } = require('playwright')
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3137'

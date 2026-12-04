@@ -120,12 +120,12 @@ export async function GET(request: NextRequest) {
 
     if (!pathname) return NextResponse.json({ error: 'Missing document path.' }, { status: 400 })
 
-    const docInstitutionId = docRecord?.institutionId ?? principal.institutionId
-    const docOwnerUserId = docRecord?.ownerUserId ?? extractLegacyOwnerUserId(pathname, principal.institutionId)
-
-    if (!docOwnerUserId) {
+    if (!docRecord) {
       return NextResponse.json({ error: 'Document not found.' }, { status: 404 })
     }
+
+    const docInstitutionId = docRecord.institutionId
+    const docOwnerUserId = docRecord.ownerUserId
 
     const allowedDepartmentIds = await resolveDepartmentScope(principal)
     let docDepartmentId: string | null = null
@@ -160,7 +160,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'You do not have permission to access this document.' }, { status: 403 })
     }
 
-    if (!isDocumentDownloadAllowed((docRecord as { scanStatus?: string } | null)?.scanStatus)) {
+    if (!isDocumentDownloadAllowed(docRecord.scanStatus)) {
       return NextResponse.json(
         { error: 'This document is quarantined pending security review and cannot be downloaded.' },
         { status: 403 },

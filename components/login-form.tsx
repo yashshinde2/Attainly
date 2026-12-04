@@ -231,7 +231,8 @@ export function LoginForm() {
         </button>
       </form>
 
-      <div className="border-t border-border pt-4">
+      {process.env.NEXT_PUBLIC_ENABLE_LOCAL_DEMO_BUTTONS === 'true' && (
+        <div className="border-t border-border pt-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             1-Click Demo Accounts
@@ -321,6 +322,7 @@ export function LoginForm() {
           </button>
         </div>
       </div>
+      )}
     </div>
   )
 }

@@ -535,6 +535,10 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
     await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${data.eventId} FOR UPDATE`
     const lockedEvent = await tx.event.findUnique({
       where: { institutionId_id: { institutionId, id: data.eventId } },
+      include: {
+        institution: { select: { name: true } },
+        department: { select: { name: true, code: true } },
+      },
     })
     if (!lockedEvent) throw new Error('Event not found.')
     if (['ARCHIVED', 'CANCELLED'].includes(lockedEvent.status)) {
@@ -542,6 +546,30 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
     }
     if (data.registrationStatus === 'CONFIRMED' && lockedEvent.status !== 'COMPLETED') {
       throw new Error('Event must be marked COMPLETED before confirming and syncing participations.')
+    }
+
+    const validUsers = await tx.user.findMany({
+      where: { institutionId, id: { in: uniqueIds }, isActive: true },
+      select: {
+        id: true,
+        role: { select: { key: true } },
+        student: { select: { departmentId: true } },
+        faculty: { select: { departmentId: true } },
+      },
+    })
+    const validUserSet = new Set(validUsers.map((u) => u.id))
+    for (const uid of uniqueIds) {
+      if (!validUserSet.has(uid)) {
+        throw new Error(`User ${uid} is not an active member of this institution.`)
+      }
+    }
+    if (lockedEvent.eligibleDepartmentIds.length > 0) {
+      for (const u of validUsers) {
+        const deptId = u.student?.departmentId ?? u.faculty?.departmentId ?? null
+        if (!deptId || !lockedEvent.eligibleDepartmentIds.includes(deptId)) {
+          throw new Error(`User ${u.id} is outside eligible event departments.`)
+        }
+      }
     }
 
     const existingParts = await tx.eventParticipation.findMany({
@@ -579,11 +607,11 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
         },
       })
     }
-  })
 
-  if (data.registrationStatus === 'CONFIRMED') {
-    await confirmAndSyncEventParticipations(principal, data.eventId, uniqueIds)
-  }
+    if (data.registrationStatus === 'CONFIRMED') {
+      await syncEventParticipationsInTx(tx, principal, lockedEvent, uniqueIds)
+    }
+  })
 }
 
 const attendanceUpdateSchema = z.object({
@@ -618,6 +646,15 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
 
   const toSync: string[] = []
   await prisma.$transaction(async (tx) => {
+    const lockedEvent = await tx.event.findUnique({
+      where: { institutionId_id: { institutionId, id: data.eventId } },
+      include: {
+        institution: { select: { name: true } },
+        department: { select: { name: true, code: true } },
+      },
+    })
+    if (!lockedEvent) throw new Error('Event not found.')
+
     for (const entry of data.entries) {
       const regStatus =
         entry.attendanceStatus === 'PRESENT' && entry.confirmParticipation
@@ -626,7 +663,7 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
             ? 'ABSENT'
             : undefined
 
-      await tx.eventParticipation.update({
+      const updatedPart = await tx.eventParticipation.update({
         where: {
           institutionId_eventId_userId: {
             institutionId,
@@ -640,18 +677,30 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
           ...(entry.confirmParticipation && entry.attendanceStatus === 'PRESENT'
             ? { confirmedAt: new Date(), confirmedByUserId: principal.userId }
             : {}),
+          ...(entry.attendanceStatus === 'ABSENT'
+            ? { syncedAchievementId: null, syncedContributionId: null }
+            : {}),
         },
       })
 
-      if (entry.confirmParticipation && entry.attendanceStatus === 'PRESENT') {
+      if (entry.attendanceStatus === 'ABSENT') {
+        await tx.achievement.deleteMany({
+          where: { institutionId, sourceEventId: data.eventId, studentProfile: { userId: entry.userId } },
+        })
+        await tx.facultyContribution.deleteMany({
+          where: { institutionId, sourceEventId: data.eventId, facultyProfile: { userId: entry.userId } },
+        })
+      }
+
+      if (entry.confirmParticipation && entry.attendanceStatus === 'PRESENT' && updatedPart.registrationStatus === 'CONFIRMED') {
         toSync.push(entry.userId)
       }
     }
-  })
 
-  if (toSync.length > 0) {
-    await confirmAndSyncEventParticipations(principal, data.eventId, toSync)
-  }
+    if (toSync.length > 0) {
+      await syncEventParticipationsInTx(tx, principal, lockedEvent, toSync)
+    }
+  })
 }
 
 /**
@@ -660,6 +709,215 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
  * and FacultyContribution records linked via sourceEventId.
  * Running this multiple times for the same event/user NEVER creates duplicate profile records.
  */
+async function syncEventParticipationsInTx(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  principal: AuthenticatedPrincipal,
+  event: {
+    id: string
+    institutionId: string
+    title: string
+    description: string | null
+    type: string
+    categoryCode: string | null
+    subcategory: string | null
+    level: string
+    status: string
+    startsAt: Date
+    endsAt: Date
+    certificateTemplateEnabled: boolean
+    institution: { name: string }
+    department: { name: string; code: string }
+  },
+  targetUserIds?: string[],
+): Promise<{ syncedStudents: number; syncedFaculty: number }> {
+  const { institutionId } = principal
+  if (event.status !== 'COMPLETED') {
+    throw new Error('Event must be marked COMPLETED before syncing participations to profiles.')
+  }
+
+  const participations = await tx.eventParticipation.findMany({
+    where: {
+      institutionId,
+      eventId: event.id,
+      ...(targetUserIds?.length ? { userId: { in: targetUserIds } } : {}),
+      registrationStatus: 'CONFIRMED',
+      attendanceStatus: { in: ['PRESENT', 'ATTENDED'] },
+    },
+    include: {
+      user: {
+        select: {
+          id: true,
+          student: { select: { id: true } },
+          faculty: { select: { id: true } },
+        },
+      },
+    },
+  })
+
+  const organizerName = `${event.institution.name} (${event.department.code})`
+  const eventYear = new Date(event.startsAt).getFullYear()
+  const achCategory = mapCategoryToAchievementCategory(event.categoryCode, event.type)
+  let syncedStudents = 0
+  let syncedFaculty = 0
+
+  for (const part of participations) {
+    const certRef =
+      part.certificateRef ??
+      (event.certificateTemplateEnabled ? generateCertificateRef(event.id, part.userId, eventYear) : null)
+
+    let syncedAchievementId = part.syncedAchievementId
+    let syncedContributionId = part.syncedContributionId
+
+    if (part.user.student) {
+      const achStatus = part.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION'
+      const existingAch = await tx.achievement.findUnique({
+        where: {
+          institutionId_studentProfileId_sourceEventId: {
+            institutionId,
+            studentProfileId: part.user.student.id,
+            sourceEventId: event.id,
+          },
+        },
+        select: { verificationStatus: true },
+      })
+      const preserveRejected = existingAch?.verificationStatus === 'REJECTED'
+
+      const achievement = await tx.achievement.upsert({
+        where: {
+          institutionId_studentProfileId_sourceEventId: {
+            institutionId,
+            studentProfileId: part.user.student.id,
+            sourceEventId: event.id,
+          },
+        },
+        create: {
+          institutionId,
+          studentProfileId: part.user.student.id,
+          sourceEventId: event.id,
+          title: event.title,
+          category: achCategory,
+          categoryCode: event.categoryCode ?? event.type,
+          subcategory: event.subcategory ?? null,
+          status: achStatus,
+          participationLevel: event.level,
+          teamType: part.teamName ? 'TEAM' : 'INDIVIDUAL',
+          teamName: part.teamName ?? null,
+          result: part.position ?? (part.role === 'WINNER' ? 'Winner' : part.role === 'ORGANIZER' ? 'Organizer' : 'Participated'),
+          organizer: organizerName,
+          role: part.role,
+          documentUrls: part.certificateUrl ? [part.certificateUrl] : [],
+          verificationStatus: 'VERIFIED',
+          verifiedByUserId: principal.userId,
+          verifiedAt: new Date(),
+          awardedAt: event.endsAt,
+          description: event.description ?? null,
+        },
+        update: {
+          title: event.title,
+          category: achCategory,
+          categoryCode: event.categoryCode ?? event.type,
+          subcategory: event.subcategory ?? null,
+          status: achStatus,
+          participationLevel: event.level,
+          teamType: part.teamName ? 'TEAM' : 'INDIVIDUAL',
+          teamName: part.teamName ?? null,
+          result: part.position ?? (part.role === 'WINNER' ? 'Winner' : part.role === 'ORGANIZER' ? 'Organizer' : 'Participated'),
+          organizer: organizerName,
+          role: part.role,
+          ...(part.certificateUrl ? { documentUrls: [part.certificateUrl] } : {}),
+          ...(preserveRejected
+            ? {}
+            : { verificationStatus: 'VERIFIED', verifiedByUserId: principal.userId, verifiedAt: new Date() }),
+          awardedAt: event.endsAt,
+        },
+      })
+      syncedAchievementId = achievement.id
+      syncedStudents++
+    }
+
+    if (part.user.faculty) {
+      const contributionType =
+        part.role === 'ORGANIZER'
+          ? 'EVENT_ORGANIZATION'
+          : part.role === 'WINNER'
+            ? 'EVENT_RECOGNITION'
+            : 'EVENT_PARTICIPATION'
+      const existingContrib = await tx.facultyContribution.findUnique({
+        where: {
+          institutionId_facultyProfileId_sourceEventId: {
+            institutionId,
+            facultyProfileId: part.user.faculty.id,
+            sourceEventId: event.id,
+          },
+        },
+        select: { verificationStatus: true },
+      })
+      const preserveRejectedContrib = existingContrib?.verificationStatus === 'REJECTED'
+
+      const contribution = await tx.facultyContribution.upsert({
+        where: {
+          institutionId_facultyProfileId_sourceEventId: {
+            institutionId,
+            facultyProfileId: part.user.faculty.id,
+            sourceEventId: event.id,
+          },
+        },
+        create: {
+          institutionId,
+          facultyProfileId: part.user.faculty.id,
+          sourceEventId: event.id,
+          contributionType,
+          title: event.title,
+          organizationOrBody: organizerName,
+          role: part.position ? `${part.role} (${part.position})` : part.role,
+          startDate: event.startsAt,
+          endDate: event.endsAt,
+          description: event.description ?? null,
+          documentUrl: part.certificateUrl ?? null,
+          verificationStatus: 'VERIFIED',
+          verifiedByUserId: principal.userId,
+          verifiedAt: new Date(),
+        },
+        update: {
+          contributionType,
+          title: event.title,
+          organizationOrBody: organizerName,
+          role: part.position ? `${part.role} (${part.position})` : part.role,
+          startDate: event.startsAt,
+          endDate: event.endsAt,
+          ...(part.certificateUrl ? { documentUrl: part.certificateUrl } : {}),
+          ...(preserveRejectedContrib
+            ? {}
+            : { verificationStatus: 'VERIFIED', verifiedByUserId: principal.userId, verifiedAt: new Date() }),
+        },
+      })
+      syncedContributionId = contribution.id
+      syncedFaculty++
+    }
+
+    await tx.eventParticipation.update({
+      where: {
+        institutionId_eventId_userId: {
+          institutionId,
+          eventId: event.id,
+          userId: part.userId,
+        },
+      },
+      data: {
+        registrationStatus: 'CONFIRMED',
+        attendanceStatus: part.attendanceStatus === 'ABSENT' ? 'ABSENT' : 'PRESENT',
+        confirmedAt: part.confirmedAt ?? new Date(),
+        confirmedByUserId: part.confirmedByUserId ?? principal.userId,
+        certificateRef: certRef,
+        syncedAchievementId,
+        syncedContributionId,
+      },
+    })
+  }
+
+  return { syncedStudents, syncedFaculty }
+}
+
 export async function confirmAndSyncEventParticipations(
   principal: AuthenticatedPrincipal,
   eventId: string,
@@ -682,165 +940,7 @@ export async function confirmAndSyncEventParticipations(
   const allowedDepts = await resolveDepartmentScope(principal)
   assertDepartmentAccess(allowedDepts, event.departmentId)
 
-  const participations = await prisma.eventParticipation.findMany({
-    where: {
-      institutionId,
-      eventId,
-      ...(targetUserIds?.length ? { userId: { in: targetUserIds } } : {}),
-      registrationStatus: 'CONFIRMED',
-      attendanceStatus: { in: ['PRESENT', 'ATTENDED'] },
-    },
-    include: {
-      user: {
-        select: {
-          id: true,
-          student: { select: { id: true } },
-          faculty: { select: { id: true } },
-        },
-      },
-    },
-  })
-
-  const organizerName = `${event.institution.name} (${event.department.code})`
-  const eventYear = new Date(event.startsAt).getFullYear()
-  const achCategory = mapCategoryToAchievementCategory(event.categoryCode, event.type)
-  let syncedStudents = 0
-  let syncedFaculty = 0
-
-  await prisma.$transaction(async (tx) => {
-    for (const part of participations) {
-      const certRef =
-        part.certificateRef ??
-        (event.certificateTemplateEnabled ? generateCertificateRef(event.id, part.userId, eventYear) : null)
-
-      let syncedAchievementId = part.syncedAchievementId
-      let syncedContributionId = part.syncedContributionId
-
-      if (part.user.student) {
-        const achStatus = part.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION'
-        const achievement = await tx.achievement.upsert({
-          where: {
-            institutionId_studentProfileId_sourceEventId: {
-              institutionId,
-              studentProfileId: part.user.student.id,
-              sourceEventId: event.id,
-            },
-          },
-          create: {
-            institutionId,
-            studentProfileId: part.user.student.id,
-            sourceEventId: event.id,
-            title: event.title,
-            category: achCategory,
-            categoryCode: event.categoryCode ?? event.type,
-            subcategory: event.subcategory ?? null,
-            status: achStatus,
-            participationLevel: event.level,
-            teamType: part.teamName ? 'TEAM' : 'INDIVIDUAL',
-            teamName: part.teamName ?? null,
-            result: part.position ?? (part.role === 'WINNER' ? 'Winner' : part.role === 'ORGANIZER' ? 'Organizer' : 'Participated'),
-            organizer: organizerName,
-            role: part.role,
-            documentUrls: part.certificateUrl ? [part.certificateUrl] : [],
-            verificationStatus: 'VERIFIED',
-            verifiedByUserId: principal.userId,
-            verifiedAt: new Date(),
-            awardedAt: event.endsAt,
-            description: event.description ?? null,
-          },
-          update: {
-            title: event.title,
-            category: achCategory,
-            categoryCode: event.categoryCode ?? event.type,
-            subcategory: event.subcategory ?? null,
-            status: achStatus,
-            participationLevel: event.level,
-            teamType: part.teamName ? 'TEAM' : 'INDIVIDUAL',
-            teamName: part.teamName ?? null,
-            result: part.position ?? (part.role === 'WINNER' ? 'Winner' : part.role === 'ORGANIZER' ? 'Organizer' : 'Participated'),
-            organizer: organizerName,
-            role: part.role,
-            ...(part.certificateUrl ? { documentUrls: [part.certificateUrl] } : {}),
-            verificationStatus: 'VERIFIED',
-            verifiedByUserId: principal.userId,
-            verifiedAt: new Date(),
-            awardedAt: event.endsAt,
-          },
-        })
-        syncedAchievementId = achievement.id
-        syncedStudents++
-      }
-
-      if (part.user.faculty) {
-        const contributionType =
-          part.role === 'ORGANIZER'
-            ? 'EVENT_ORGANIZATION'
-            : part.role === 'WINNER'
-              ? 'EVENT_RECOGNITION'
-              : 'EVENT_PARTICIPATION'
-        const contribution = await tx.facultyContribution.upsert({
-          where: {
-            institutionId_facultyProfileId_sourceEventId: {
-              institutionId,
-              facultyProfileId: part.user.faculty.id,
-              sourceEventId: event.id,
-            },
-          },
-          create: {
-            institutionId,
-            facultyProfileId: part.user.faculty.id,
-            sourceEventId: event.id,
-            contributionType,
-            title: event.title,
-            organizationOrBody: organizerName,
-            role: part.position ? `${part.role} (${part.position})` : part.role,
-            startDate: event.startsAt,
-            endDate: event.endsAt,
-            description: event.description ?? null,
-            documentUrl: part.certificateUrl ?? null,
-            verificationStatus: 'VERIFIED',
-            verifiedByUserId: principal.userId,
-            verifiedAt: new Date(),
-          },
-          update: {
-            contributionType,
-            title: event.title,
-            organizationOrBody: organizerName,
-            role: part.position ? `${part.role} (${part.position})` : part.role,
-            startDate: event.startsAt,
-            endDate: event.endsAt,
-            ...(part.certificateUrl ? { documentUrl: part.certificateUrl } : {}),
-            verificationStatus: 'VERIFIED',
-            verifiedByUserId: principal.userId,
-            verifiedAt: new Date(),
-          },
-        })
-        syncedContributionId = contribution.id
-        syncedFaculty++
-      }
-
-      await tx.eventParticipation.update({
-        where: {
-          institutionId_eventId_userId: {
-            institutionId,
-            eventId: event.id,
-            userId: part.userId,
-          },
-        },
-        data: {
-          registrationStatus: 'CONFIRMED',
-          attendanceStatus: part.attendanceStatus === 'ABSENT' ? 'ABSENT' : 'PRESENT',
-          confirmedAt: part.confirmedAt ?? new Date(),
-          confirmedByUserId: part.confirmedByUserId ?? principal.userId,
-          certificateRef: certRef,
-          syncedAchievementId,
-          syncedContributionId,
-        },
-      })
-    }
-  })
-
-  return { syncedStudents, syncedFaculty }
+  return prisma.$transaction((tx) => syncEventParticipationsInTx(tx, principal, event, targetUserIds))
 }
 
 export async function getEventReportsSummary(

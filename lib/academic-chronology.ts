@@ -35,7 +35,7 @@ export function getMaxCompletedSemester(student?: SemesterChronologyTarget | nul
   if (!student) return null
   const programmeMax = resolveProgrammeMaxSemesters(student)
   if (student.academicStatus === 'GRADUATED' || student.academicStatus === 'ALUMNI') {
-    return student.currentSemester != null ? Math.min(student.currentSemester, programmeMax) : programmeMax
+    return programmeMax
   }
   if (student.currentSemester == null) return programmeMax
   return Math.max(0, Math.min(student.currentSemester - 1, programmeMax))

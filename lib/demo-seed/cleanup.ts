@@ -19,37 +19,36 @@ type DbLike = PrismaClient
 
 async function runInTx<T>(prisma: DbLike, fn: (tx: DbLike) => Promise<T>): Promise<T> {
   if (typeof (prisma as unknown as { $transaction?: unknown }).$transaction === 'function') {
-    return prisma.$transaction((tx) => fn(tx as unknown as DbLike))
+    try {
+      return await prisma.$transaction((tx) => fn(tx as unknown as DbLike), {
+        isolationLevel: 'Serializable',
+      })
+    } catch (err) {
+      // Fallback for drivers/mocks that accept $transaction(fn) without options
+      if (err instanceof TypeError) {
+        return prisma.$transaction((tx) => fn(tx as unknown as DbLike))
+      }
+      throw err
+    }
   }
   return fn(prisma)
 }
 
-async function safeFindMany<T>(fn: () => Promise<T[]>): Promise<T[]> {
-  try {
-    const res = await fn()
-    return Array.isArray(res) ? res : []
-  } catch {
-    return []
-  }
-}
-
-async function safeCount(fn: () => Promise<number>): Promise<number> {
-  try {
-    const res = await fn()
-    return typeof res === 'number' ? res : 0
-  } catch {
-    return 0
-  }
-}
-
 /**
- * AUD-11 / P0.3: Removes ONLY manifest-owned records inside a DB transaction, checking every
- * dependent model for post-seed records or modifications before deleting any manifest-owned
- * event, user, or institution. Deletes storage objects only after DB commit succeeds.
+ * R02 / AUD-11: Fail-closed, manifest-owned, cascade-safe cleanup.
+ * - Any safety-query error aborts cleanup immediately (never swallows errors).
+ * - Checks every dependent Student/Faculty/User/Event/Institution model for post-seed rows or edits.
+ * - Uses immutable `baselineTimestamp ?? generatedAt` so reseeds cannot advance the ownership cutoff.
+ * - Deletes storage objects only after DB transaction commits.
  */
 export async function cleanupDypsemDemoDataset(
   prisma: PrismaClient,
-  options?: { manifestPath?: string; dryRun?: boolean; forceDisposableTenant?: boolean },
+  options?: {
+    manifestPath?: string
+    dryRun?: boolean
+    forceDisposableTenant?: boolean
+    expectedTargetFingerprint?: string
+  },
 ): Promise<CleanupPlanResult> {
   const manifest = readManifest(options?.manifestPath ?? DEFAULT_MANIFEST_PATH)
   if (!manifest && !options?.forceDisposableTenant) {
@@ -69,6 +68,14 @@ export async function cleanupDypsemDemoDataset(
     }
   }
 
+  if (
+    options?.expectedTargetFingerprint &&
+    manifest.targetFingerprint &&
+    manifest.targetFingerprint !== options.expectedTargetFingerprint
+  ) {
+    throw new Error('Cleanup aborted: manifest targetFingerprint does not match connected target database.')
+  }
+
   const instIds = manifest.ids.institutionIds ?? []
   const manifestUserIds = manifest.ids.userIds ?? []
   const manifestEventIds = manifest.ids.eventIds ?? []
@@ -78,27 +85,26 @@ export async function cleanupDypsemDemoDataset(
   const manifestInspectionIds = manifest.ids.inspectionIds ?? []
   const manifestDataReqIds = manifest.ids.dataRequestIds ?? []
 
-  const manifestCutoff = manifest.generatedAt ? new Date(manifest.generatedAt) : null
-  const validCutoff = manifestCutoff && !Number.isNaN(manifestCutoff.getTime()) ? manifestCutoff : null
+  const baselineIso = manifest.baselineTimestamp ?? manifest.generatedAt
+  const manifestCutoff = baselineIso ? new Date(baselineIso) : null
+  if (!manifestCutoff || Number.isNaN(manifestCutoff.getTime())) {
+    throw new Error('Cleanup aborted: manifest is missing a valid baselineTimestamp/generatedAt.')
+  }
 
   const computePlan = async (db: DbLike) => {
     const protectedEventIds = new Set<string>()
     const protectedUserIds = new Set<string>()
 
-    if (validCutoff && manifestEventIds.length > 0) {
+    if (manifestEventIds.length > 0) {
       const [postEventParts, modifiedEvents] = await Promise.all([
-        safeFindMany(() =>
-          db.eventParticipation.findMany({
-            where: { institutionId: { in: instIds }, eventId: { in: manifestEventIds }, createdAt: { gt: validCutoff } },
-            select: { eventId: true, userId: true },
-          }),
-        ),
-        safeFindMany(() =>
-          db.event.findMany({
-            where: { institutionId: { in: instIds }, id: { in: manifestEventIds }, updatedAt: { gt: validCutoff } },
-            select: { id: true },
-          }),
-        ),
+        db.eventParticipation.findMany({
+          where: { institutionId: { in: instIds }, eventId: { in: manifestEventIds }, createdAt: { gt: manifestCutoff } },
+          select: { eventId: true, userId: true },
+        }),
+        db.event.findMany({
+          where: { institutionId: { in: instIds }, id: { in: manifestEventIds }, updatedAt: { gt: manifestCutoff } },
+          select: { id: true },
+        }),
       ])
       for (const p of postEventParts) {
         protectedEventIds.add(p.eventId)
@@ -113,241 +119,220 @@ export async function cleanupDypsemDemoDataset(
         postImports,
         postExports,
         postSnapshots,
+        postSavedReports,
         postInspections,
         postVerificationLogs,
         postAssignments,
+        modifiedUsers,
+        modifiedStuProfiles,
+        modifiedFacProfiles,
+        postAchievements,
+        postStuCerts,
+        postStuEdu,
+        postStuSem,
+        postStuSkills,
+        postStuProjects,
+        postStuPapers,
+        postStuPatents,
+        postStuInternships,
+        postStuPlacements,
+        postStuOutcomes,
+        postFacEdu,
+        postFacExp,
+        postFacLoad,
+        postFacPapers,
+        postFacFdps,
+        postFacCerts,
+        postFacPatents,
+        postFacGrants,
+        postFacConsultancies,
+        postFacContributions,
       ] = await Promise.all([
-        safeFindMany(() =>
-          db.document.findMany({
-            where: {
-              institutionId: { in: instIds },
-              ownerUserId: { in: manifestUserIds },
-              ...(manifestDocIds.length > 0 ? { id: { notIn: manifestDocIds } } : {}),
-            },
-            select: { ownerUserId: true },
-          }),
-        ),
-        safeFindMany(() =>
-          db.importJob.findMany({
-            where: {
-              institutionId: { in: instIds },
-              requestedByUserId: { in: manifestUserIds },
-              ...(manifestImportIds.length > 0 ? { id: { notIn: manifestImportIds } } : {}),
-            },
-            select: { requestedByUserId: true },
-          }),
-        ),
-        safeFindMany(() =>
-          db.exportJob.findMany({
-            where: {
-              institutionId: { in: instIds },
-              requestedByUserId: { in: manifestUserIds },
-              ...(manifestExportIds.length > 0 ? { id: { notIn: manifestExportIds } } : {}),
-            },
-            select: { requestedByUserId: true },
-          }),
-        ),
-        validCutoff
-          ? safeFindMany(() =>
-              db.reportSnapshot.findMany({
-                where: { institutionId: { in: instIds }, createdByUserId: { in: manifestUserIds }, createdAt: { gt: validCutoff } },
-                select: { createdByUserId: true },
-              }),
-            )
-          : Promise.resolve([]),
-        safeFindMany(() =>
-          db.inspectionCollection.findMany({
-            where: {
-              institutionId: { in: instIds },
-              createdByUserId: { in: manifestUserIds },
-              ...(manifestInspectionIds.length > 0 ? { id: { notIn: manifestInspectionIds } } : {}),
-            },
-            select: { createdByUserId: true },
-          }),
-        ),
-        validCutoff
-          ? safeFindMany(() =>
-              db.verificationAuditLog.findMany({
-                where: { institutionId: { in: instIds }, actorUserId: { in: manifestUserIds }, createdAt: { gt: validCutoff } },
-                select: { actorUserId: true },
-              }),
-            )
-          : Promise.resolve([]),
-        validCutoff
-          ? safeFindMany(() =>
-              db.verificationAssignment.findMany({
-                where: { institutionId: { in: instIds }, assignedToUserId: { in: manifestUserIds }, updatedAt: { gt: validCutoff } },
-                select: { assignedToUserId: true },
-              }),
-            )
-          : Promise.resolve([]),
+        db.document.findMany({
+          where: {
+            institutionId: { in: instIds },
+            ownerUserId: { in: manifestUserIds },
+            ...(manifestDocIds.length > 0 ? { id: { notIn: manifestDocIds } } : {}),
+          },
+          select: { ownerUserId: true },
+        }),
+        db.importJob.findMany({
+          where: {
+            institutionId: { in: instIds },
+            requestedByUserId: { in: manifestUserIds },
+            ...(manifestImportIds.length > 0 ? { id: { notIn: manifestImportIds } } : {}),
+          },
+          select: { requestedByUserId: true },
+        }),
+        db.exportJob.findMany({
+          where: {
+            institutionId: { in: instIds },
+            requestedByUserId: { in: manifestUserIds },
+            ...(manifestExportIds.length > 0 ? { id: { notIn: manifestExportIds } } : {}),
+          },
+          select: { requestedByUserId: true },
+        }),
+        db.reportSnapshot.findMany({
+          where: { institutionId: { in: instIds }, createdByUserId: { in: manifestUserIds }, createdAt: { gt: manifestCutoff } },
+          select: { createdByUserId: true },
+        }),
+        db.savedReport.findMany({
+          where: { institutionId: { in: instIds }, createdByUserId: { in: manifestUserIds }, createdAt: { gt: manifestCutoff } },
+          select: { createdByUserId: true },
+        }),
+        db.inspectionCollection.findMany({
+          where: {
+            institutionId: { in: instIds },
+            createdByUserId: { in: manifestUserIds },
+            ...(manifestInspectionIds.length > 0 ? { id: { notIn: manifestInspectionIds } } : {}),
+          },
+          select: { createdByUserId: true },
+        }),
+        db.verificationAuditLog.findMany({
+          where: { institutionId: { in: instIds }, actorUserId: { in: manifestUserIds }, createdAt: { gt: manifestCutoff } },
+          select: { actorUserId: true },
+        }),
+        db.verificationAssignment.findMany({
+          where: { institutionId: { in: instIds }, assignedToUserId: { in: manifestUserIds }, updatedAt: { gt: manifestCutoff } },
+          select: { assignedToUserId: true },
+        }),
+        db.user.findMany({
+          where: { institutionId: { in: instIds }, id: { in: manifestUserIds }, updatedAt: { gt: manifestCutoff } },
+          select: { id: true },
+        }),
+        db.studentProfile.findMany({
+          where: { institutionId: { in: instIds }, userId: { in: manifestUserIds }, updatedAt: { gt: manifestCutoff } },
+          select: { userId: true },
+        }),
+        db.facultyProfile.findMany({
+          where: { institutionId: { in: instIds }, userId: { in: manifestUserIds }, updatedAt: { gt: manifestCutoff } },
+          select: { userId: true },
+        }),
+        db.achievement.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentCertification.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentEducation.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentSemesterRecord.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentSkill.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentProject.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentResearchPaper.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentPatent.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentInternship.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentPlacementOffer.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.studentGraduateOutcome.findMany({
+          where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, updatedAt: { gt: manifestCutoff } },
+          select: { studentProfile: { select: { userId: true } } },
+        }),
+        db.facultyEducation.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyExperience.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyTeachingLoad.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyResearchPaper.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyDevelopmentProgram.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyCertification.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyPatent.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyResearchGrant.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyConsultancy.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
+        db.facultyContribution.findMany({
+          where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: manifestCutoff } },
+          select: { facultyProfile: { select: { userId: true } } },
+        }),
       ])
 
       for (const d of postDocs) protectedUserIds.add(d.ownerUserId)
       for (const j of postImports) protectedUserIds.add(j.requestedByUserId)
       for (const j of postExports) protectedUserIds.add(j.requestedByUserId)
       for (const s of postSnapshots) protectedUserIds.add(s.createdByUserId)
+      for (const sr of postSavedReports) protectedUserIds.add(sr.createdByUserId)
       for (const i of postInspections) protectedUserIds.add(i.createdByUserId)
       for (const l of postVerificationLogs) protectedUserIds.add(l.actorUserId)
       for (const a of postAssignments) protectedUserIds.add(a.assignedToUserId)
-
-      if (validCutoff) {
-        const [
-          modifiedUsers,
-          postAchievements,
-          postStuCerts,
-          postStuEdu,
-          postStuSem,
-          postStuSkills,
-          postStuProjects,
-          postStuPapers,
-          postStuPatents,
-          postStuInternships,
-          postStuPlacements,
-          postFacPapers,
-          postFacFdps,
-          postFacCerts,
-          postFacPatents,
-          postFacGrants,
-          postFacConsultancies,
-          postFacContributions,
-        ] = await Promise.all([
-          safeFindMany(() =>
-            db.user.findMany({
-              where: { institutionId: { in: instIds }, id: { in: manifestUserIds }, updatedAt: { gt: validCutoff } },
-              select: { id: true },
-            }),
-          ),
-          safeFindMany(() =>
-            db.achievement.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentCertification.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentEducation.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentSemesterRecord.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentSkill.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentProject.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentResearchPaper.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentPatent.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentInternship.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.studentPlacementOffer.findMany({
-              where: { institutionId: { in: instIds }, studentProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { studentProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyResearchPaper.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyDevelopmentProgram.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyCertification.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyPatent.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyResearchGrant.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyConsultancy.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-          safeFindMany(() =>
-            db.facultyContribution.findMany({
-              where: { institutionId: { in: instIds }, facultyProfile: { userId: { in: manifestUserIds } }, createdAt: { gt: validCutoff } },
-              select: { facultyProfile: { select: { userId: true } } },
-            }),
-          ),
-        ])
-
-        for (const u of modifiedUsers) protectedUserIds.add(u.id)
-        for (const r of [
-          ...postAchievements,
-          ...postStuCerts,
-          ...postStuEdu,
-          ...postStuSem,
-          ...postStuSkills,
-          ...postStuProjects,
-          ...postStuPapers,
-          ...postStuPatents,
-          ...postStuInternships,
-          ...postStuPlacements,
-        ]) {
-          if (r?.studentProfile?.userId) protectedUserIds.add(r.studentProfile.userId)
-        }
-        for (const r of [
-          ...postFacPapers,
-          ...postFacFdps,
-          ...postFacCerts,
-          ...postFacPatents,
-          ...postFacGrants,
-          ...postFacConsultancies,
-          ...postFacContributions,
-        ]) {
-          if (r?.facultyProfile?.userId) protectedUserIds.add(r.facultyProfile.userId)
-        }
+      for (const u of modifiedUsers) protectedUserIds.add(u.id)
+      for (const sp of modifiedStuProfiles) protectedUserIds.add(sp.userId)
+      for (const fp of modifiedFacProfiles) protectedUserIds.add(fp.userId)
+      for (const r of [
+        ...postAchievements,
+        ...postStuCerts,
+        ...postStuEdu,
+        ...postStuSem,
+        ...postStuSkills,
+        ...postStuProjects,
+        ...postStuPapers,
+        ...postStuPatents,
+        ...postStuInternships,
+        ...postStuPlacements,
+        ...postStuOutcomes,
+      ]) {
+        if (r?.studentProfile?.userId) protectedUserIds.add(r.studentProfile.userId)
+      }
+      for (const r of [
+        ...postFacEdu,
+        ...postFacExp,
+        ...postFacLoad,
+        ...postFacPapers,
+        ...postFacFdps,
+        ...postFacCerts,
+        ...postFacPatents,
+        ...postFacGrants,
+        ...postFacConsultancies,
+        ...postFacContributions,
+      ]) {
+        if (r?.facultyProfile?.userId) protectedUserIds.add(r.facultyProfile.userId)
       }
     }
 
@@ -377,17 +362,15 @@ export async function cleanupDypsemDemoDataset(
   let docPathnamesToDelete: string[] = []
   const dbOutcome = await runInTx(prisma, async (tx) => {
     const plan = await computePlan(tx)
-    if (manifestDocIds.length > 0) {
-      const docs = await safeFindMany(() =>
-        tx.document.findMany({
-          where: {
-            institutionId: { in: instIds },
-            id: { in: manifestDocIds },
-            ...(plan.deletableUserIds.length > 0 ? { ownerUserId: { in: plan.deletableUserIds } } : { id: { in: [] } }),
-          },
-          select: { id: true, pathname: true },
-        }),
-      )
+    if (manifestDocIds.length > 0 && plan.deletableUserIds.length > 0) {
+      const docs = await tx.document.findMany({
+        where: {
+          institutionId: { in: instIds },
+          id: { in: manifestDocIds },
+          ownerUserId: { in: plan.deletableUserIds },
+        },
+        select: { id: true, pathname: true },
+      })
       docPathnamesToDelete = docs.map((d) => d.pathname)
       if (docs.length > 0) {
         await tx.document.deleteMany({
@@ -437,15 +420,16 @@ export async function cleanupDypsemDemoDataset(
     for (const id of instIds) {
       const existing = await tx.institution.findUnique({ where: { id }, select: { id: true, slug: true } })
       if (existing && existing.slug.endsWith('-demo')) {
-        const [remUsers, remEvents, remDocs, remImports, remExports, remSnapshots] = await Promise.all([
-          safeCount(() => tx.user.count({ where: { institutionId: id } })),
-          safeCount(() => tx.event.count({ where: { institutionId: id } })),
-          safeCount(() => tx.document.count({ where: { institutionId: id } })),
-          safeCount(() => tx.importJob.count({ where: { institutionId: id } })),
-          safeCount(() => tx.exportJob.count({ where: { institutionId: id } })),
-          safeCount(() => tx.reportSnapshot.count({ where: { institutionId: id } })),
+        const [remUsers, remEvents, remDocs, remImports, remExports, remSnapshots, remSaved] = await Promise.all([
+          tx.user.count({ where: { institutionId: id } }),
+          tx.event.count({ where: { institutionId: id } }),
+          tx.document.count({ where: { institutionId: id } }),
+          tx.importJob.count({ where: { institutionId: id } }),
+          tx.exportJob.count({ where: { institutionId: id } }),
+          tx.reportSnapshot.count({ where: { institutionId: id } }),
+          tx.savedReport.count({ where: { institutionId: id } }),
         ])
-        if (remUsers + remEvents + remDocs + remImports + remExports + remSnapshots === 0) {
+        if (remUsers + remEvents + remDocs + remImports + remExports + remSnapshots + remSaved === 0) {
           await tx.institution.delete({ where: { id } })
           removedInstitutions++
         }
@@ -461,7 +445,7 @@ export async function cleanupDypsemDemoDataset(
     }
   })
 
-  // Delete storage objects ONLY after safe DB transaction commits
+  // Delete storage objects ONLY after DB transaction commits
   let removedLocalFiles = 0
   const blobToken = resolveBlobReadWriteToken()
   for (const pathname of docPathnamesToDelete) {

@@ -96,6 +96,7 @@ export async function generateInspectionZipPackage(
 
   const entries: ZipEntryInput[] = []
   const reportSummaries: Array<{ reportType: string; rows: number; countingUnit: string }> = []
+  const failedReports: Array<{ reportType: string; reason: string }> = []
 
   const reportTypes = (collection.reportIds.length
     ? collection.reportIds
@@ -120,35 +121,38 @@ export async function generateInspectionZipPackage(
         rows: result.totalRows ?? result.rows.length,
         countingUnit: result.countingUnit ?? result.subtitle,
       })
-    } catch {
-      // Skip unsupported report ids
+    } catch (err) {
+      failedReports.push({
+        reportType: rt,
+        reason: err instanceof Error ? err.message : 'Report generation failed',
+      })
     }
   }
 
-  const docs = await prisma.document.findMany({
+  // R12: Use strict intersection of principal's allowedDepts and collection.departmentIds
+  const effectiveDeptIds =
+    allowedDepts !== null && collection.departmentIds.length > 0
+      ? allowedDepts.filter((id) => collection.departmentIds.includes(id))
+      : allowedDepts !== null
+        ? allowedDepts
+        : collection.departmentIds.length > 0
+          ? collection.departmentIds
+          : null
+
+  const candidateDocs = await prisma.document.findMany({
     where: {
       institutionId,
-      scanStatus: 'CLEAN',
       ...(collection.documentIds.length ? { id: { in: collection.documentIds } } : {}),
-      ...(allowedDepts
+      ...(effectiveDeptIds !== null
         ? {
             owner: {
               OR: [
-                { student: { departmentId: { in: allowedDepts } } },
-                { faculty: { departmentId: { in: allowedDepts } } },
+                { student: { departmentId: { in: effectiveDeptIds } } },
+                { faculty: { departmentId: { in: effectiveDeptIds } } },
               ],
             },
           }
-        : collection.departmentIds.length > 0
-          ? {
-              owner: {
-                OR: [
-                  { student: { departmentId: { in: collection.departmentIds } } },
-                  { faculty: { departmentId: { in: collection.departmentIds } } },
-                ],
-              },
-            }
-          : {}),
+        : {}),
     },
     include: {
       owner: {
@@ -160,10 +164,10 @@ export async function generateInspectionZipPackage(
         },
       },
     },
-    take: collection.documentIds.length ? undefined : 100,
     orderBy: { createdAt: 'desc' },
   })
 
+  const omittedDocuments: Array<{ id: string; originalFilename: string; reason: string }> = []
   const evidenceManifestEntries: Array<{
     id: string
     originalFilename: string
@@ -178,7 +182,7 @@ export async function generateInspectionZipPackage(
     note?: string
   }> = []
 
-  for (const d of docs) {
+  for (const d of candidateDocs) {
     const deptCode = sanitizeSegment(d.owner.student?.department?.code ?? d.owner.faculty?.department?.code ?? 'INSTITUTION')
     const entityFolder = sanitizeSegment(d.entityType ?? 'GENERAL')
     const ownerSlug = sanitizeSegment(`${d.owner.firstName}_${d.owner.lastName}`)
@@ -190,6 +194,7 @@ export async function generateInspectionZipPackage(
 
     if (!isDocumentDownloadAllowed(d.scanStatus, true)) {
       note = `Excluded: document scan status (${d.scanStatus}) is not CLEAN`
+      omittedDocuments.push({ id: d.id, originalFilename: d.originalFilename, reason: note })
     } else {
       try {
         const token = resolveBlobReadWriteToken()
@@ -205,10 +210,12 @@ export async function generateInspectionZipPackage(
             includedBinary = true
           } else {
             note = 'Private blob not found in storage'
+            omittedDocuments.push({ id: d.id, originalFilename: d.originalFilename, reason: note })
           }
         }
       } catch (err) {
         note = err instanceof Error ? err.message : 'Storage retrieval unavailable'
+        omittedDocuments.push({ id: d.id, originalFilename: d.originalFilename, reason: note })
       }
     }
 
@@ -239,7 +246,10 @@ export async function generateInspectionZipPackage(
     disclaimer:
       'Attainly generates structured evidence packages and verified institutional reports. It does not calculate official accreditation grades or certify compliance.',
     generatedAt,
+    complete: failedReports.length === 0 && omittedDocuments.length === 0,
     reports: reportSummaries,
+    failedReports,
+    omittedDocuments,
     evidenceDocuments: evidenceManifestEntries,
   }
 

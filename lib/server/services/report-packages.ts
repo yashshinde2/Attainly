@@ -6,6 +6,7 @@ import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { isDocumentDownloadAllowed } from './malware-scanner'
 import { getInstitutionConfigOrDefault } from './institution-config'
 import { runStudioReport } from './report-studio'
+import { formatInstitutionIsoDate, parseIstDateBound } from '@/lib/date-time'
 import {
   isReportPackageKey,
   REPORT_PACKAGES,
@@ -137,6 +138,16 @@ export async function generateReportPackage(
     if (periodTo && t > periodTo.getTime()) return false
     return true
   }
+  const istFrom = input.dateFrom ? parseIstDateBound(input.dateFrom, false) : periodFrom
+  const istTo = input.dateTo ? parseIstDateBound(input.dateTo, true) : periodTo
+  const inIstPeriod = (date: Date | null | undefined): boolean => {
+    if (!istFrom && !istTo) return true
+    if (!date) return false
+    const t = date.getTime()
+    if (istFrom && t < istFrom.getTime()) return false
+    if (istTo && t > istTo.getTime()) return false
+    return true
+  }
 
   const verificationScope = includeUnverified
     ? 'Includes verified, pending, and rejected (provisional) records'
@@ -188,7 +199,7 @@ export async function generateReportPackage(
         id: 'academics',
         title: 'Semester Academic Performance',
         countingUnit: '1 row per semester record',
-        verificationScope: 'Institutional academic records',
+        verificationScope: 'Lifetime Institutional Record',
         excludedMissingDateCount: 0,
         summaryMetrics: [{ label: 'Semesters Recorded', value: student.semesterRecords.length }],
         columns: [
@@ -330,16 +341,22 @@ export async function generateReportPackage(
     }
 
     if (selectedIds.has('events')) {
-      const parts = await prisma.eventParticipation.findMany({
-        where: { institutionId, userId: student.userId, attendanceStatus: 'CONFIRMED' },
+      const rawParts = await prisma.eventParticipation.findMany({
+        where: {
+          institutionId,
+          userId: student.userId,
+          registrationStatus: 'CONFIRMED',
+          attendanceStatus: { in: ['PRESENT', 'ATTENDED'] },
+        },
         include: { event: { select: { title: true, startsAt: true, categoryCode: true } } },
         orderBy: { createdAt: 'desc' },
       })
+      const parts = rawParts.filter((p) => inIstPeriod(p.event.startsAt))
       sections.push({
         id: 'events',
         title: 'Confirmed Event Participations',
         countingUnit: '1 row per confirmed event participation',
-        verificationScope: 'Confirmed attendance only',
+        verificationScope: 'Confirmed registration + present/attended',
         excludedMissingDateCount: 0,
         summaryMetrics: [{ label: 'Events Attended', value: parts.length }],
         columns: [
@@ -350,7 +367,7 @@ export async function generateReportPackage(
         rows: parts.map((p) => ({
           event: p.event.title,
           role: p.role,
-          date: p.event.startsAt.toISOString().slice(0, 10),
+          date: formatInstitutionIsoDate(p.event.startsAt),
         })),
         totalRows: parts.length,
       })
@@ -438,7 +455,7 @@ export async function generateReportPackage(
         id: 'workload',
         title: 'Teaching Workload',
         countingUnit: '1 row per subject assignment',
-        verificationScope: 'Institutional workload records',
+        verificationScope: 'Lifetime Institutional Record',
         excludedMissingDateCount: 0,
         summaryMetrics: [{ label: 'Courses Taught', value: faculty.teachingLoads.length }],
         columns: [
@@ -608,12 +625,12 @@ export async function generateReportPackage(
   for (const s of sections) {
     if (s.totalRows > s.rows.length) {
       truncationWarnings.push(
-        `${s.title}: showing ${s.rows.length} of ${s.totalRows} matched rows (section query limit).`,
+        `${s.title}: showing ${s.rows.length} of ${s.totalRows} matched rows (section export cap).`,
       )
     }
     if (s.rows.length > 50) {
       truncationWarnings.push(
-        `${s.title}: Summarized PDF caps tables at 50 rows (full ${s.totalRows}-row dataset available in XLSX).`,
+        `${s.title}: Summarized PDF caps tables at 50 rows; XLSX includes ${s.rows.length} of ${s.totalRows} matched rows.`,
       )
     }
   }

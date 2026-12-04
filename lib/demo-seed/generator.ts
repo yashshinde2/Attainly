@@ -1,6 +1,8 @@
 import { createHash } from 'crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import React from 'react'
+import { Document as PdfDocument, Page as PdfPage, Text as PdfText, renderToBuffer } from '@react-pdf/renderer'
 import { hash } from 'bcryptjs'
 import { put } from '@vercel/blob'
 import type { PrismaClient } from '@/generated/prisma/client'
@@ -24,6 +26,7 @@ import {
   DEFAULT_MANIFEST_PATH,
   demoId,
   mulberry32,
+  readManifest,
   writeManifest,
   type DemoSeedManifest,
 } from './manifest'
@@ -61,19 +64,18 @@ function mapCategoryCodeToLegacy(code: string): 'TECHNICAL' | 'NON_TECHNICAL' | 
   return 'NON_TECHNICAL'
 }
 
-function buildSyntheticPdfBytes(label: string): Buffer {
-  const safeText = label.replace(/[()\\]/g, '_')
-  const content = `BT /F1 12 Tf 40 740 Td (DEMO / NOT VALID AS OFFICIAL EVIDENCE - ${safeText}) Tj ET`
-  const pdf = [
-    '%PDF-1.4',
-    '1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj',
-    '2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj',
-    '3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj',
-    `4 0 obj<< /Length ${content.length} >>stream\n${content}\nendstream endobj`,
-    '5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj',
-    'xref\n0 6\n0000000000 65535 f \ntrailer<< /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF',
-  ].join('\n')
-  return Buffer.from(pdf, 'utf8')
+async function buildSyntheticPdfBytes(label: string): Promise<Buffer> {
+  const e = React.createElement
+  const doc = e(
+    PdfDocument,
+    null,
+    e(
+      PdfPage,
+      { size: 'A4' },
+      e(PdfText, null, `DEMO / NOT VALID AS OFFICIAL EVIDENCE - ${label}`),
+    ),
+  )
+  return renderToBuffer(doc)
 }
 
 async function createRealSyntheticEvidenceFile(
@@ -81,22 +83,29 @@ async function createRealSyntheticEvidenceFile(
   label: string,
   blobToken: string | undefined,
 ): Promise<{
+  pathname: string
   sizeBytes: number
   sha256: string
   scanStatus: DocumentScanStatus
   scannedAt: Date | null
 }> {
-  const bytes = buildSyntheticPdfBytes(label)
+  const bytes = await buildSyntheticPdfBytes(label)
   const scan = scanDocumentBuffer(bytes)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
+  let storedPath = pathname
   if (blobToken) {
-    await put(pathname, bytes, { access: 'private', contentType: 'application/pdf', token: blobToken })
+    if (scan.status !== 'CLEAN') {
+      throw new Error(`Refusing to upload non-CLEAN synthetic evidence (${scan.status}) to private Blob storage.`)
+    }
+    const blob = await put(pathname, bytes, { access: 'private', contentType: 'application/pdf', token: blobToken })
+    storedPath = blob.pathname
   } else {
     const localPath = resolveLocalBlobPath(pathname)
     fs.mkdirSync(path.dirname(localPath), { recursive: true })
     fs.writeFileSync(localPath, bytes)
   }
   return {
+    pathname: storedPath,
     sizeBytes: bytes.length,
     sha256,
     scanStatus: scan.status,
@@ -107,12 +116,20 @@ async function createRealSyntheticEvidenceFile(
 export interface SeedResult {
   manifest: DemoSeedManifest
   durationMs: number
+  dryRun?: boolean
 }
 
 export async function generateDypsemDemoDataset(
   prisma: PrismaClient,
   config: DemoSeedConfig = DEFAULT_DEMO_SEED_CONFIG,
-  options?: { manifestPath?: string },
+  options?: {
+    manifestPath?: string
+    dryRun?: boolean
+    includeControlTenant?: boolean
+    targetFingerprint?: string
+    targetHost?: string
+    targetDatabase?: string
+  },
 ): Promise<SeedResult> {
   const isProd = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
   const isLiveFlag = process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
@@ -120,6 +137,15 @@ export async function generateDypsemDemoDataset(
 
   if ((isProd || isLiveFlag) && !isDemoFlag) {
     throw new Error('Demo seed generator is blocked in live/production mode unless ATTAINLY_ALLOW_DEMO_SEED=true and ATTAINLY_ALLOW_LIVE_DEMO_SEED=true.')
+  }
+
+  const manifestPath = options?.manifestPath ?? DEFAULT_MANIFEST_PATH
+  const existingManifest = readManifest(manifestPath)
+  if (existingManifest && existingManifest.institutionId !== config.institution.id) {
+    throw new Error(`Manifest collision: existing manifest belongs to ${existingManifest.institutionId}, not ${config.institution.id}.`)
+  }
+  if (existingManifest?.targetFingerprint && options?.targetFingerprint && existingManifest.targetFingerprint !== options.targetFingerprint) {
+    throw new Error('Manifest target mismatch: existing manifest is bound to a different database target.')
   }
 
   const startedAt = Date.now()
@@ -131,6 +157,51 @@ export async function generateDypsemDemoDataset(
     overrides: config.allowlistedCredentials,
     requireExternal,
   })
+  const includeControlTenant = options?.includeControlTenant ?? !(isProd || isLiveFlag)
+
+  if (options?.dryRun) {
+    const dryManifest: DemoSeedManifest = {
+      seedVersion: config.seedVersion,
+      generatedAt: new Date().toISOString(),
+      baselineTimestamp: existingManifest?.baselineTimestamp ?? existingManifest?.generatedAt ?? new Date().toISOString(),
+      ...(options.targetFingerprint ? { targetFingerprint: options.targetFingerprint } : {}),
+      ...(options.targetHost ? { targetHost: options.targetHost } : {}),
+      ...(options.targetDatabase ? { targetDatabase: options.targetDatabase } : {}),
+      referenceDate: config.referenceDate,
+      institutionId: config.institution.id,
+      controlInstitutionId: config.controlInstitution.id,
+      counts: {
+        departments: config.departments.length,
+        courses: 4,
+        academicYears: config.academicYears.length,
+        batches: config.batches.length,
+        users: 1290 + (includeControlTenant ? 2 : 0),
+        students: 1200,
+        faculty: 90,
+        events: config.eventsTarget,
+        participations: config.participationsTarget,
+        achievements: 2401,
+        documents: 0,
+        verifications: 40,
+        dataRequests: 10,
+        inspections: 2,
+        exportJobs: 1,
+        importJobs: 1,
+      },
+      ids: {
+        institutionIds: includeControlTenant ? [config.institution.id, config.controlInstitution.id] : [config.institution.id],
+        userIds: [],
+        eventIds: [],
+        documentIds: [],
+        inspectionIds: [],
+        dataRequestIds: [],
+        exportJobIds: [],
+        importJobIds: [],
+      },
+      credentials: [],
+    }
+    return { manifest: dryManifest, durationMs: 0, dryRun: true }
+  }
   const hashForAllowlisted = async (email: string): Promise<string | null> => {
     if (!allowlistedSet.has(email)) return null
     const secret = allowlistedCreds[email]
@@ -182,11 +253,10 @@ export async function generateDypsemDemoDataset(
   for (const r of CANONICAL_ROLE_DEFINITIONS) {
     const role = await prisma.role.upsert({
       where: { institutionId_key: { institutionId: instId, key: r.key } },
-      update: { name: r.name },
+      update: {},
       create: { id: demoId('role', `${instId}:${r.key}`), institutionId: instId, key: r.key, name: r.name },
     })
     roleMap.set(r.key, role.id)
-    await prisma.rolePermission.deleteMany({ where: { institutionId: instId, roleId: role.id } })
     await prisma.rolePermission.createMany({
       data: r.permissions
         .map((pk) => permMap.get(pk))
@@ -991,10 +1061,11 @@ export async function generateDypsemDemoDataset(
   await chunkInsert(auditLogs, (b) => prisma.verificationAuditLog.createMany({ data: b as never, skipDuplicates: true }))
   await chunkInsert(verificationAssignments, (b) => prisma.verificationAssignment.createMany({ data: b as never, skipDuplicates: true }))
 
-  // 10. Synthetic Safe Documents (P1.9: never insert live metadata referencing local-only files)
+  // 10. Synthetic Safe Documents (P1.9 / R13: omit live evidence unless Blob + ClamAV CLEAN are active)
   const documentIds: string[] = []
   const blobToken = resolveBlobReadWriteToken() ?? undefined
-  const allowSyntheticEvidenceWrite = !(isProd || isLiveFlag) || Boolean(blobToken)
+  const clamEnabled = process.env.ATTAINLY_ENABLE_CLAMAV === 'true'
+  const allowSyntheticEvidenceWrite = !(isProd || isLiveFlag) || (Boolean(blobToken) && clamEnabled)
   const sampleStudents = [
     ...studentsByDept.get('CSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 8),
     ...studentsByDept.get('DSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
@@ -1012,7 +1083,7 @@ export async function generateDypsemDemoDataset(
         id: docId,
         institutionId: instId,
         ownerUserId: s.userId,
-        pathname,
+        pathname: fileInfo.pathname,
         originalFilename: `DEMO_NOT_OFFICIAL_EVIDENCE_${i + 1}.pdf`,
         mimeType: 'application/pdf',
         sizeBytes: fileInfo.sizeBytes,
@@ -1145,125 +1216,129 @@ export async function generateDypsemDemoDataset(
     skipDuplicates: true,
   })
 
-  // 13. Control Institution for cross-tenant isolation tests
+  // 13. Control Institution for cross-tenant isolation tests (local-only by default; R03)
   const ctrlId = config.controlInstitution.id
-  await prisma.institution.upsert({
-    where: { id: ctrlId },
-    update: {},
-    create: { id: ctrlId, name: config.controlInstitution.name, slug: config.controlInstitution.slug },
-  })
-  await prisma.permission.createMany({
-    data: ['institution:read', 'student_profile:read_own', 'achievement:read_own'].map((key) => ({
-      id: demoId('perm', `${ctrlId}:${key}`),
-      institutionId: ctrlId,
-      key,
-      description: `Control perm ${key}`,
-    })),
-    skipDuplicates: true,
-  })
-  const ctrlRoleAdmin = await prisma.role.upsert({
-    where: { institutionId_key: { institutionId: ctrlId, key: 'INSTITUTION_ADMIN' } },
-    update: {},
-    create: { id: demoId('role', `${ctrlId}:INSTITUTION_ADMIN`), institutionId: ctrlId, key: 'INSTITUTION_ADMIN', name: 'Institution Admin' },
-  })
-  const ctrlRoleStu = await prisma.role.upsert({
-    where: { institutionId_key: { institutionId: ctrlId, key: 'STUDENT' } },
-    update: {},
-    create: { id: demoId('role', `${ctrlId}:STUDENT`), institutionId: ctrlId, key: 'STUDENT', name: 'Student' },
-  })
-  const ctrlDept = await prisma.department.upsert({
-    where: { institutionId_code: { institutionId: ctrlId, code: 'CSE' } },
-    update: {},
-    create: { id: demoId('dept', `${ctrlId}:CSE`), institutionId: ctrlId, code: 'CSE', name: 'Computer Engineering (Control)' },
-  })
   const ctrlAdminId = demoId('user', `${ctrlId}:admin`)
   const ctrlStuId = demoId('user', `${ctrlId}:stu1`)
   const ctrlStuProfId = demoId('sprof', `${ctrlId}:stu1`)
-  await prisma.user.createMany({
-    data: [
-      {
-        id: ctrlAdminId,
+  if (includeControlTenant) {
+    await prisma.institution.upsert({
+      where: { id: ctrlId },
+      update: {},
+      create: { id: ctrlId, name: config.controlInstitution.name, slug: config.controlInstitution.slug },
+    })
+    await prisma.permission.createMany({
+      data: ['institution:read', 'student_profile:read_own', 'achievement:read_own'].map((key) => ({
+        id: demoId('perm', `${ctrlId}:${key}`),
         institutionId: ctrlId,
-        roleId: ctrlRoleAdmin.id,
-        email: `admin@${config.controlInstitution.emailDomain}`,
-        passwordHash: await hashForAllowlisted(`admin@${config.controlInstitution.emailDomain}`),
-        firstName: 'Control',
-        lastName: 'Admin',
-        isActive: true,
-        mustChangePassword: false,
-      },
-      {
-        id: ctrlStuId,
-        institutionId: ctrlId,
-        roleId: ctrlRoleStu.id,
-        email: `student@${config.controlInstitution.emailDomain}`,
-        passwordHash: await hashForAllowlisted(`student@${config.controlInstitution.emailDomain}`),
-        firstName: 'Control',
-        lastName: 'Student',
-        isActive: true,
-        mustChangePassword: false,
-      },
-    ],
-    skipDuplicates: true,
-  })
-  // AUD-01: Reconcile any previously seeded non-allowlisted users so they cannot authenticate,
-  // and ensure each allowlisted user holds its own independent strong password hash.
-  await prisma.user.updateMany({
-    where: {
-      institutionId: { in: [instId, ctrlId] },
-      email: { notIn: config.allowlistedEmails },
-    },
-    data: { isActive: false, passwordHash: null },
-  })
-  for (const allowedEmail of config.allowlistedEmails) {
-    const h = await hashForAllowlisted(allowedEmail)
-    if (h) {
-      await prisma.user.updateMany({
-        where: { institutionId: { in: [instId, ctrlId] }, email: allowedEmail },
-        data: { isActive: true, passwordHash: h },
-      })
-    }
-  }
-  await prisma.studentProfile.createMany({
-    data: [
-      {
-        id: ctrlStuProfId,
-        institutionId: ctrlId,
-        userId: ctrlStuId,
-        enrollmentNumber: 'CTRL-2026-001',
-        departmentId: ctrlDept.id,
-        admissionYear: 2026,
-        currentSemester: 1,
-        batchLabel: '2026-30',
-      },
-    ],
-    skipDuplicates: true,
-  })
-  if (allowSyntheticEvidenceWrite) {
-    const ctrlDocPath = `institutions/${ctrlId}/users/${ctrlStuId}/CTRL-DOC-001.pdf`
-    const ctrlDocInfo = await createRealSyntheticEvidenceFile(ctrlDocPath, 'CTRL-001', blobToken)
-    await prisma.document.createMany({
+        key,
+        description: `Control perm ${key}`,
+      })),
+      skipDuplicates: true,
+    })
+    const ctrlRoleAdmin = await prisma.role.upsert({
+      where: { institutionId_key: { institutionId: ctrlId, key: 'INSTITUTION_ADMIN' } },
+      update: {},
+      create: { id: demoId('role', `${ctrlId}:INSTITUTION_ADMIN`), institutionId: ctrlId, key: 'INSTITUTION_ADMIN', name: 'Institution Admin' },
+    })
+    const ctrlRoleStu = await prisma.role.upsert({
+      where: { institutionId_key: { institutionId: ctrlId, key: 'STUDENT' } },
+      update: {},
+      create: { id: demoId('role', `${ctrlId}:STUDENT`), institutionId: ctrlId, key: 'STUDENT', name: 'Student' },
+    })
+    const ctrlDept = await prisma.department.upsert({
+      where: { institutionId_code: { institutionId: ctrlId, code: 'CSE' } },
+      update: {},
+      create: { id: demoId('dept', `${ctrlId}:CSE`), institutionId: ctrlId, code: 'CSE', name: 'Computer Engineering (Control)' },
+    })
+    await prisma.user.createMany({
       data: [
         {
-          id: demoId('doc', `${ctrlId}:stu1`),
+          id: ctrlAdminId,
           institutionId: ctrlId,
-          ownerUserId: ctrlStuId,
-          pathname: ctrlDocPath,
-          originalFilename: 'CTRL_EVIDENCE.pdf',
-          mimeType: 'application/pdf',
-          sizeBytes: ctrlDocInfo.sizeBytes,
-          sha256: ctrlDocInfo.sha256,
-          scanStatus: ctrlDocInfo.scanStatus,
-          scannedAt: ctrlDocInfo.scannedAt,
+          roleId: ctrlRoleAdmin.id,
+          email: `admin@${config.controlInstitution.emailDomain}`,
+          passwordHash: await hashForAllowlisted(`admin@${config.controlInstitution.emailDomain}`),
+          firstName: 'Control',
+          lastName: 'Admin',
+          isActive: true,
+          mustChangePassword: false,
+        },
+        {
+          id: ctrlStuId,
+          institutionId: ctrlId,
+          roleId: ctrlRoleStu.id,
+          email: `student@${config.controlInstitution.emailDomain}`,
+          passwordHash: await hashForAllowlisted(`student@${config.controlInstitution.emailDomain}`),
+          firstName: 'Control',
+          lastName: 'Student',
+          isActive: true,
+          mustChangePassword: false,
         },
       ],
       skipDuplicates: true,
     })
+    userIds.push(ctrlAdminId, ctrlStuId)
+    await prisma.studentProfile.createMany({
+      data: [
+        {
+          id: ctrlStuProfId,
+          institutionId: ctrlId,
+          userId: ctrlStuId,
+          enrollmentNumber: 'CTRL-2026-001',
+          departmentId: ctrlDept.id,
+          admissionYear: 2026,
+          currentSemester: 1,
+          batchLabel: '2026-30',
+        },
+      ],
+      skipDuplicates: true,
+    })
+    if (allowSyntheticEvidenceWrite) {
+      const ctrlDocId = demoId('doc', `${ctrlId}:stu1`)
+      const ctrlDocPath = `institutions/${ctrlId}/users/${ctrlStuId}/CTRL-DOC-001.pdf`
+      const ctrlDocInfo = await createRealSyntheticEvidenceFile(ctrlDocPath, 'CTRL-001', blobToken)
+      documentIds.push(ctrlDocId)
+      await prisma.document.createMany({
+        data: [
+          {
+            id: ctrlDocId,
+            institutionId: ctrlId,
+            ownerUserId: ctrlStuId,
+            pathname: ctrlDocInfo.pathname,
+            originalFilename: 'CTRL_EVIDENCE.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: ctrlDocInfo.sizeBytes,
+            sha256: ctrlDocInfo.sha256,
+            scanStatus: ctrlDocInfo.scanStatus,
+            scannedAt: ctrlDocInfo.scannedAt,
+          },
+        ],
+        skipDuplicates: true,
+      })
+    }
   }
 
+  // R01: Scope allowlisted password reconciliation strictly to manifest-owned user IDs (never broad email/institution sweeps)
+  for (const allowedEmail of config.allowlistedEmails) {
+    if (!includeControlTenant && allowedEmail.endsWith(`@${config.controlInstitution.emailDomain}`)) continue
+    const h = await hashForAllowlisted(allowedEmail)
+    if (h) {
+      await prisma.user.updateMany({
+        where: { id: { in: userIds }, email: allowedEmail },
+        data: { isActive: true, passwordHash: h },
+      })
+    }
+  }
+
+  const nowIso = new Date().toISOString()
   const manifest: DemoSeedManifest = {
     seedVersion: config.seedVersion,
-    generatedAt: new Date().toISOString(),
+    generatedAt: nowIso,
+    baselineTimestamp: existingManifest?.baselineTimestamp ?? existingManifest?.generatedAt ?? nowIso,
+    ...(options?.targetFingerprint ? { targetFingerprint: options.targetFingerprint } : existingManifest?.targetFingerprint ? { targetFingerprint: existingManifest.targetFingerprint } : {}),
+    ...(options?.targetHost ? { targetHost: options.targetHost } : existingManifest?.targetHost ? { targetHost: existingManifest.targetHost } : {}),
+    ...(options?.targetDatabase ? { targetDatabase: options.targetDatabase } : existingManifest?.targetDatabase ? { targetDatabase: existingManifest.targetDatabase } : {}),
     referenceDate: config.referenceDate,
     institutionId: instId,
     controlInstitutionId: ctrlId,
@@ -1278,7 +1353,7 @@ export async function generateDypsemDemoDataset(
       events: eventsData.length,
       participations: participationsData.length,
       achievements: achievements.length,
-      documents: documents.length,
+      documents: documentIds.length,
       verifications: auditLogs.length,
       dataRequests: dataRequests.length,
       inspections: inspectionIds.length,
@@ -1286,7 +1361,7 @@ export async function generateDypsemDemoDataset(
       importJobs: importJobIds.length,
     },
     ids: {
-      institutionIds: [instId, ctrlId],
+      institutionIds: includeControlTenant ? [instId, ctrlId] : [instId],
       userIds,
       eventIds,
       documentIds,
@@ -1301,12 +1376,16 @@ export async function generateDypsemDemoDataset(
       { role: 'FACULTY', email: `faculty.cse.rich@${config.institution.emailDomain}`, userId: richFacultyUserId, note: 'Rich CSE Faculty CV' },
       { role: 'STUDENT', email: `student.cse.rich@${config.institution.emailDomain}`, userId: richStudentUserId, note: 'Rich 4th-year CSE Student Resume' },
       { role: 'STUDENT', email: `student.cse.empty@${config.institution.emailDomain}`, userId: emptyStudentUserId, note: 'Empty 1st-year CSE Student Profile' },
-      { role: 'CONTROL_ADMIN', email: `admin@${config.controlInstitution.emailDomain}`, userId: ctrlAdminId, note: 'Cross-tenant control admin' },
-      { role: 'CONTROL_STUDENT', email: `student@${config.controlInstitution.emailDomain}`, userId: ctrlStuId, note: 'Cross-tenant control student' },
+      ...(includeControlTenant
+        ? [
+            { role: 'CONTROL_ADMIN', email: `admin@${config.controlInstitution.emailDomain}`, userId: ctrlAdminId, note: 'Cross-tenant control admin' },
+            { role: 'CONTROL_STUDENT', email: `student@${config.controlInstitution.emailDomain}`, userId: ctrlStuId, note: 'Cross-tenant control student' },
+          ]
+        : []),
     ],
   }
 
-  writeManifest(manifest, options?.manifestPath ?? DEFAULT_MANIFEST_PATH)
+  writeManifest(manifest, manifestPath)
 
   return { manifest, durationMs: Date.now() - startedAt }
 }

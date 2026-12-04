@@ -21,6 +21,10 @@ export function mulberry32(seed: number): () => number {
 export interface DemoSeedManifest {
   seedVersion: string
   generatedAt: string
+  baselineTimestamp?: string
+  targetFingerprint?: string
+  targetHost?: string
+  targetDatabase?: string
   referenceDate: string
   institutionId: string
   controlInstitutionId: string
