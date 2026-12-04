@@ -18,9 +18,23 @@ export class PrismaStudentSemesterRepository implements StudentSemesterRepositor
       where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
       create: { institutionId: input.institutionId, userId: input.userId },
       update: {},
-      select: { id: true, currentSemester: true, academicStatus: true },
+      select: {
+        id: true,
+        currentSemester: true,
+        academicStatus: true,
+        admissionYear: true,
+        graduationYear: true,
+        course: { select: { code: true, name: true } },
+      },
     })
-    const chronologyErr = validateCompletedSemesterChronology(input.data.semesterNumber, profile)
+    const chronologyErr = validateCompletedSemesterChronology(input.data.semesterNumber, {
+      currentSemester: profile.currentSemester,
+      academicStatus: profile.academicStatus,
+      admissionYear: profile.admissionYear,
+      graduationYear: profile.graduationYear,
+      courseCode: profile.course?.code,
+      courseName: profile.course?.name,
+    })
     if (chronologyErr) throw new ClientError(chronologyErr, 400)
 
     return prisma.studentSemesterRecord.create({
@@ -35,10 +49,24 @@ export class PrismaStudentSemesterRepository implements StudentSemesterRepositor
   async updateByUser(input: { institutionId: string; userId: string; id: string; data: StudentSemesterInput }): Promise<StudentSemesterRecord> {
     const profile = await prisma.studentProfile.findUnique({
       where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
-      select: { id: true, currentSemester: true, academicStatus: true },
+      select: {
+        id: true,
+        currentSemester: true,
+        academicStatus: true,
+        admissionYear: true,
+        graduationYear: true,
+        course: { select: { code: true, name: true } },
+      },
     })
     if (!profile) throw new Error('Student profile not found.')
-    const chronologyErr = validateCompletedSemesterChronology(input.data.semesterNumber, profile)
+    const chronologyErr = validateCompletedSemesterChronology(input.data.semesterNumber, {
+      currentSemester: profile.currentSemester,
+      academicStatus: profile.academicStatus,
+      admissionYear: profile.admissionYear,
+      graduationYear: profile.graduationYear,
+      courseCode: profile.course?.code,
+      courseName: profile.course?.name,
+    })
     if (chronologyErr) throw new ClientError(chronologyErr, 400)
 
     const existing = await prisma.studentSemesterRecord.findFirst({

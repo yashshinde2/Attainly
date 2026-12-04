@@ -89,8 +89,8 @@ interface LookupContext {
   allowedDepts: string[] | null
   deptByCode: Map<string, { id: string; code: string; name: string }>
   courseByCode: Map<string, { id: string; code: string; departmentId: string }>
-  studentByEnrollment: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>
-  studentByEmail: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>
+  studentByEnrollment: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null; courseCode?: string | null; courseName?: string | null; admissionYear?: number | null; graduationYear?: number | null }>
+  studentByEmail: Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null; courseCode?: string | null; courseName?: string | null; admissionYear?: number | null; graduationYear?: number | null }>
   facultyByEmployeeId: Map<string, { id: string; userId: string; departmentId: string | null; employeeId: string | null }>
   facultyByEmail: Map<string, { id: string; userId: string; departmentId: string | null; employeeId: string | null }>
   roleIdByKey: Map<string, string>
@@ -161,6 +161,9 @@ async function buildLookupContext(
             enrollmentNumber: true,
             currentSemester: true,
             academicStatus: true,
+            admissionYear: true,
+            graduationYear: true,
+            course: { select: { code: true, name: true } },
             user: { select: { email: true } },
           },
         })
@@ -189,8 +192,8 @@ async function buildLookupContext(
   const courseByCode = new Map(courses.map((c) => [c.code.toUpperCase(), c]))
   const roleIdByKey = new Map(roles.map((r) => [r.key, r.id]))
 
-  const studentByEnrollment = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>()
-  const studentByEmail = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null }>()
+  const studentByEnrollment = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null; courseCode?: string | null; courseName?: string | null; admissionYear?: number | null; graduationYear?: number | null }>()
+  const studentByEmail = new Map<string, { id: string; userId: string; departmentId: string | null; enrollmentNumber: string | null; currentSemester?: number | null; academicStatus?: string | null; courseCode?: string | null; courseName?: string | null; admissionYear?: number | null; graduationYear?: number | null }>()
   for (const s of students) {
     const info = {
       id: s.id,
@@ -199,6 +202,10 @@ async function buildLookupContext(
       enrollmentNumber: s.enrollmentNumber,
       currentSemester: s.currentSemester,
       academicStatus: s.academicStatus,
+      courseCode: s.course?.code ?? null,
+      courseName: s.course?.name ?? null,
+      admissionYear: s.admissionYear,
+      graduationYear: s.graduationYear,
     }
     if (s.enrollmentNumber) studentByEnrollment.set(s.enrollmentNumber.toUpperCase(), info)
     if (s.user?.email) studentByEmail.set(s.user.email.toLowerCase(), info)

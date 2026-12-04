@@ -6,6 +6,7 @@ import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { getInstitutionConfigOrDefault } from './institution-config'
 import { REPORT_REGISTRY, type ReportEntityType } from '@/lib/reporting-registry'
 import { buildAchievementCategoryWhere } from '@/lib/classification'
+import { formatInstitutionIsoDate, parseIstDateBound } from '@/lib/date-time'
 import type { ReportFilterValues, ReportSummaryMetric, ReportTableResult } from '@/lib/report-types'
 import {
   computeDistinctPublicationStats,
@@ -64,6 +65,27 @@ async function resolveDateWindow(
     window: from || to ? { from, to } : undefined,
     label,
   }
+}
+
+async function resolveIstTimestampWindow(
+  institutionId: string,
+  filters: ReportFilterValues,
+): Promise<DateWindow | undefined> {
+  const base = await resolveDateWindow(institutionId, {
+    academicYearId: filters.academicYearId,
+    academicYearIds: filters.academicYearIds,
+  })
+  let from = base.window?.from
+  let to = base.window?.to
+  if (filters.dateFrom) {
+    const parsed = parseIstDateBound(filters.dateFrom, false)
+    if (parsed) from = parsed
+  }
+  if (filters.dateTo) {
+    const parsed = parseIstDateBound(filters.dateTo, true)
+    if (parsed) to = parsed
+  }
+  return from || to ? { from, to } : undefined
 }
 
 function buildVerificationWhere(filters: ReportFilterValues) {
@@ -319,23 +341,50 @@ export async function runStudioReport(
         const targetTotal = Math.min(totalCount, startOffset + reqPageSize)
         const pagedAch: Array<Prisma.AchievementGetPayload<{ select: typeof achSelect }>> = []
         const seenIds = new Set<string>()
-        for (let offset = startOffset; offset < targetTotal; offset += chunkLimit) {
-          const take = Math.min(chunkLimit, targetTotal - offset)
-          // Bound each Prisma nested-select batch <= 5,000 rows so PostgreSQL never exceeds 32,767 bind parameters.
+        if (filters.exportAll) {
+          // P1.7: Keyset cursor pagination eliminates offset drift under concurrent inserts/deletes/updates
+          let lastCursor: { createdAt: Date; id: string } | null = null
+          while (pagedAch.length < targetTotal) {
+            const take = Math.min(chunkLimit, targetTotal - pagedAch.length)
+            const cursorWhere: Prisma.AchievementWhereInput = lastCursor
+              ? {
+                  AND: [
+                    snapshotWhere,
+                    {
+                      OR: [
+                        { createdAt: { lt: lastCursor.createdAt } },
+                        { createdAt: lastCursor.createdAt, id: { gt: lastCursor.id } },
+                      ],
+                    },
+                  ],
+                }
+              : snapshotWhere
+            const batch = await prisma.achievement.findMany({
+              where: cursorWhere,
+              select: achSelect,
+              orderBy: achOrderBy,
+              take,
+            })
+            if (batch.length === 0) break
+            for (const row of batch) {
+              if (!seenIds.has(row.id)) {
+                seenIds.add(row.id)
+                pagedAch.push(row)
+              }
+            }
+            const last = batch[batch.length - 1]
+            lastCursor = { createdAt: last.createdAt, id: last.id }
+            if (batch.length < take) break
+          }
+        } else {
           const batch = await prisma.achievement.findMany({
             where: snapshotWhere,
             select: achSelect,
             orderBy: achOrderBy,
-            skip: offset,
-            take,
+            skip: startOffset,
+            take: Math.min(chunkLimit, reqPageSize),
           })
-          if (batch.length === 0) break
-          for (const row of batch) {
-            if (!seenIds.has(row.id)) {
-              seenIds.add(row.id)
-              pagedAch.push(row)
-            }
-          }
+          pagedAch.push(...batch)
         }
 
         excludedMissingDateCount += missingAwardedCount
@@ -495,8 +544,9 @@ export async function runStudioReport(
           return res.included
         })
 
+      const istDateWindow = await resolveIstTimestampWindow(institutionId, filters)
       const internalHackathons = hackathonEvents.filter((e) =>
-        isWithinDateWindow(e.startsAt, dateWindow),
+        isWithinDateWindow(e.startsAt, istDateWindow),
       )
 
       // Deduplicate: track internal synced achievement IDs / sourceEventIds so we never double-count
@@ -547,7 +597,7 @@ export async function runStudioReport(
             teamName: p.teamName ?? 'Individual',
             participationLevel: evt.level,
             status: p.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
-            activityDate: evt.startsAt.toISOString().slice(0, 10),
+            activityDate: formatInstitutionIsoDate(evt.startsAt),
             verificationStatus: p.confirmedAt ? 'VERIFIED' : 'PENDING',
           })
         }
@@ -1079,7 +1129,8 @@ export async function runStudioReport(
         },
         orderBy: { startsAt: 'desc' },
       })
-      const filtered = events.filter((e) => isWithinDateWindow(e.startsAt, dateWindow))
+      const istDateWindow = await resolveIstTimestampWindow(institutionId, filters)
+      const filtered = events.filter((e) => isWithinDateWindow(e.startsAt, istDateWindow))
       let totalRegs = 0
       let totalConfirmed = 0
       let totalWinners = 0
@@ -1097,7 +1148,7 @@ export async function runStudioReport(
           registeredCount: m.registrations,
           confirmedCount: m.confirmedParticipants,
           winnersCount: m.winners,
-          startDate: e.startsAt.toISOString().slice(0, 10),
+          startDate: formatInstitutionIsoDate(e.startsAt),
         }
       })
       summaryMetrics = [

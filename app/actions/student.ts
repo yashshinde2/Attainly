@@ -823,7 +823,7 @@ export async function addStudentSemesterRecord(_previous: StudentActionState, fo
         backlogCount: backlogsRaw ? parseInt(backlogsRaw, 10) : 0,
       },
     }))
-    revalidatePath('/student')
+    revalidateStudentRoutes('/student/academics')
     return { status: 'success', message: 'Semester record added.' }
   } catch (error) {
     const message = sanitizeActionError(error, 'Could not add semester record.')
@@ -847,7 +847,7 @@ export async function updateStudentSemesterRecord(_previous: StudentActionState,
         backlogCount: backlogsRaw ? parseInt(backlogsRaw, 10) : 0,
       },
     }))
-    revalidatePath('/student')
+    revalidateStudentRoutes('/student/academics')
     return { status: 'success', message: 'Semester record updated.' }
   } catch (error) {
     const message = sanitizeActionError(error, 'Could not update semester record.')

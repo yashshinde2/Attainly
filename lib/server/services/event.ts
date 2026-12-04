@@ -128,6 +128,10 @@ export async function archiveEvent<TEvent, TParticipation>(input: {
   if (existing) {
     const allowedDepts = await resolveDepartmentScope(input.principal)
     assertDepartmentAccess(allowedDepts, (existing as { departmentId?: string }).departmentId ?? null)
+    const status = (existing as { status?: string }).status
+    if (status && status !== 'COMPLETED') {
+      throw new Error('Event must be marked COMPLETED before entering and syncing results.')
+    }
   }
   return input.repository.archive({
     institutionId: input.principal.institutionId,
@@ -191,6 +195,10 @@ export async function enterEventResults<TEvent, TParticipation>(input: {
   if (existing) {
     const allowedDepts = await resolveDepartmentScope(input.principal)
     assertDepartmentAccess(allowedDepts, (existing as { departmentId?: string }).departmentId ?? null)
+    const status = (existing as { status?: string }).status
+    if (status && status !== 'COMPLETED') {
+      throw new Error('Event must be marked COMPLETED before entering and syncing results.')
+    }
   }
   await input.repository.enterResults({
     institutionId: input.principal.institutionId,
@@ -419,8 +427,21 @@ export async function registerForEventWithEligibility(
   }
 
   return prisma.$transaction(async (tx) => {
-    // Lock Event row to serialize concurrent capacity checks under READ COMMITTED
+    // Lock Event row and re-read state to serialize concurrent capacity/status/deadline checks under READ COMMITTED
     await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${data.eventId} FOR UPDATE`
+    const lockedEvent = await tx.event.findUnique({
+      where: { institutionId_id: { institutionId, id: data.eventId } },
+    })
+    if (!lockedEvent) throw new Error('Event not found.')
+    if (!['PUBLISHED', 'ONGOING'].includes(lockedEvent.status)) {
+      throw new Error('Registrations are closed for this event.')
+    }
+    if (lockedEvent.registrationDeadline && new Date() > lockedEvent.registrationDeadline) {
+      throw new Error('Registration deadline has passed.')
+    }
+    if (data.teamName && !lockedEvent.allowTeamRegistration) {
+      throw new Error('This event does not accept team registrations.')
+    }
 
     const [activeCount, freshExisting] = await Promise.all([
       tx.eventParticipation.count({
@@ -435,7 +456,7 @@ export async function registerForEventWithEligibility(
       }),
     ])
     const isRejoining = !freshExisting || freshExisting.registrationStatus === 'CANCELLED'
-    if (event.capacity !== null && isRejoining && activeCount >= event.capacity) {
+    if (lockedEvent.capacity !== null && isRejoining && activeCount >= lockedEvent.capacity) {
       throw new Error('This event has reached full capacity.')
     }
 
@@ -511,6 +532,28 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
 
   const uniqueIds = [...new Set(data.userIds)]
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${data.eventId} FOR UPDATE`
+    const lockedEvent = await tx.event.findUnique({
+      where: { institutionId_id: { institutionId, id: data.eventId } },
+    })
+    if (!lockedEvent) throw new Error('Event not found.')
+    if (['ARCHIVED', 'CANCELLED'].includes(lockedEvent.status)) {
+      throw new Error('Cannot import participants into an archived or cancelled event.')
+    }
+    if (data.registrationStatus === 'CONFIRMED' && lockedEvent.status !== 'COMPLETED') {
+      throw new Error('Event must be marked COMPLETED before confirming and syncing participations.')
+    }
+
+    const existingParts = await tx.eventParticipation.findMany({
+      where: { institutionId, eventId: data.eventId, registrationStatus: { not: 'CANCELLED' } },
+      select: { userId: true },
+    })
+    const activeUserSet = new Set(existingParts.map((p) => p.userId))
+    const newSpotsNeeded = uniqueIds.filter((uid) => !activeUserSet.has(uid)).length
+    if (lockedEvent.capacity !== null && activeUserSet.size + newSpotsNeeded > lockedEvent.capacity) {
+      throw new Error('Bulk import exceeds event capacity.')
+    }
+
     for (const uid of uniqueIds) {
       await tx.eventParticipation.upsert({
         where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId: uid } },
@@ -528,6 +571,10 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
         },
         update: {
           role: data.role,
+          registrationStatus: data.registrationStatus,
+          ...(data.registrationStatus === 'CONFIRMED'
+            ? { attendanceStatus: 'PRESENT', confirmedAt: new Date(), confirmedByUserId: principal.userId }
+            : {}),
           ...(data.teamName ? { teamName: data.teamName } : {}),
         },
       })
@@ -563,6 +610,11 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
   if (!event) throw new Error('Event not found.')
   const allowedDepts = await resolveDepartmentScope(principal)
   assertDepartmentAccess(allowedDepts, event.departmentId)
+
+  const hasConfirm = data.entries.some((e) => e.confirmParticipation && e.attendanceStatus === 'PRESENT')
+  if (hasConfirm && event.status !== 'COMPLETED') {
+    throw new Error('Event must be marked COMPLETED before confirming and syncing participations.')
+  }
 
   const toSync: string[] = []
   await prisma.$transaction(async (tx) => {

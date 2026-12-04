@@ -185,13 +185,60 @@ export const DEFAULT_DEMO_SEED_CONFIG: DemoSeedConfig = {
     'admin@control.attainly.demo',
     'student@control.attainly.demo',
   ],
-  allowlistedCredentials: {
-    'admin@dypsem.attainly.demo': process.env.DEMO_CRED_ADMIN ?? 'Dypsem#Admin$2026!9a',
-    'coordinator.cse@dypsem.attainly.demo': process.env.DEMO_CRED_COORD_CSE ?? 'Dypsem#Coord$2026!4b',
-    'faculty.cse.rich@dypsem.attainly.demo': process.env.DEMO_CRED_FACULTY_RICH ?? 'Dypsem#Fac$2026!7c',
-    'student.cse.rich@dypsem.attainly.demo': process.env.DEMO_CRED_STUDENT_RICH ?? 'Dypsem#StuRich$2026!2d',
-    'student.cse.empty@dypsem.attainly.demo': process.env.DEMO_CRED_STUDENT_EMPTY ?? 'Dypsem#StuEmpty$2026!5e',
-    'admin@control.attainly.demo': process.env.DEMO_CRED_CTRL_ADMIN ?? 'Ctrl#Admin$2026!8f',
-    'student@control.attainly.demo': process.env.DEMO_CRED_CTRL_STUDENT ?? 'Ctrl#Stu$2026!3g',
-  },
+}
+
+export const DEMO_CREDENTIAL_ENV_KEYS: Record<string, string> = {
+  'admin@dypsem.attainly.demo': 'DEMO_CRED_ADMIN',
+  'coordinator.cse@dypsem.attainly.demo': 'DEMO_CRED_COORD_CSE',
+  'faculty.cse.rich@dypsem.attainly.demo': 'DEMO_CRED_FACULTY_RICH',
+  'student.cse.rich@dypsem.attainly.demo': 'DEMO_CRED_STUDENT_RICH',
+  'student.cse.empty@dypsem.attainly.demo': 'DEMO_CRED_STUDENT_EMPTY',
+  'admin@control.attainly.demo': 'DEMO_CRED_CTRL_ADMIN',
+  'student@control.attainly.demo': 'DEMO_CRED_CTRL_STUDENT',
+}
+
+export const LOCAL_TEST_DEMO_PASSWORDS: Record<string, string> = {
+  'admin@dypsem.attainly.demo': 'Dypsem#Admin$2026!9a',
+  'coordinator.cse@dypsem.attainly.demo': 'Dypsem#Coord$2026!4b',
+  'faculty.cse.rich@dypsem.attainly.demo': 'Dypsem#Fac$2026!7c',
+  'student.cse.rich@dypsem.attainly.demo': 'Dypsem#StuRich$2026!2d',
+  'student.cse.empty@dypsem.attainly.demo': 'Dypsem#StuEmpty$2026!5e',
+  'admin@control.attainly.demo': 'Ctrl#Admin$2026!8f',
+  'student@control.attainly.demo': 'Ctrl#Stu$2026!3g',
+}
+
+export function resolveDemoSeedCredentials(options: {
+  allowlistedEmails: string[]
+  overrides?: Record<string, string>
+  requireExternal: boolean
+}): Record<string, string> {
+  const resolved: Record<string, string> = {}
+  const seen = new Set<string>()
+  const fallbackSet = new Set(Object.values(LOCAL_TEST_DEMO_PASSWORDS))
+
+  for (const email of options.allowlistedEmails) {
+    const envKey = DEMO_CREDENTIAL_ENV_KEYS[email]
+    const fromNamedEnv = envKey ? process.env[envKey] : undefined
+    const candidate = options.requireExternal
+      ? fromNamedEnv
+      : (fromNamedEnv ?? options.overrides?.[email] ?? LOCAL_TEST_DEMO_PASSWORDS[email])
+
+    if (!candidate || candidate.length < 12) {
+      throw new Error(
+        `Live demo seed requires externally supplied DEMO_CRED_* environment credential (${envKey ?? 'DEMO_CRED_ADMIN'}) for ${email}.`,
+      )
+    }
+    if (options.requireExternal && fallbackSet.has(candidate)) {
+      throw new Error(
+        `Live demo seed rejects local fallback credential in ${envKey ?? 'DEMO_CRED_*'} for ${email}.`,
+      )
+    }
+    if (seen.has(candidate)) {
+      throw new Error(`Demo seed credentials must be unique per allowlisted account (duplicate for ${email}).`)
+    }
+    seen.add(candidate)
+    resolved[email] = candidate
+  }
+
+  return resolved
 }

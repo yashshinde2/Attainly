@@ -13,7 +13,9 @@ import {
 } from '@react-pdf/renderer'
 import { get as getBlob } from '@vercel/blob'
 import { resolveBlobReadWriteToken } from '@/lib/server/env'
+import { prisma } from '@/lib/server/db'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
+import { isDocumentDownloadAllowed } from './malware-scanner'
 import {
   StreamingZipWriter,
   allocateUniqueArchivePath,
@@ -194,7 +196,7 @@ function formatCellValue(val: unknown): string {
   return String(val)
 }
 
-const PDF_ROW_CAP_PER_SECTION = 50
+export const PDF_ROW_CAP_PER_SECTION = 50
 
 export async function buildReportPackagePdfBuffer(
   pkg: GeneratedReportPackage,
@@ -529,7 +531,18 @@ export async function buildReportPackageZipBuffer(
     await writer.addBuffer('report-package.pdf', pdfBuffer)
     await writer.addBuffer('report-package.xlsx', xlsxBuffer)
 
+    const allowedPathSet = new Set(pkg.evidenceVersions.map((ev) => ev.pathname))
     for (const rawPath of pkg.evidencePaths) {
+      if (!allowedPathSet.has(rawPath)) {
+        skippedEvidence.push({
+          sourcePath: rawPath,
+          reason: 'Excluded: missing document metadata or non-CLEAN scan status',
+        })
+      }
+    }
+
+    for (const ev of pkg.evidenceVersions) {
+      const rawPath = ev.pathname
       if (!rawPath.startsWith(`institutions/${institutionId}/`)) {
         skippedEvidence.push({
           sourcePath: rawPath,
@@ -537,6 +550,35 @@ export async function buildReportPackageZipBuffer(
         })
         continue
       }
+
+      // P0.1: Re-verify actual document metadata, ownership/scope, and CLEAN scan status immediately before reading
+      const doc = await prisma.document.findFirst({
+        where: { institutionId, pathname: rawPath },
+        select: { id: true, institutionId: true, ownerUserId: true, scanStatus: true },
+      })
+      if (!doc || doc.institutionId !== institutionId) {
+        skippedEvidence.push({
+          sourcePath: rawPath,
+          reason: 'Excluded: missing document metadata in institution scope',
+        })
+        continue
+      }
+      const targetUserId = pkg.metadata.appliedFilters?.targetUserId
+      if (targetUserId && doc.ownerUserId !== targetUserId) {
+        skippedEvidence.push({
+          sourcePath: rawPath,
+          reason: 'Excluded: document owner outside target user scope',
+        })
+        continue
+      }
+      if (!isDocumentDownloadAllowed(doc.scanStatus, true)) {
+        skippedEvidence.push({
+          sourcePath: rawPath,
+          reason: `Excluded: scan status ${doc.scanStatus} is not CLEAN`,
+        })
+        continue
+      }
+
       const data = await readAuthorizedEvidenceBuffer(institutionId, rawPath)
       if (!data) {
         skippedEvidence.push({

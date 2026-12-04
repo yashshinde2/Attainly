@@ -112,6 +112,32 @@ export async function generateReportPackage(
       ? `${input.dateFrom || 'Start'} to ${input.dateTo || 'Present'}`
       : 'All Recorded Dates'
 
+  let periodFrom: Date | null = academicYear ? new Date(academicYear.startDate) : null
+  let periodTo: Date | null = academicYear ? new Date(academicYear.endDate) : null
+  if (input.dateFrom) {
+    const d = new Date(input.dateFrom)
+    if (!Number.isNaN(d.getTime())) {
+      d.setUTCHours(0, 0, 0, 0)
+      periodFrom = d
+    }
+  }
+  if (input.dateTo) {
+    const d = new Date(input.dateTo)
+    if (!Number.isNaN(d.getTime())) {
+      d.setUTCHours(23, 59, 59, 999)
+      periodTo = d
+    }
+  }
+  const hasPeriodFilter = Boolean(periodFrom || periodTo)
+  const inPeriod = (date: Date | null | undefined): boolean => {
+    if (!hasPeriodFilter) return true
+    if (!date) return false
+    const t = date.getTime()
+    if (periodFrom && t < periodFrom.getTime()) return false
+    if (periodTo && t > periodTo.getTime()) return false
+    return true
+  }
+
   const verificationScope = includeUnverified
     ? 'Includes verified, pending, and rejected (provisional) records'
     : 'Verified records only (official baseline)'
@@ -151,6 +177,9 @@ export async function generateReportPackage(
     })
     if (!student) throw new Error('Student profile not found.')
     assertDepartmentAccess(allowedDepts, student.departmentId)
+    if (input.departmentId && student.departmentId !== input.departmentId) {
+      throw new Error('Selected student does not belong to the requested department.')
+    }
 
     targetLabel = `${student.user.firstName} ${student.user.lastName} (${student.enrollmentNumber ?? student.user.email})`
 
@@ -179,7 +208,10 @@ export async function generateReportPackage(
     }
 
     if (selectedIds.has('achievements')) {
-      for (const a of student.achievements) {
+      const filteredAchievements = student.achievements.filter((a) =>
+        inPeriod(a.awardedAt ?? (includeUnverified ? a.createdAt : null)),
+      )
+      for (const a of filteredAchievements) {
         for (const u of a.documentUrls) evidencePaths.add(u)
       }
       sections.push({
@@ -187,8 +219,8 @@ export async function generateReportPackage(
         title: 'Achievements & Co-Curriculars',
         countingUnit: '1 row per achievement record',
         verificationScope,
-        excludedMissingDateCount: 0,
-        summaryMetrics: [{ label: 'Achievements', value: student.achievements.length }],
+        excludedMissingDateCount: student.achievements.filter((a) => !a.awardedAt).length,
+        summaryMetrics: [{ label: 'Achievements', value: filteredAchievements.length }],
         columns: [
           { key: 'title', label: 'Title' },
           { key: 'category', label: 'Category' },
@@ -196,19 +228,22 @@ export async function generateReportPackage(
           { key: 'date', label: 'Date' },
           { key: 'verificationStatus', label: 'Verification' },
         ],
-        rows: student.achievements.map((a) => ({
+        rows: filteredAchievements.map((a) => ({
           title: a.title,
           category: a.categoryCode ?? a.category,
           status: a.status,
           date: (a.awardedAt ?? a.createdAt).toISOString().slice(0, 10),
           verificationStatus: a.verificationStatus,
         })),
-        totalRows: student.achievements.length,
+        totalRows: filteredAchievements.length,
       })
     }
 
     if (selectedIds.has('certifications')) {
-      for (const c of student.certifications) {
+      const filteredCerts = student.certifications.filter((c) =>
+        inPeriod(c.issuedAt ?? (includeUnverified ? c.createdAt : null)),
+      )
+      for (const c of filteredCerts) {
         if (c.fileUrl) evidencePaths.add(c.fileUrl)
       }
       sections.push({
@@ -216,26 +251,29 @@ export async function generateReportPackage(
         title: 'Professional Certifications',
         countingUnit: '1 row per certification',
         verificationScope,
-        excludedMissingDateCount: 0,
-        summaryMetrics: [{ label: 'Certifications', value: student.certifications.length }],
+        excludedMissingDateCount: student.certifications.filter((c) => !c.issuedAt).length,
+        summaryMetrics: [{ label: 'Certifications', value: filteredCerts.length }],
         columns: [
           { key: 'name', label: 'Certification' },
           { key: 'issuer', label: 'Issuer' },
           { key: 'credentialId', label: 'Credential ID' },
           { key: 'verificationStatus', label: 'Verification' },
         ],
-        rows: student.certifications.map((c) => ({
+        rows: filteredCerts.map((c) => ({
           name: c.name,
           issuer: c.issuer ?? '—',
           credentialId: c.credentialId ?? '—',
           verificationStatus: c.verificationStatus,
         })),
-        totalRows: student.certifications.length,
+        totalRows: filteredCerts.length,
       })
     }
 
     if (selectedIds.has('internships')) {
-      for (const i of student.internships) {
+      const filteredInternships = student.internships.filter((i) =>
+        inPeriod(i.startDate ?? (includeUnverified ? i.createdAt : null)),
+      )
+      for (const i of filteredInternships) {
         if (i.evidenceUrl) evidencePaths.add(i.evidenceUrl)
       }
       sections.push({
@@ -243,26 +281,29 @@ export async function generateReportPackage(
         title: 'Internships',
         countingUnit: '1 row per internship',
         verificationScope,
-        excludedMissingDateCount: 0,
-        summaryMetrics: [{ label: 'Internships', value: student.internships.length }],
+        excludedMissingDateCount: student.internships.filter((i) => !i.startDate).length,
+        summaryMetrics: [{ label: 'Internships', value: filteredInternships.length }],
         columns: [
           { key: 'organization', label: 'Organization' },
           { key: 'role', label: 'Role' },
           { key: 'offerType', label: 'PPO / Conversion' },
           { key: 'verificationStatus', label: 'Verification' },
         ],
-        rows: student.internships.map((i) => ({
+        rows: filteredInternships.map((i) => ({
           organization: i.organization,
           role: i.role ?? '—',
           offerType: i.offerType,
           verificationStatus: i.verificationStatus,
         })),
-        totalRows: student.internships.length,
+        totalRows: filteredInternships.length,
       })
     }
 
     if (selectedIds.has('placements')) {
-      for (const p of student.placementOffers) {
+      const filteredOffers = student.placementOffers.filter((p) =>
+        inPeriod(p.offeredAt ?? (includeUnverified ? p.createdAt : null)),
+      )
+      for (const p of filteredOffers) {
         if (p.offerLetterUrl) evidencePaths.add(p.offerLetterUrl)
       }
       sections.push({
@@ -270,21 +311,21 @@ export async function generateReportPackage(
         title: 'Placement Offers & Graduate Outcome',
         countingUnit: '1 row per placement offer',
         verificationScope,
-        excludedMissingDateCount: 0,
-        summaryMetrics: [{ label: 'Placement Offers', value: student.placementOffers.length }],
+        excludedMissingDateCount: student.placementOffers.filter((p) => !p.offeredAt).length,
+        summaryMetrics: [{ label: 'Placement Offers', value: filteredOffers.length }],
         columns: [
           { key: 'company', label: 'Company' },
           { key: 'role', label: 'Role' },
           { key: 'packageCtc', label: 'Package' },
           { key: 'status', label: 'Offer Status' },
         ],
-        rows: student.placementOffers.map((p) => ({
+        rows: filteredOffers.map((p) => ({
           company: p.companyName,
           role: p.role,
           packageCtc: p.packageCtc ?? '—',
           status: p.status,
         })),
-        totalRows: student.placementOffers.length,
+        totalRows: filteredOffers.length,
       })
     }
 
@@ -342,6 +383,9 @@ export async function generateReportPackage(
     })
     if (!faculty) throw new Error('Faculty profile not found.')
     assertDepartmentAccess(allowedDepts, faculty.departmentId)
+    if (input.departmentId && faculty.departmentId !== input.departmentId) {
+      throw new Error('Selected faculty member does not belong to the requested department.')
+    }
 
     targetLabel = `${faculty.user.firstName} ${faculty.user.lastName} (${faculty.employeeId ?? faculty.user.email})`
 
@@ -414,7 +458,8 @@ export async function generateReportPackage(
     }
 
     if (selectedIds.has('fdps')) {
-      for (const f of faculty.developmentPrograms) {
+      const filteredFdps = faculty.developmentPrograms.filter((f) => inPeriod(f.startDate))
+      for (const f of filteredFdps) {
         if (f.documentUrl) evidencePaths.add(f.documentUrl)
       }
       sections.push({
@@ -423,27 +468,27 @@ export async function generateReportPackage(
         countingUnit: '1 row per FDP/workshop',
         verificationScope,
         excludedMissingDateCount: 0,
-        summaryMetrics: [{ label: 'FDP Programs', value: faculty.developmentPrograms.length }],
+        summaryMetrics: [{ label: 'FDP Programs', value: filteredFdps.length }],
         columns: [
           { key: 'title', label: 'Title' },
           { key: 'organizer', label: 'Organizer' },
           { key: 'mode', label: 'Mode' },
           { key: 'startDate', label: 'Start Date' },
         ],
-        rows: faculty.developmentPrograms.map((f) => ({
+        rows: filteredFdps.map((f) => ({
           title: f.title,
           organizer: f.organizer,
           mode: f.mode,
           startDate: f.startDate.toISOString().slice(0, 10),
         })),
-        totalRows: faculty.developmentPrograms.length,
+        totalRows: filteredFdps.length,
       })
     }
 
     if (selectedIds.has('publications')) {
       const pubs = faculty.publicationLinks
         .map((l) => l.canonicalPublication)
-        .filter((p) => includeUnverified || p.verificationStatus === 'VERIFIED')
+        .filter((p) => (includeUnverified || p.verificationStatus === 'VERIFIED') && inPeriod(p.publishedAt ?? (includeUnverified ? p.createdAt : null)))
       for (const p of pubs) {
         if (p.fileUrl) evidencePaths.add(p.fileUrl)
       }
@@ -471,16 +516,18 @@ export async function generateReportPackage(
     }
 
     if (selectedIds.has('grants_consultancy')) {
-      for (const g of faculty.researchGrants) if (g.documentUrl) evidencePaths.add(g.documentUrl)
-      for (const c of faculty.consultancies) if (c.documentUrl) evidencePaths.add(c.documentUrl)
+      const filteredGrants = faculty.researchGrants.filter((g) => inPeriod(g.startDate ?? (includeUnverified ? g.createdAt : null)))
+      const filteredConsult = faculty.consultancies.filter((c) => inPeriod(c.startDate))
+      for (const g of filteredGrants) if (g.documentUrl) evidencePaths.add(g.documentUrl)
+      for (const c of filteredConsult) if (c.documentUrl) evidencePaths.add(c.documentUrl)
       const combined = [
-        ...faculty.researchGrants.map((g) => ({
+        ...filteredGrants.map((g) => ({
           kind: 'Grant',
           title: g.title,
           partner: g.fundingAgency,
           amount: g.amount ?? '—',
         })),
-        ...faculty.consultancies.map((c) => ({
+        ...filteredConsult.map((c) => ({
           kind: 'Consultancy',
           title: c.title,
           partner: c.clientOrganization,
@@ -512,7 +559,7 @@ export async function generateReportPackage(
       dateFrom: input.dateFrom ?? undefined,
       dateTo: input.dateTo ?? undefined,
       includeUnverified,
-      pageSize: 200,
+      exportAll: true,
     }
 
     const activeSections = def.sections.filter(
@@ -564,9 +611,9 @@ export async function generateReportPackage(
         `${s.title}: showing ${s.rows.length} of ${s.totalRows} matched rows (section query limit).`,
       )
     }
-    if (s.rows.length > 150) {
+    if (s.rows.length > 50) {
       truncationWarnings.push(
-        `${s.title}: PDF export caps tables at 150 rows (full dataset available in XLSX).`,
+        `${s.title}: Summarized PDF caps tables at 50 rows (full ${s.totalRows}-row dataset available in XLSX).`,
       )
     }
   }
@@ -578,21 +625,23 @@ export async function generateReportPackage(
     evidencePathList.length > 0
       ? await prisma.document.findMany({
           where: { institutionId, pathname: { in: evidencePathList } },
-          select: { id: true, pathname: true, version: true, scanStatus: true },
+          select: { id: true, pathname: true, ownerUserId: true, version: true, scanStatus: true },
         })
       : []
   const docByUrl = new Map(docVersionRows.map((d) => [d.pathname, d]))
   const evidenceVersions: EvidenceVersionRef[] = evidencePathList
     .filter((pathname) => {
       const doc = docByUrl.get(pathname)
-      return !doc || isDocumentDownloadAllowed(doc.scanStatus)
+      if (!doc || !isDocumentDownloadAllowed(doc.scanStatus, true)) return false
+      if (input.targetUserId && doc.ownerUserId !== input.targetUserId) return false
+      return true
     })
     .map((pathname) => {
-      const doc = docByUrl.get(pathname)
+      const doc = docByUrl.get(pathname)!
       return {
         pathname,
-        documentId: doc?.id ?? null,
-        version: doc?.version ?? null,
+        documentId: doc.id,
+        version: doc.version,
       }
     })
 

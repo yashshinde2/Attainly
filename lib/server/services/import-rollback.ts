@@ -208,7 +208,11 @@ export async function previewImportRollback(input: {
     }
 
     const currentUpdatedAt =
-      typeof current.updatedAt === 'string' ? new Date(current.updatedAt).getTime() : 0
+      current.updatedAt instanceof Date
+        ? current.updatedAt.getTime()
+        : typeof current.updatedAt === 'string'
+          ? new Date(current.updatedAt).getTime()
+          : 0
     const rowExecutedAt = r.updatedAt.getTime()
     const currentVersion = typeof current.version === 'number' ? current.version : 1
 

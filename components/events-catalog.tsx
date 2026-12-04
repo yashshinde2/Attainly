@@ -140,7 +140,7 @@ export function EventsCatalog({
     const groups = new Map<string, DiscoverableEventItem[]>()
     for (const evt of filtered) {
       const d = new Date(evt.startsAt)
-      const key = d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      const key = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
       const list = groups.get(key) ?? []
       list.push(evt)
       groups.set(key, list)
@@ -251,7 +251,7 @@ export function EventsCatalog({
                       <div className="flex items-center gap-4">
                         <div className="flex size-12 flex-col items-center justify-center rounded-xl bg-primary/10 text-primary">
                           <span className="text-[10px] font-bold uppercase">
-                            {start.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}
+                            {start.toLocaleDateString('en-IN', { month: 'short', timeZone: 'Asia/Kolkata' })}
                           </span>
                           <span className="text-base font-bold leading-none">{start.getDate()}</span>
                         </div>

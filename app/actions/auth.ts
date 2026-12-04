@@ -10,6 +10,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/server/db'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { resolveSessionCookieTarget } from '@/lib/server/session-cookie'
+import { sanitizeActionError } from '@/lib/server/api-error'
 
 export type ChangePasswordState = {
   status: 'idle' | 'success' | 'error'
@@ -119,7 +120,7 @@ export async function changePasswordAction(
     if (error && typeof error === 'object' && 'digest' in error && typeof error.digest === 'string' && error.digest.startsWith('NEXT_REDIRECT')) {
       throw error
     }
-    const message = error instanceof Error ? error.message : 'Could not change password.'
+    const message = sanitizeActionError(error, 'Could not change password.')
     return { status: 'error', message }
   }
 

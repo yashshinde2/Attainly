@@ -10,19 +10,35 @@ import { generateDypsemDemoDataset } from '../lib/demo-seed/generator'
 import { validateDypsemDataset } from '../lib/demo-seed/validator'
 
 function resolveSafeTargetUrl(args: string[]): string {
-  const isLive = args.includes('--target-live')
+  const isLive = args.includes('--target-live') || process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
   const dryRun = args.includes('--dry-run')
   if (isLive) {
     const confirmFlag = `--confirm-institution=${DEFAULT_DEMO_SEED_CONFIG.institution.slug}`
-    if (!args.includes(confirmFlag) || process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED !== 'true') {
-      throw new Error(`Live seed blocked: requires ${confirmFlag} and ATTAINLY_ALLOW_LIVE_DEMO_SEED=true.`)
+    if (
+      !args.includes('--target-live') ||
+      !args.includes(confirmFlag) ||
+      process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED !== 'true' ||
+      process.env.ATTAINLY_ALLOW_DEMO_SEED !== 'true'
+    ) {
+      throw new Error(
+        `Live seed blocked: requires --target-live, ${confirmFlag}, ATTAINLY_ALLOW_LIVE_DEMO_SEED=true, and ATTAINLY_ALLOW_DEMO_SEED=true.`,
+      )
     }
-    if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for --target-live.')
+    const targetUrl = process.env.DIRECT_URL || process.env.DATABASE_URL
+    if (!targetUrl) throw new Error('DIRECT_URL or DATABASE_URL is required for --target-live.')
+    const parsed = new URL(targetUrl)
+    const confirmHost = process.env.ATTAINLY_CONFIRM_DB_HOST
+    if (!confirmHost || confirmHost !== parsed.hostname) {
+      throw new Error(`Live seed blocked: ATTAINLY_CONFIRM_DB_HOST must match target DB host (${parsed.hostname}).`)
+    }
+    if (decodeURIComponent(parsed.username) === 'attainly_runtime') {
+      throw new Error('Live seed blocked: attainly_runtime is least-privilege runtime-only; supply an authorized maintenance connection.')
+    }
     if (dryRun) {
-      console.log('[DRY-RUN] Verified live target flags; no writes executed.')
+      console.log(`[DRY-RUN] Verified live target flags for host=${parsed.hostname}; no writes executed.`)
       process.exit(0)
     }
-    return process.env.DATABASE_URL
+    return targetUrl
   }
 
   // AUD-11: Default strictly to isolated local PG17 test URL; never fall back to DATABASE_URL

@@ -2,12 +2,15 @@ import { createHash } from 'crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { hash } from 'bcryptjs'
+import { put } from '@vercel/blob'
 import type { PrismaClient } from '@/generated/prisma/client'
 import { CANONICAL_PERMISSIONS, CANONICAL_ROLE_DEFINITIONS } from '@/lib/rbac/canonical-roles'
+import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import { scanDocumentBuffer, type DocumentScanStatus } from '@/lib/server/services/malware-scanner'
 import {
   DEFAULT_DEMO_SEED_CONFIG,
+  resolveDemoSeedCredentials,
   type DemoSeedConfig,
   type DepartmentSpec,
 } from './config'
@@ -73,18 +76,32 @@ function buildSyntheticPdfBytes(label: string): Buffer {
   return Buffer.from(pdf, 'utf8')
 }
 
-function createRealSyntheticEvidenceFile(pathname: string, label: string): {
+async function createRealSyntheticEvidenceFile(
+  pathname: string,
+  label: string,
+  blobToken: string | undefined,
+): Promise<{
   sizeBytes: number
   sha256: string
   scanStatus: DocumentScanStatus
-} {
+  scannedAt: Date | null
+}> {
   const bytes = buildSyntheticPdfBytes(label)
   const scan = scanDocumentBuffer(bytes)
-  const localPath = resolveLocalBlobPath(pathname)
-  fs.mkdirSync(path.dirname(localPath), { recursive: true })
-  fs.writeFileSync(localPath, bytes)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
-  return { sizeBytes: bytes.length, sha256, scanStatus: scan.status }
+  if (blobToken) {
+    await put(pathname, bytes, { access: 'private', contentType: 'application/pdf', token: blobToken })
+  } else {
+    const localPath = resolveLocalBlobPath(pathname)
+    fs.mkdirSync(path.dirname(localPath), { recursive: true })
+    fs.writeFileSync(localPath, bytes)
+  }
+  return {
+    sizeBytes: bytes.length,
+    sha256,
+    scanStatus: scan.status,
+    scannedAt: scan.status === 'CLEAN' ? new Date() : null,
+  }
 }
 
 export interface SeedResult {
@@ -97,26 +114,23 @@ export async function generateDypsemDemoDataset(
   config: DemoSeedConfig = DEFAULT_DEMO_SEED_CONFIG,
   options?: { manifestPath?: string },
 ): Promise<SeedResult> {
-  if (
-    (process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production') &&
-    process.env.ATTAINLY_ALLOW_DEMO_SEED !== 'true'
-  ) {
-    throw new Error('Demo seed generator is blocked in production unless ATTAINLY_ALLOW_DEMO_SEED=true.')
+  const isProd = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
+  const isLiveFlag = process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+  const isDemoFlag = process.env.ATTAINLY_ALLOW_DEMO_SEED === 'true'
+
+  if ((isProd || isLiveFlag) && !isDemoFlag) {
+    throw new Error('Demo seed generator is blocked in live/production mode unless ATTAINLY_ALLOW_DEMO_SEED=true and ATTAINLY_ALLOW_LIVE_DEMO_SEED=true.')
   }
 
   const startedAt = Date.now()
   const refDate = new Date(`${config.referenceDate}T12:00:00.000Z`)
   const allowlistedSet = new Set(config.allowlistedEmails)
-  const allowlistedCreds = config.allowlistedCredentials ?? {}
-  const isLiveTarget = process.env.ATTAINLY_ALLOW_DEMO_SEED === 'true'
-  if (isLiveTarget) {
-    for (const email of config.allowlistedEmails) {
-      const secret = allowlistedCreds[email]
-      if (!secret || secret.length < 12 || !Object.values(process.env).some((v) => v === secret)) {
-        throw new Error(`Live demo seed requires externally supplied DEMO_CRED_* environment credential for ${email}.`)
-      }
-    }
-  }
+  const requireExternal = isProd || isLiveFlag || isDemoFlag
+  const allowlistedCreds = resolveDemoSeedCredentials({
+    allowlistedEmails: config.allowlistedEmails,
+    overrides: config.allowlistedCredentials,
+    requireExternal,
+  })
   const hashForAllowlisted = async (email: string): Promise<string | null> => {
     if (!allowlistedSet.has(email)) return null
     const secret = allowlistedCreds[email]
@@ -127,22 +141,16 @@ export async function generateDypsemDemoDataset(
   }
   const instId = config.institution.id
 
-  // 1. Institution + InstitutionConfig
+  // 1. Institution + InstitutionConfig (P1.10: never overwrite existing config on reseed)
   await prisma.institution.upsert({
     where: { id: instId },
-    update: { name: config.institution.name, slug: config.institution.slug },
+    update: {},
     create: { id: instId, name: config.institution.name, slug: config.institution.slug },
   })
 
   await prisma.institutionConfig.upsert({
     where: { institutionId: instId },
-    update: {
-      reportHeaderTitle: config.institution.name,
-      reportHeaderSubtitle: `${config.demoBannerText} | ${config.institution.location}`,
-      brandPrimaryColor: '#1E3A8A',
-      studentIdLabel: 'PRN / Enrollment Number',
-      facultyIdLabel: 'Employee Code',
-    },
+    update: {},
     create: {
       institutionId: instId,
       reportHeaderTitle: config.institution.name,
@@ -983,36 +991,40 @@ export async function generateDypsemDemoDataset(
   await chunkInsert(auditLogs, (b) => prisma.verificationAuditLog.createMany({ data: b as never, skipDuplicates: true }))
   await chunkInsert(verificationAssignments, (b) => prisma.verificationAssignment.createMany({ data: b as never, skipDuplicates: true }))
 
-  // 10. Synthetic Safe Documents (AUD-04: real PDF bytes + real SHA-256 + real scan + valid entityId)
+  // 10. Synthetic Safe Documents (P1.9: never insert live metadata referencing local-only files)
   const documentIds: string[] = []
+  const blobToken = resolveBlobReadWriteToken() ?? undefined
+  const allowSyntheticEvidenceWrite = !(isProd || isLiveFlag) || Boolean(blobToken)
   const sampleStudents = [
     ...studentsByDept.get('CSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 8),
     ...studentsByDept.get('DSE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
     ...studentsByDept.get('ETC')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
     ...studentsByDept.get('EE')!.filter((s) => certIdByProfileId.has(s.profileId)).slice(0, 4),
   ]
-  for (let i = 0; i < sampleStudents.length; i++) {
-    const s = sampleStudents[i]
-    const docId = demoId('doc', `${instId}:stu:${s.userId}`)
-    const pathname = `demo/dypsem/evidence/DEMO-DOC-${String(i + 1).padStart(3, '0')}.pdf`
-    const fileInfo = createRealSyntheticEvidenceFile(pathname, `${s.deptCode}-${i + 1}`)
-    documentIds.push(docId)
-    documents.push({
-      id: docId,
-      institutionId: instId,
-      ownerUserId: s.userId,
-      pathname,
-      originalFilename: `DEMO_NOT_OFFICIAL_EVIDENCE_${i + 1}.pdf`,
-      mimeType: 'application/pdf',
-      sizeBytes: fileInfo.sizeBytes,
-      sha256: fileInfo.sha256,
-      entityType: 'STUDENT_CERTIFICATION',
-      entityId: certIdByProfileId.get(s.profileId)!,
-      scanStatus: fileInfo.scanStatus,
-      scannedAt: refDate,
-    })
+  if (allowSyntheticEvidenceWrite) {
+    for (let i = 0; i < sampleStudents.length; i++) {
+      const s = sampleStudents[i]
+      const docId = demoId('doc', `${instId}:stu:${s.userId}`)
+      const pathname = `institutions/${instId}/users/${s.userId}/DEMO-DOC-${String(i + 1).padStart(3, '0')}.pdf`
+      const fileInfo = await createRealSyntheticEvidenceFile(pathname, `${s.deptCode}-${i + 1}`, blobToken)
+      documentIds.push(docId)
+      documents.push({
+        id: docId,
+        institutionId: instId,
+        ownerUserId: s.userId,
+        pathname,
+        originalFilename: `DEMO_NOT_OFFICIAL_EVIDENCE_${i + 1}.pdf`,
+        mimeType: 'application/pdf',
+        sizeBytes: fileInfo.sizeBytes,
+        sha256: fileInfo.sha256,
+        entityType: 'STUDENT_CERTIFICATION',
+        entityId: certIdByProfileId.get(s.profileId)!,
+        scanStatus: fileInfo.scanStatus,
+        scannedAt: fileInfo.scannedAt,
+      })
+    }
+    await prisma.document.createMany({ data: documents as never, skipDuplicates: true })
   }
-  await prisma.document.createMany({ data: documents as never, skipDuplicates: true })
 
   // 11. Data Collection Templates & Requests
   const tplId = demoId('dctpl', `${instId}:1`)
@@ -1137,7 +1149,7 @@ export async function generateDypsemDemoDataset(
   const ctrlId = config.controlInstitution.id
   await prisma.institution.upsert({
     where: { id: ctrlId },
-    update: { name: config.controlInstitution.name, slug: config.controlInstitution.slug },
+    update: {},
     create: { id: ctrlId, name: config.controlInstitution.name, slug: config.controlInstitution.slug },
   })
   await prisma.permission.createMany({
@@ -1227,24 +1239,27 @@ export async function generateDypsemDemoDataset(
     ],
     skipDuplicates: true,
   })
-  const ctrlDocInfo = createRealSyntheticEvidenceFile('demo/control/CTRL-DOC-001.pdf', 'CTRL-001')
-  await prisma.document.createMany({
-    data: [
-      {
-        id: demoId('doc', `${ctrlId}:stu1`),
-        institutionId: ctrlId,
-        ownerUserId: ctrlStuId,
-        pathname: 'demo/control/CTRL-DOC-001.pdf',
-        originalFilename: 'CTRL_EVIDENCE.pdf',
-        mimeType: 'application/pdf',
-        sizeBytes: ctrlDocInfo.sizeBytes,
-        sha256: ctrlDocInfo.sha256,
-        scanStatus: ctrlDocInfo.scanStatus,
-        scannedAt: refDate,
-      },
-    ],
-    skipDuplicates: true,
-  })
+  if (allowSyntheticEvidenceWrite) {
+    const ctrlDocPath = `institutions/${ctrlId}/users/${ctrlStuId}/CTRL-DOC-001.pdf`
+    const ctrlDocInfo = await createRealSyntheticEvidenceFile(ctrlDocPath, 'CTRL-001', blobToken)
+    await prisma.document.createMany({
+      data: [
+        {
+          id: demoId('doc', `${ctrlId}:stu1`),
+          institutionId: ctrlId,
+          ownerUserId: ctrlStuId,
+          pathname: ctrlDocPath,
+          originalFilename: 'CTRL_EVIDENCE.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: ctrlDocInfo.sizeBytes,
+          sha256: ctrlDocInfo.sha256,
+          scanStatus: ctrlDocInfo.scanStatus,
+          scannedAt: ctrlDocInfo.scannedAt,
+        },
+      ],
+      skipDuplicates: true,
+    })
+  }
 
   const manifest: DemoSeedManifest = {
     seedVersion: config.seedVersion,

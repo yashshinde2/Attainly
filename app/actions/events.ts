@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 import { createActionGuard } from '@/lib/server/action-guard'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { PrismaEventRepository } from '@/lib/server/repositories/event-repository'
 import {
@@ -107,7 +108,7 @@ export async function createEventAction(
     revalidateEventRoutes(created.institutionId)
     return { status: 'success', message: 'Event created successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not create event.'
+    const message = sanitizeActionError(error, 'Could not create event.')
     return { status: 'error', message: message || 'Could not create event. Check your inputs.' }
   }
 }
@@ -130,7 +131,7 @@ export async function updateEventAction(
     revalidateEventRoutes(updated.institutionId)
     return { status: 'success', message: 'Event updated successfully.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update event.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update event.') }
   }
 }
 
@@ -152,7 +153,7 @@ export async function archiveEventAction(
     revalidateEventRoutes()
     return { status: 'success', message: 'Event archived successfully.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not archive event.'
+    const message = sanitizeActionError(error, 'Could not archive event.')
     return { status: 'error', message: message || 'Could not archive event.' }
   }
 }
@@ -177,7 +178,7 @@ export async function upsertEventCategoryAction(
     revalidateEventRoutes()
     return { status: 'success', message: 'Event category saved.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not save category.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not save category.') }
   }
 }
 
@@ -203,7 +204,7 @@ export async function saveEventCompletionAction(
     revalidateEventRoutes()
     return { status: 'success', message: 'Completion summary saved.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not save completion summary.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not save completion summary.') }
   }
 }
 
@@ -226,7 +227,7 @@ export async function bulkImportParticipantsAction(
     revalidateEventRoutes()
     return { status: 'success', message: `Imported ${userIds.length} participant(s).` }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not import participants.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not import participants.') }
   }
 }
 
@@ -244,7 +245,7 @@ export async function updateAttendanceAction(
     revalidateEventRoutes()
     return { status: 'success', message: 'Attendance & confirmation updated.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not update attendance.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not update attendance.') }
   }
 }
 
@@ -263,7 +264,7 @@ export async function syncEventToProfilesAction(
       message: `Synchronized ${result.syncedStudents} student achievement(s) and ${result.syncedFaculty} faculty contribution(s) (idempotent).`,
     }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not synchronize profiles.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not synchronize profiles.') }
   }
 }
 
@@ -312,7 +313,7 @@ export async function bulkEnterEventResultsAction(
       message: `Recorded ${results.length} result(s) and synced confirmed records to student & faculty profiles.`,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not record event results.'
+    const message = sanitizeActionError(error, 'Could not record event results.')
     return { status: 'error', message: message || 'Could not record event results.' }
   }
 }
@@ -340,7 +341,7 @@ export async function registerForEventAction(
     revalidateEventRoutes()
     return { status: 'success', message: 'Registered for event.' }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not register for event.'
+    const message = sanitizeActionError(error, 'Could not register for event.')
     return { status: 'error', message: message || 'Could not register for event.' }
   }
 }
@@ -357,7 +358,7 @@ export async function cancelEventRegistrationAction(
     revalidateEventRoutes()
     return { status: 'success', message: 'Registration cancelled.' }
   } catch (error) {
-    return { status: 'error', message: error instanceof Error ? error.message : 'Could not cancel registration.' }
+    return { status: 'error', message: sanitizeActionError(error, 'Could not cancel registration.') }
   }
 }
 

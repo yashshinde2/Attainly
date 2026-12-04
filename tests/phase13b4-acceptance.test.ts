@@ -181,8 +181,8 @@ describe('Phase 13B.4/13B.5 — Performance, >50k Export, Same-Inst Cleanup & Se
         },
       })
 
-      const seedTime = new Date(Date.now() - 60_000)
-      const postSeedTime = new Date()
+      const seedTime = new Date(Date.now() + 500)
+      const postSeedTime = new Date(Date.now() + 60_000)
       // Post-seed achievement & participation attached to manifest-owned user & event
       await prisma.achievement.create({
         data: {

@@ -188,8 +188,8 @@ export async function generateInspectionZipPackage(
     let includedBinary = false
     let note: string | undefined
 
-    if (!isDocumentDownloadAllowed(d.scanStatus)) {
-      note = 'Excluded: document is quarantined or failed security scan'
+    if (!isDocumentDownloadAllowed(d.scanStatus, true)) {
+      note = `Excluded: document scan status (${d.scanStatus}) is not CLEAN`
     } else {
       try {
         const token = resolveBlobReadWriteToken()

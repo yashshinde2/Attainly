@@ -1,10 +1,16 @@
-name: Attainly CI/CD & Staging Deployment Pipeline
+name: Attainly CI/CD & Staging Verification Pipeline
 
 on:
   push:
     branches: [main, master, staging]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      allow_live_migration:
+        description: 'Explicitly authorize staging migration/deploy (must be "true")'
+        required: false
+        default: 'false'
 
 jobs:
   verify:
@@ -24,10 +30,10 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
-      DIRECT_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
       ATTAINLY_PG17_ADMIN_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
-      ATTAINLY_PG17_TEST_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
+      ATTAINLY_PG17_TEST_URL: postgresql://attainly_runtime:ci_pg17_runtime_pw@127.0.0.1:55435/attainly_test
+      DATABASE_URL: postgresql://attainly_runtime:ci_pg17_runtime_pw@127.0.0.1:55435/attainly_test
+      DIRECT_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -35,24 +41,47 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-      - name: Install dependencies from lockfile
+      - name: Install dependencies from frozen lockfile (pnpm)
         run: pnpm install --frozen-lockfile
+      - name: Audit production dependencies (critical/high gate)
+        run: pnpm audit --prod --audit-level=high
       - name: Generate Prisma Client
         run: pnpm exec prisma generate
-      - name: Apply Prisma migrations to isolated PG17
+      - name: Apply Prisma migrations to isolated PG17 (maintenance role)
+        env:
+          DATABASE_URL: ${{ env.DIRECT_URL }}
         run: pnpm exec prisma migrate deploy
-      - name: Seed Phase 13B synthetic dataset on isolated PG17
+      - name: Provision restricted attainly_runtime role and RLS policies
+        run: |
+          PGPASSWORD=ci_pg17_password psql -h 127.0.0.1 -p 55435 -U postgres -d attainly_test -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            BEGIN
+              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'attainly_runtime') THEN
+                CREATE ROLE attainly_runtime LOGIN PASSWORD 'ci_pg17_runtime_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+              END IF;
+            END
+            \$\$;
+            GRANT USAGE ON SCHEMA public TO attainly_runtime;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO attainly_runtime;
+            GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO attainly_runtime;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO attainly_runtime;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO attainly_runtime;
+          "
+      - name: Seed Phase 13B synthetic dataset on isolated PG17 (maintenance role)
+        env:
+          DATABASE_URL: ${{ env.DIRECT_URL }}
+          ATTAINLY_PG17_TEST_URL: ${{ env.DIRECT_URL }}
         run: pnpm exec tsx --import ./tests/server-only-stub.mjs scripts/seed-dypsem-demo.ts
       - name: TypeScript typecheck
         run: pnpm exec tsc --noEmit
-      - name: Run mandatory PG17 automated tests
+      - name: Run mandatory PG17 automated tests (restricted runtime role)
         run: pnpm test
       - name: Production Next.js build
         run: pnpm build
 
   migrate-and-deploy-staging:
     needs: verify
-    if: github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && inputs.allow_live_migration == 'true'
     runs-on: ubuntu-latest
     environment: staging
     steps:
@@ -67,26 +96,17 @@ jobs:
         env:
           ATTAINLY_ENV: staging
           DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.STAGING_DIRECT_URL }}
           NEXTAUTH_SECRET: ${{ secrets.STAGING_NEXTAUTH_SECRET }}
           NEXTAUTH_URL: ${{ secrets.STAGING_NEXTAUTH_URL }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.STAGING_BLOB_READ_WRITE_TOKEN }}
           CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET }}
-        run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "Skipping staging deploy checks: STAGING_DATABASE_URL secret is not configured."
-            exit 0
-          fi
-          pnpm exec tsx scripts/validate-env.ts
-      - name: Deploy reviewed Prisma migrations
+        run: pnpm exec tsx scripts/validate-env.ts
+      - name: Deploy reviewed Prisma migrations (maintenance DIRECT_URL only)
         env:
-          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
-        run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "Skipping prisma migrate deploy: STAGING_DATABASE_URL secret is not configured."
-            exit 0
-          fi
-          pnpm exec prisma migrate deploy
-      - name: Post-deploy health check & smoke verification
+          DATABASE_URL: ${{ secrets.STAGING_DIRECT_URL }}
+        run: pnpm exec prisma migrate deploy
+      - name: Post-deploy health check
         env:
           STAGING_URL: ${{ secrets.STAGING_NEXTAUTH_URL }}
         run: |

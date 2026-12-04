@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../generated/prisma/client'
-import { DEFAULT_DEMO_SEED_CONFIG } from '../lib/demo-seed/config'
+import { DEFAULT_DEMO_SEED_CONFIG, LOCAL_TEST_DEMO_PASSWORDS } from '../lib/demo-seed/config'
 import { IMPORT_CATALOG, IMPORT_TYPE_KEYS, type ImportTypeKey } from '../lib/import-types'
 import { REPORT_PACKAGE_KEYS, REPORT_PACKAGES } from '../lib/report-packages'
 import { REPORT_REGISTRY, type ReportEntityType } from '../lib/reporting-registry'
@@ -407,7 +407,7 @@ describe('Phase 13B.1 — Business Logic & Data Integrity Behavioral Closure', (
       assert.equal(stuDir.total, 1200, 'Disabled demo student logins must remain in institutional student directory')
       assert.equal(facDir.total, 90, 'Disabled demo faculty logins must remain in institutional faculty directory')
 
-      const creds = DEFAULT_DEMO_SEED_CONFIG.allowlistedCredentials ?? {}
+      const creds = LOCAL_TEST_DEMO_PASSWORDS
       const adminUser = await prisma.user.findUnique({
         where: { institutionId_email: { institutionId: instId, email: 'admin@dypsem.attainly.demo' } },
       })
