@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { hash } from 'bcryptjs'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '@/lib/server/api-error'
 import {
   AuthorizationError,
   requirePermission,
@@ -539,13 +540,29 @@ export async function confirmImportJob(input: {
     throw new Error('Cannot execute import: 0 valid rows in staged job.')
   }
 
+  const shouldBackground =
+    input.runInBackground ?? job.validRows > IMPORT_SYNC_ROW_THRESHOLD
+
+  const isProdOrLive =
+    process.env.NODE_ENV === 'production' ||
+    process.env.ATTAINLY_ENV === 'production' ||
+    process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+  if (
+    shouldBackground &&
+    (job.importType === 'STUDENT_IDENTITY' || job.importType === 'FACULTY_IDENTITY') &&
+    isProdOrLive &&
+    process.env.ATTAINLY_ALLOW_BG_IDENTITY_IMPORT !== 'true'
+  ) {
+    throw new ClientError(
+      'Background identity provisioning is disabled without transactional credential delivery; split into synchronous batches.',
+      503,
+    )
+  }
+
   await prisma.importJob.update({
     where: { institutionId_id: { institutionId: job.institutionId, id: job.id } },
     data: { status: 'QUEUED' },
   })
-
-  const shouldBackground =
-    input.runInBackground ?? job.validRows > IMPORT_SYNC_ROW_THRESHOLD
 
   if (shouldBackground) {
     return prisma.importJob.findUnique({
@@ -771,6 +788,20 @@ async function applySingleImportRow(input: {
 
       const studentRoleId = ctx.roleIdByKey.get('STUDENT')
       if (!studentRoleId) throw new Error('STUDENT role is not configured for this institution.')
+      const isProdOrLiveStu =
+        process.env.NODE_ENV === 'production' ||
+        process.env.ATTAINLY_ENV === 'production' ||
+        process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+      if (
+        (isProdOrLiveStu || process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL === 'true') &&
+        process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL !== 'false'
+      ) {
+        const crossMatch = await prisma.user.findFirst({
+          where: { email, institutionId: { not: institutionId } },
+          select: { id: true },
+        })
+        if (crossMatch) throw new Error('Unable to provision this email address in this institution.')
+      }
       const tempPwd = generateTemporaryPassword(14)
       const passwordHash = await hash(tempPwd, 10)
 
@@ -863,6 +894,20 @@ async function applySingleImportRow(input: {
 
       const facultyRoleId = ctx.roleIdByKey.get('FACULTY')
       if (!facultyRoleId) throw new Error('FACULTY role is not configured for this institution.')
+      const isProdOrLiveFac =
+        process.env.NODE_ENV === 'production' ||
+        process.env.ATTAINLY_ENV === 'production' ||
+        process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+      if (
+        (isProdOrLiveFac || process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL === 'true') &&
+        process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL !== 'false'
+      ) {
+        const crossMatch = await prisma.user.findFirst({
+          where: { email, institutionId: { not: institutionId } },
+          select: { id: true },
+        })
+        if (crossMatch) throw new Error('Unable to provision this email address in this institution.')
+      }
       const tempPwd = generateTemporaryPassword(14)
       const passwordHash = await hash(tempPwd, 10)
 

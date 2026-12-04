@@ -35,6 +35,24 @@ export class PrismaUserImportRepository implements UserImportRepository<UserImpo
         continue
       }
 
+      const isProdOrLive =
+        process.env.NODE_ENV === 'production' ||
+        process.env.ATTAINLY_ENV === 'production' ||
+        process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+      if (
+        (isProdOrLive || process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL === 'true') &&
+        process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL !== 'false'
+      ) {
+        const crossTenantMatch = await prisma.user.findFirst({
+          where: { email: user.email, institutionId: { not: input.institutionId } },
+          select: { id: true },
+        })
+        if (crossTenantMatch) {
+          skippedCount++
+          continue
+        }
+      }
+
       const temporaryPassword = generateTemporaryPassword(14)
       const passwordHash = await hash(temporaryPassword, 12)
       const roleId = roleIds.get(user.roleKey)!

@@ -202,7 +202,7 @@ export async function generateDypsemDemoDataset(
         courses: 4,
         academicYears: config.academicYears.length,
         batches: config.batches.length,
-        users: 1290 + (includeControlTenant ? 2 : 0),
+        users: 1292 + (includeControlTenant ? 2 : 0),
         students: 1200,
         faculty: 90,
         events: config.eventsTarget,

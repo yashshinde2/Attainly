@@ -46,6 +46,22 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
     data: CreateInstitutionUserInput
   }): Promise<{ user: UserWithRole; temporaryPassword: string }> {
     const email = input.data.email.trim().toLowerCase()
+    const isProdOrLive =
+      process.env.NODE_ENV === 'production' ||
+      process.env.ATTAINLY_ENV === 'production' ||
+      process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+    if (
+      (isProdOrLive || process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL === 'true') &&
+      process.env.ATTAINLY_PREVENT_AMBIGUOUS_CROSS_TENANT_EMAIL !== 'false'
+    ) {
+      const crossTenantMatch = await prisma.user.findFirst({
+        where: { email, institutionId: { not: input.institutionId } },
+        select: { id: true },
+      })
+      if (crossTenantMatch) {
+        throw new Error('Unable to provision this email address in this institution.')
+      }
+    }
     const role = await prisma.role.findUnique({
       where: {
         institutionId_key: {
