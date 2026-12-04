@@ -1,5 +1,6 @@
 import 'server-only'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '@/lib/server/api-error'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 
@@ -341,6 +342,14 @@ export async function executeConflictAwareRollback(input: {
   principal: AuthenticatedPrincipal
   jobId: string
 }) {
+  const isProdOrLive =
+    process.env.NODE_ENV === 'production' ||
+    process.env.ATTAINLY_ENV === 'production' ||
+    process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+  if (isProdOrLive && process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK !== 'true') {
+    throw new ClientError('Import rollback mutations are disabled server-side in controlled live demo.', 403)
+  }
+
   const { institutionId } = input.principal
   const preview = await previewImportRollback(input)
 
@@ -415,9 +424,38 @@ export async function executeConflictAwareRollback(input: {
           skippedOrConflicted.push(conflictItem)
           continue
         }
-        await delegate.deleteMany({
-          where: { institutionId, id: item.targetRecordId },
-        })
+        const freshVersion = typeof fresh.version === 'number' ? fresh.version : 1
+        if (freshVersion > 1) {
+          skippedOrConflicted.push({
+            ...item,
+            action: 'CONFLICT',
+            reason: `Record version incremented to v${freshVersion} between preview and execution.`,
+          })
+          continue
+        }
+        const depReason = await hasDependentReferences(institutionId, item.targetModel, item.targetRecordId, txDb)
+        if (depReason) {
+          skippedOrConflicted.push({
+            ...item,
+            action: 'CONFLICT',
+            reason: depReason,
+          })
+          continue
+        }
+        const deleteWhere: Record<string, unknown> = { institutionId, id: item.targetRecordId }
+        if (fresh.updatedAt) {
+          deleteWhere.updatedAt =
+            fresh.updatedAt instanceof Date ? fresh.updatedAt : new Date(String(fresh.updatedAt))
+        }
+        const deleted = await delegate.deleteMany({ where: deleteWhere })
+        if (deleted.count === 0) {
+          skippedOrConflicted.push({
+            ...item,
+            action: 'CONFLICT',
+            reason: 'Concurrent modification detected during atomic conditional delete.',
+          })
+          continue
+        }
         deletedCount += 1
         rolledBackRowIds.push(item.rowId)
       } else if (item.action === 'WILL_RESTORE') {
@@ -426,7 +464,8 @@ export async function executeConflictAwareRollback(input: {
           const restoreData = sanitizeRestoreData(before as Record<string, unknown>)
           const condWhere: Record<string, unknown> = { institutionId, id: item.targetRecordId }
           if (fresh.updatedAt) {
-            condWhere.updatedAt = new Date(String(fresh.updatedAt))
+            condWhere.updatedAt =
+              fresh.updatedAt instanceof Date ? fresh.updatedAt : new Date(String(fresh.updatedAt))
           }
           const updated = await delegate.updateMany({
             where: condWhere,

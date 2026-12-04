@@ -377,7 +377,7 @@ export async function replaceDocumentWithNewVersion(input: {
       sizeBytes: uploaded.sizeBytes,
       sha256: uploaded.sha256,
       scanStatus: uploaded.scanStatus,
-      scannedAt: new Date(),
+      scannedAt: uploaded.scannedAt,
       entityType: existing.entityType,
       entityId: existing.entityId,
       version: nextVersion,

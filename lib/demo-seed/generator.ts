@@ -158,6 +158,26 @@ export async function generateDypsemDemoDataset(
     requireExternal,
   })
   const includeControlTenant = options?.includeControlTenant ?? !(isProd || isLiveFlag)
+  const instId = config.institution.id
+
+  // G02: Run actual collision checks in BOTH dry-run and live execution before any writes
+  if (isProd || isLiveFlag) {
+    const existingInst = await prisma.institution.findFirst({
+      where: { OR: [{ id: instId }, { slug: config.institution.slug }] },
+      select: { id: true, slug: true },
+    })
+    if (existingInst) {
+      throw new Error(
+        `Live reseed is disabled: institution (${existingInst.slug}) already exists. Only one-time fresh-institution live seed is permitted.`,
+      )
+    }
+    const existingUsers = await prisma.user.count({
+      where: { email: { in: config.allowlistedEmails } },
+    })
+    if (existingUsers > 0) {
+      throw new Error('Live seed aborted: one or more allowlisted demo emails already exist in target database.')
+    }
+  }
 
   if (options?.dryRun) {
     const dryManifest: DemoSeedManifest = {
@@ -210,27 +230,21 @@ export async function generateDypsemDemoDataset(
     }
     return hash(secret, 10)
   }
-  const instId = config.institution.id
 
-  // F05 / F06: One-time fresh-institution live seed preflight; disable live reseed by default
-  if (isProd || isLiveFlag) {
-    const existingInst = await prisma.institution.findFirst({
-      where: { OR: [{ id: instId }, { slug: config.institution.slug }] },
-      select: { id: true, slug: true },
-    })
-    if (existingInst) {
-      throw new Error(
-        `Live reseed is disabled: institution (${existingInst.slug}) already exists. Only one-time fresh-institution live seed is permitted.`,
-      )
+  // G02: Protect against concurrent live seeds using a PostgreSQL advisory lock
+  let advisoryLockAcquired = false
+  if ((isProd || isLiveFlag) && typeof prisma.$queryRawUnsafe === 'function') {
+    const lockRows = (await prisma.$queryRawUnsafe(
+      `SELECT pg_try_advisory_lock(hashtext('dypsem_demo_seed_' || $1)) AS acquired`,
+      instId,
+    )) as Array<{ acquired: boolean }>
+    if (!lockRows[0]?.acquired) {
+      throw new Error('Concurrent live seed detected: another seed process holds the advisory lock for this institution.')
     }
-    const existingUsers = await prisma.user.count({
-      where: { email: { in: config.allowlistedEmails } },
-    })
-    if (existingUsers > 0) {
-      throw new Error('Live seed aborted: one or more allowlisted demo emails already exist in target database.')
-    }
+    advisoryLockAcquired = true
   }
 
+  try {
   // 1. Institution + InstitutionConfig (P1.10: never overwrite existing config on reseed)
   await prisma.institution.upsert({
     where: { id: instId },
@@ -1407,4 +1421,25 @@ export async function generateDypsemDemoDataset(
   writeManifest(manifest, manifestPath)
 
   return { manifest, durationMs: Date.now() - startedAt }
+  } catch (err) {
+    if (isProd || isLiveFlag) {
+      try {
+        await prisma.institution.deleteMany({ where: { id: instId } })
+      } catch {
+        // Best-effort recovery cleanup for partial fresh-institution insertion
+      }
+    }
+    throw err
+  } finally {
+    if (advisoryLockAcquired && typeof prisma.$queryRawUnsafe === 'function') {
+      try {
+        await prisma.$queryRawUnsafe(
+          `SELECT pg_advisory_unlock(hashtext('dypsem_demo_seed_' || $1))`,
+          instId,
+        )
+      } catch {
+        // Ignore unlock errors on disconnect
+      }
+    }
+  }
 }

@@ -7,7 +7,7 @@ import * as zlib from 'node:zlib'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../generated/prisma/client'
-import { resolveDemoSeedCredentials, DEFAULT_DEMO_SEED_CONFIG } from '../lib/demo-seed/config'
+import { resolveDemoSeedCredentials, DEFAULT_DEMO_SEED_CONFIG, DEMO_CREDENTIAL_ENV_KEYS } from '../lib/demo-seed/config'
 import { generateDypsemDemoDataset } from '../lib/demo-seed/generator'
 import { cleanupDypsemDemoDataset } from '../lib/demo-seed/cleanup'
 import { resolveSeedOrCleanupTarget, computeTargetFingerprint } from '../lib/demo-seed/target-guard'
@@ -30,7 +30,9 @@ import {
 import { PrismaEventRepository } from '../lib/server/repositories/event-repository'
 import { generateInspectionZipPackage } from '../lib/server/services/inspection'
 import { stageImportJob, confirmImportJob, rollbackImportJob } from '../lib/server/services/import-center'
-import { previewImportRollback } from '../lib/server/services/import-rollback'
+import { previewImportRollback, executeConflictAwareRollback } from '../lib/server/services/import-rollback'
+import { uploadDocument } from '../lib/server/services/uploads'
+import { enqueueInspectionExportJob, processExportJob } from '../lib/server/services/export-jobs'
 
 const PG17_URL = process.env.ATTAINLY_PG17_TEST_URL
 
@@ -735,7 +737,9 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
 
       // F07: destructive identity rollback (StudentProfile) is blocked server-side in controlled/production mode
       const prevAEnv = process.env.ATTAINLY_ENV
+      const prevCtrlRb = process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK
       process.env.ATTAINLY_ENV = 'production'
+      process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK = 'true'
       try {
         const rbIdentity = await rollbackImportJob({ principal: admin, jobId: staged.jobId })
         assert.ok(rbIdentity.skippedOrConflictedCount >= 1)
@@ -746,11 +750,256 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
       } finally {
         if (prevAEnv === undefined) delete process.env.ATTAINLY_ENV
         else process.env.ATTAINLY_ENV = prevAEnv
+        if (prevCtrlRb === undefined) delete process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK
+        else process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK = prevCtrlRb
       }
     } finally {
       await prisma.institution.deleteMany({ where: { id: instId } })
       await prisma.$disconnect()
       await pool.end()
+    }
+  })
+
+  it('G01: uploadDocument blocks disabled/non-CLEAN scans in production with zero storage writes and accurate scannedAt', async () => {
+    const prevEnv = process.env.ATTAINLY_ENV
+    const prevClam = process.env.ATTAINLY_ENABLE_CLAMAV
+    const prevUnscanned = process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS
+    try {
+      process.env.ATTAINLY_ENV = 'production'
+      delete process.env.ATTAINLY_ENABLE_CLAMAV
+      delete process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS
+
+      let storageWrites = 0
+      const storage = {
+        async upload() {
+          storageWrites += 1
+          return { fileUrl: 'local://x' }
+        },
+        async read() { return Buffer.from('x') },
+        async delete() {},
+      }
+      const g01Principal = {
+        userId: 'user_g01',
+        institutionId: 'inst_g01',
+        email: 'g01@test.local',
+        firstName: 'G01',
+        lastName: 'User',
+        roleKey: 'STUDENT' as const,
+        roleId: 'r_g01',
+        permissions: ['document:upload'] as const,
+        departmentId: null,
+        sessionVersion: 1,
+      }
+      await assert.rejects(
+        () =>
+          uploadDocument({
+            principal: g01Principal as never,
+            file: new File([Buffer.from('%PDF-1.4\nhello')], 'doc.pdf', { type: 'application/pdf' }),
+            storage,
+          }),
+        /Uploads are disabled/i,
+      )
+      assert.equal(storageWrites, 0)
+
+      const prevPort = process.env.ATTAINLY_CLAMAV_PORT
+      process.env.ATTAINLY_ENABLE_CLAMAV = 'true'
+      process.env.ATTAINLY_CLAMAV_PORT = '1'
+      await assert.rejects(
+        () =>
+          uploadDocument({
+            principal: g01Principal as never,
+            file: new File([Buffer.from('%PDF-1.4\nhello')], 'doc.pdf', { type: 'application/pdf' }),
+            storage,
+          }),
+      )
+      assert.equal(storageWrites, 0)
+      if (prevPort === undefined) delete process.env.ATTAINLY_CLAMAV_PORT
+      else process.env.ATTAINLY_CLAMAV_PORT = prevPort
+
+      delete process.env.ATTAINLY_ENV
+      delete process.env.ATTAINLY_ENABLE_CLAMAV
+      process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS = 'true'
+      const devUnscanned = await uploadDocument({
+        principal: g01Principal as never,
+        file: new File([Buffer.from('%PDF-1.4\nhello')], 'doc.pdf', { type: 'application/pdf' }),
+        storage,
+      })
+      assert.equal(devUnscanned.scannedAt, null)
+    } finally {
+      if (prevEnv === undefined) delete process.env.ATTAINLY_ENV
+      else process.env.ATTAINLY_ENV = prevEnv
+      if (prevClam === undefined) delete process.env.ATTAINLY_ENABLE_CLAMAV
+      else process.env.ATTAINLY_ENABLE_CLAMAV = prevClam
+      if (prevUnscanned === undefined) delete process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS
+      else process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS = prevUnscanned
+    }
+  })
+
+  it('G02: computeTargetFingerprint binds projectRef/systemIdentifier and dryRun runs live collision check', async () => {
+    const fpA = computeTargetFingerprint('db.host', '5432', 'postgres', 'proj_alpha', 'sys_111')
+    const fpB = computeTargetFingerprint('db.host', '5432', 'postgres', 'proj_beta', 'sys_111')
+    const fpC = computeTargetFingerprint('db.host', '5432', 'postgres', 'proj_alpha', 'sys_222')
+    assert.notEqual(fpA, fpB)
+    assert.notEqual(fpA, fpC)
+
+    const prevDemo = process.env.ATTAINLY_ALLOW_DEMO_SEED
+    const prevLive = process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED
+    const prevCreds: Record<string, string | undefined> = {}
+    try {
+      process.env.ATTAINLY_ALLOW_DEMO_SEED = 'true'
+      process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED = 'true'
+      DEFAULT_DEMO_SEED_CONFIG.allowlistedEmails.forEach((email, idx) => {
+        const envKey = DEMO_CREDENTIAL_ENV_KEYS[email]
+        if (envKey) {
+          prevCreds[envKey] = process.env[envKey]
+          process.env[envKey] = `UniquePass_${idx}_2026_Secure!`
+        }
+      })
+      const dummyPrisma = {
+        institution: {
+          async findFirst() {
+            return { id: 'existing_inst', slug: 'dypsem-kolhapur' }
+          },
+        },
+        user: { async count() { return 0 } },
+      }
+      await assert.rejects(
+        () =>
+          generateDypsemDemoDataset(
+            dummyPrisma as unknown as PrismaClient,
+            DEFAULT_DEMO_SEED_CONFIG,
+            { dryRun: true, manifestPath: path.join(os.tmpdir(), 'nonexistent-g02-manifest.json') },
+          ),
+        /Live reseed is disabled/i,
+      )
+    } finally {
+      for (const [k, v] of Object.entries(prevCreds)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      if (prevDemo === undefined) delete process.env.ATTAINLY_ALLOW_DEMO_SEED
+      else process.env.ATTAINLY_ALLOW_DEMO_SEED = prevDemo
+      if (prevLive === undefined) delete process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED
+      else process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED = prevLive
+    }
+  })
+
+  it('G04: resolveIstTimestampWindow converts academic-year boundaries into Asia/Kolkata window for EVENTS report', async (t) => {
+    if (!PG17_URL) return t.skip('ATTAINLY_PG17_TEST_URL not set')
+    const pool = new Pool({ connectionString: PG17_URL })
+    const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
+    const instId = `inst_g04_${Date.now()}`
+    try {
+      await prisma.institution.create({ data: { id: instId, name: 'G04 Inst', slug: instId } })
+      const role = await prisma.role.create({ data: { institutionId: instId, key: 'INSTITUTION_ADMIN', name: 'Admin' } })
+      const user = await prisma.user.create({
+        data: { institutionId: instId, roleId: role.id, email: `${instId}@test.local`, firstName: 'G04', lastName: 'Admin' },
+      })
+      const dept = await prisma.department.create({ data: { institutionId: instId, name: 'CSE', code: 'CSE' } })
+      const ay = await prisma.academicYear.create({
+        data: {
+          institutionId: instId,
+          label: '2023-24',
+          startDate: new Date('2023-07-01T00:00:00.000Z'),
+          endDate: new Date('2024-06-30T00:00:00.000Z'),
+          isCurrent: false,
+        },
+      })
+      // July 1 01:00 AM IST = 2023-06-30T19:30:00.000Z -> MUST BE INCLUDED in 2023-24
+      await prisma.event.create({
+        data: {
+          institutionId: instId,
+          departmentId: dept.id,
+          title: 'July 1 Early IST Event',
+          type: 'TECHNICAL',
+          startsAt: new Date('2023-06-30T19:30:00.000Z'),
+          endsAt: new Date('2023-06-30T20:30:00.000Z'),
+          status: 'COMPLETED',
+        },
+      })
+      // June 30 11:30 PM IST = 2023-06-30T18:00:00.000Z -> MUST BE EXCLUDED from 2023-24
+      await prisma.event.create({
+        data: {
+          institutionId: instId,
+          departmentId: dept.id,
+          title: 'June 30 Late IST Event',
+          type: 'TECHNICAL',
+          startsAt: new Date('2023-06-30T18:00:00.000Z'),
+          endsAt: new Date('2023-06-30T18:20:00.000Z'),
+          status: 'COMPLETED',
+        },
+      })
+
+      const principal = {
+        userId: user.id,
+        institutionId: instId,
+        email: user.email,
+        firstName: 'G04',
+        lastName: 'Admin',
+        roleKey: 'INSTITUTION_ADMIN' as const,
+        roleId: role.id,
+        permissions: ['report:view', 'institution:manage'] as const,
+        departmentId: null,
+        sessionVersion: 1,
+      }
+      const res = await runStudioReport(principal as never, 'EVENTS', { academicYearId: ay.id })
+      const titles = res.rows.map((r) => String(r.title ?? ''))
+      assert.ok(titles.includes('July 1 Early IST Event'), `Expected July 1 Early IST Event in ${JSON.stringify(titles)}`)
+      assert.ok(!titles.includes('June 30 Late IST Event'), `Did not expect June 30 Late IST Event in ${JSON.stringify(titles)}`)
+    } finally {
+      await prisma.event.deleteMany({ where: { institutionId: instId } })
+      await prisma.academicYear.deleteMany({ where: { institutionId: instId } })
+      await prisma.department.deleteMany({ where: { institutionId: instId } })
+      await prisma.user.deleteMany({ where: { institutionId: instId } })
+      await prisma.role.deleteMany({ where: { institutionId: instId } })
+      try {
+        await prisma.institution.deleteMany({ where: { id: instId } })
+      } catch {
+        // attainly_runtime has least-privilege DELETE denial on Institution
+      }
+      await prisma.$disconnect()
+      await pool.end()
+    }
+  })
+
+  it('G05 & G06: controlled-demo blocks background inspection export and import rollback mutations server-side', async () => {
+    const prevEnv = process.env.ATTAINLY_ENV
+    const prevBg = process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT
+    const prevRb = process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK
+    try {
+      process.env.ATTAINLY_ENV = 'production'
+      delete process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT
+      delete process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK
+
+      const principal = {
+        userId: 'u1',
+        institutionId: 'inst1',
+        email: 'a@b.c',
+        firstName: 'A',
+        lastName: 'B',
+        roleKey: 'INSTITUTION_ADMIN' as const,
+        roleId: 'r1',
+        permissions: ['report:view', 'import:execute'] as const,
+        departmentId: null,
+        sessionVersion: 1,
+      }
+      await assert.rejects(
+        () => enqueueInspectionExportJob(principal as never, 'col1'),
+        /Background inspection export is disabled/i,
+      )
+      const jobRes = await processExportJob({ institutionId: 'inst1', id: 'job1' })
+      assert.equal(jobRes.status, 'FAILED')
+      await assert.rejects(
+        () => executeConflictAwareRollback({ principal: principal as never, jobId: 'imp1' }),
+        /Import rollback mutations are disabled/i,
+      )
+    } finally {
+      if (prevEnv === undefined) delete process.env.ATTAINLY_ENV
+      else process.env.ATTAINLY_ENV = prevEnv
+      if (prevBg === undefined) delete process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT
+      else process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT = prevBg
+      if (prevRb === undefined) delete process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK
+      else process.env.ATTAINLY_ALLOW_CONTROLLED_ROLLBACK = prevRb
     }
   })
 })

@@ -26,8 +26,15 @@ export async function uploadDocument(input: {
   sizeBytes: number
   sha256: string
   scanStatus: DocumentScanStatus
+  scannedAt: Date | null
 }> {
   requirePermission(input.principal, 'document:upload')
+  const isProdOrLive = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
+  const allowUnscanned = process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS === 'true'
+  if (isProdOrLive && process.env.ATTAINLY_ENABLE_CLAMAV !== 'true' && !allowUnscanned) {
+    throw new ClientError('Document uploads are disabled in controlled live demo until malware scanning is active.', 503)
+  }
+
   if (input.file.size < 1 || input.file.size > MAX_DOCUMENT_BYTES) {
     throw new ClientError('Document must be between 1 byte and 10 MB.')
   }
@@ -54,6 +61,9 @@ export async function uploadDocument(input: {
   if (scan.status === 'QUARANTINED') {
     throw new ClientError('Document failed security scan and was quarantined.', 422)
   }
+  if (isProdOrLive && !allowUnscanned && scan.status !== 'CLEAN') {
+    throw new ClientError(`Document upload blocked: security scan status is ${scan.status}.`, 422)
+  }
 
   const sha256 = createHash('sha256').update(buffer).digest('hex')
 
@@ -75,5 +85,6 @@ export async function uploadDocument(input: {
     sizeBytes: input.file.size,
     sha256,
     scanStatus: scan.status,
+    scannedAt: scan.status === 'CLEAN' ? new Date() : null,
   }
 }

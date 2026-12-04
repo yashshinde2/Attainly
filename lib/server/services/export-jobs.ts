@@ -9,6 +9,7 @@ import { del, get, put } from '@vercel/blob'
 import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '../api-error'
 import { requirePermission, type AuthenticatedPrincipal, type PermissionKey } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { buildCsvContent } from '@/lib/report-types'
@@ -54,7 +55,10 @@ function buildDocumentWhereForCollection(
   collection: { documentIds: string[]; departmentIds: string[] },
   allowedDepts: string[] | null,
 ) {
-  const effectiveDepts = allowedDepts ?? (collection.departmentIds.length > 0 ? collection.departmentIds : null)
+  const effectiveDepts =
+    allowedDepts && collection.departmentIds.length > 0
+      ? allowedDepts.filter((id) => collection.departmentIds.includes(id))
+      : allowedDepts ?? (collection.departmentIds.length > 0 ? collection.departmentIds : null)
   return {
     institutionId,
     scanStatus: 'CLEAN',
@@ -118,6 +122,17 @@ export async function enqueueInspectionExportJob(
   principal: AuthenticatedPrincipal,
   collectionId: string,
 ) {
+  const isProdOrLive =
+    process.env.NODE_ENV === 'production' ||
+    process.env.ATTAINLY_ENV === 'production' ||
+    process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+  if (isProdOrLive && process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT !== 'true') {
+    throw new ClientError(
+      'Background inspection export is disabled in controlled demo; use synchronous inspection export.',
+      503,
+    )
+  }
+
   const { collection } = await resolveCollectionForExport(principal, collectionId)
   const preflight = await preflightInspectionExport(principal, collectionId)
 
@@ -395,6 +410,17 @@ export async function processExportJob(job: { institutionId: string; id: string 
   status: 'COMPLETED' | 'CANCELLED' | 'FAILED'
   errorMessage?: string
 }> {
+  const isProdOrLive =
+    process.env.NODE_ENV === 'production' ||
+    process.env.ATTAINLY_ENV === 'production' ||
+    process.env.ATTAINLY_ALLOW_LIVE_DEMO_SEED === 'true'
+  if (isProdOrLive && process.env.ATTAINLY_ALLOW_BG_INSPECTION_EXPORT !== 'true') {
+    return {
+      status: 'FAILED',
+      errorMessage: 'Background inspection export is disabled in controlled demo.',
+    }
+  }
+
   const writer = new StreamingZipWriter(`export-${job.id}`)
   const usedPaths = new Set<string>()
 

@@ -83,8 +83,16 @@ async function resolveIstTimestampWindow(
     academicYearId: filters.academicYearId,
     academicYearIds: filters.academicYearIds,
   })
-  let from = base.window?.from
-  let to = base.window?.to
+  const toIstBound = (d: Date | undefined, endOfDay: boolean): Date | undefined =>
+    d ? (parseIstDateBound(d.toISOString().slice(0, 10), endOfDay) ?? d) : undefined
+
+  let from = toIstBound(base.window?.from, false)
+  let to = toIstBound(base.window?.to, true)
+  const intervals = base.window?.intervals?.map((interval) => ({
+    from: toIstBound(interval.from, false) ?? interval.from,
+    to: toIstBound(interval.to, true) ?? interval.to,
+  }))
+
   if (filters.dateFrom) {
     const parsed = parseIstDateBound(filters.dateFrom, false)
     if (parsed) from = parsed
@@ -93,8 +101,8 @@ async function resolveIstTimestampWindow(
     const parsed = parseIstDateBound(filters.dateTo, true)
     if (parsed) to = parsed
   }
-  return from || to || base.window?.intervals?.length
-    ? { from, to, intervals: base.window?.intervals }
+  return from || to || intervals?.length
+    ? { from, to, intervals }
     : undefined
 }
 
@@ -412,7 +420,10 @@ export async function runStudioReport(
         const { pagedAch, totalCount, uniqueGroups, missingAwardedCount } =
           filters.exportAll && typeof (prisma as unknown as { $transaction?: unknown }).$transaction === 'function'
             ? await prisma
-                .$transaction((tx) => runSqlQuery(tx as unknown as typeof prisma), { isolationLevel: 'RepeatableRead' })
+                .$transaction((tx) => runSqlQuery(tx as unknown as typeof prisma), {
+                  isolationLevel: 'RepeatableRead',
+                  timeout: 30000,
+                })
                 .catch((err) => {
                   if (err instanceof TypeError) return runSqlQuery(prisma)
                   throw err

@@ -5,15 +5,26 @@ import { DEFAULT_DEMO_SEED_CONFIG } from './config'
 export interface ResolvedSeedTarget {
   connectionString: string
   host: string
+  port: string
   database: string
+  projectRef?: string
   targetFingerprint: string
   isLive: boolean
   dryRun: boolean
 }
 
-export function computeTargetFingerprint(host: string, port: string, database: string): string {
+export function computeTargetFingerprint(
+  host: string,
+  port: string,
+  database: string,
+  projectRef?: string,
+  systemIdentifier?: string,
+): string {
   const effectivePort = port || '5432'
-  return createHash('sha256').update(`${host.toLowerCase()}:${effectivePort}/${database}`).digest('hex').slice(0, 24)
+  return createHash('sha256')
+    .update(`${host.toLowerCase()}:${effectivePort}/${database}/${projectRef ?? ''}/${systemIdentifier ?? ''}`)
+    .digest('hex')
+    .slice(0, 24)
 }
 
 function isRuntimeUsername(username: string): boolean {
@@ -63,11 +74,17 @@ export function resolveSeedOrCleanupTarget(
     if (isRuntimeUsername(parsed.username)) {
       throw new Error(`Live ${mode} blocked: attainly_runtime is least-privilege runtime-only; use maintenance role.`)
     }
+    const projectRef = process.env.ATTAINLY_CONFIRM_SUPABASE_PROJECT_REF
+    if (!projectRef) {
+      throw new Error(`Live ${mode} blocked: ATTAINLY_CONFIRM_SUPABASE_PROJECT_REF is required.`)
+    }
     return {
       connectionString: url,
       host: parsed.hostname,
+      port: parsed.port || '5432',
       database: dbName,
-      targetFingerprint: computeTargetFingerprint(parsed.hostname, parsed.port, dbName),
+      projectRef,
+      targetFingerprint: computeTargetFingerprint(parsed.hostname, parsed.port, dbName, projectRef),
       isLive: true,
       dryRun,
     }
@@ -87,6 +104,7 @@ export function resolveSeedOrCleanupTarget(
   return {
     connectionString: localUrl,
     host: parsed.hostname,
+    port: parsed.port || '5432',
     database: dbName,
     targetFingerprint: computeTargetFingerprint(parsed.hostname, parsed.port, dbName),
     isLive: false,
@@ -109,5 +127,23 @@ export async function verifyConnectedMaintenanceTarget(
   }
   if (actualDb && actualDb !== target.database) {
     throw new Error(`Target mismatch: connected database "${actualDb}" !== expected "${target.database}".`)
+  }
+  // Bind fingerprint to PG cluster system_identifier when available
+  try {
+    const sysRows = await prisma.$queryRawUnsafe<Array<{ sid: string }>>(
+      `SELECT system_identifier::text AS sid FROM pg_control_system()`,
+    )
+    const sid = sysRows[0]?.sid
+    if (sid) {
+      target.targetFingerprint = computeTargetFingerprint(
+        target.host,
+        target.port,
+        target.database,
+        target.projectRef,
+        sid,
+      )
+    }
+  } catch {
+    // Non-fatal if pg_control_system() is restricted
   }
 }
