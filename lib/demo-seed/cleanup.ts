@@ -68,12 +68,13 @@ export async function cleanupDypsemDemoDataset(
     }
   }
 
-  if (
-    options?.expectedTargetFingerprint &&
-    manifest.targetFingerprint &&
-    manifest.targetFingerprint !== options.expectedTargetFingerprint
-  ) {
-    throw new Error('Cleanup aborted: manifest targetFingerprint does not match connected target database.')
+  if (options?.expectedTargetFingerprint) {
+    if (!manifest.targetFingerprint) {
+      throw new Error('Cleanup aborted: unbound manifest lacks targetFingerprint.')
+    }
+    if (manifest.targetFingerprint !== options.expectedTargetFingerprint) {
+      throw new Error('Cleanup aborted: manifest targetFingerprint does not match connected target database.')
+    }
   }
 
   const instIds = manifest.ids.institutionIds ?? []

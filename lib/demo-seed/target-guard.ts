@@ -11,8 +11,9 @@ export interface ResolvedSeedTarget {
   dryRun: boolean
 }
 
-export function computeTargetFingerprint(host: string, database: string): string {
-  return createHash('sha256').update(`${host.toLowerCase()}/${database}`).digest('hex').slice(0, 24)
+export function computeTargetFingerprint(host: string, port: string, database: string): string {
+  const effectivePort = port || '5432'
+  return createHash('sha256').update(`${host.toLowerCase()}:${effectivePort}/${database}`).digest('hex').slice(0, 24)
 }
 
 function isRuntimeUsername(username: string): boolean {
@@ -66,7 +67,7 @@ export function resolveSeedOrCleanupTarget(
       connectionString: url,
       host: parsed.hostname,
       database: dbName,
-      targetFingerprint: computeTargetFingerprint(parsed.hostname, dbName),
+      targetFingerprint: computeTargetFingerprint(parsed.hostname, parsed.port, dbName),
       isLive: true,
       dryRun,
     }
@@ -87,7 +88,7 @@ export function resolveSeedOrCleanupTarget(
     connectionString: localUrl,
     host: parsed.hostname,
     database: dbName,
-    targetFingerprint: computeTargetFingerprint(parsed.hostname, dbName),
+    targetFingerprint: computeTargetFingerprint(parsed.hostname, parsed.port, dbName),
     isLive: false,
     dryRun,
   }

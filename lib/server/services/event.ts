@@ -183,13 +183,14 @@ export async function enterEventResults<TEvent, TParticipation>(input: {
   results: unknown
 }): Promise<void> {
   requirePermission(input.principal, 'event:enter_results')
+  const { institutionId } = input.principal
   const eventId = z.string().min(1).parse(input.eventId)
   const results = resultInput.parse(input.results)
   if (new Set(results.map((result) => result.userId)).size !== results.length) {
     throw new Error('Each participant may only appear once per event result entry.')
   }
   const existing = await input.repository.getById({
-    institutionId: input.principal.institutionId,
+    institutionId,
     eventId,
   })
   if (existing) {
@@ -200,12 +201,51 @@ export async function enterEventResults<TEvent, TParticipation>(input: {
       throw new Error('Event must be marked COMPLETED before entering and syncing results.')
     }
   }
-  await input.repository.enterResults({
-    institutionId: input.principal.institutionId,
-    eventId,
-    results,
+
+  // F02: Execute result update and profile synchronization inside one atomic transaction
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${eventId} FOR UPDATE`
+    const lockedEvent = await tx.event.findUnique({
+      where: { institutionId_id: { institutionId, id: eventId } },
+      include: {
+        institution: { select: { name: true } },
+        department: { select: { name: true, code: true } },
+      },
+    })
+    if (!lockedEvent) throw new Error('Event not found.')
+    if (lockedEvent.status !== 'COMPLETED') {
+      throw new Error('Event must be marked COMPLETED before entering and syncing results.')
+    }
+
+    for (const result of results) {
+      const part = await tx.eventParticipation.findUnique({
+        where: {
+          institutionId_eventId_userId: { institutionId, eventId, userId: result.userId },
+        },
+        select: { id: true, registrationStatus: true },
+      })
+      if (!part || part.registrationStatus === 'CANCELLED') {
+        throw new Error(`Participant ${result.userId} must be actively registered before entering results.`)
+      }
+      await tx.eventParticipation.update({
+        where: {
+          institutionId_eventId_userId: { institutionId, eventId, userId: result.userId },
+        },
+        data: {
+          role: result.role,
+          position: result.position ?? null,
+          certificateUrl: result.certificateUrl ?? null,
+        },
+      })
+    }
+
+    await syncEventParticipationsInTx(
+      tx,
+      input.principal,
+      lockedEvent,
+      results.map((r) => r.userId),
+    )
   })
-  await confirmAndSyncEventParticipations(input.principal, eventId, results.map((r) => r.userId))
 }
 
 export async function listOwnEventParticipations<TEvent, TParticipation>(input: {

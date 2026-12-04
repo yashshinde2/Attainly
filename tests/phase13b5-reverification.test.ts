@@ -10,7 +10,7 @@ import { PrismaClient } from '../generated/prisma/client'
 import { resolveDemoSeedCredentials, DEFAULT_DEMO_SEED_CONFIG } from '../lib/demo-seed/config'
 import { generateDypsemDemoDataset } from '../lib/demo-seed/generator'
 import { cleanupDypsemDemoDataset } from '../lib/demo-seed/cleanup'
-import { resolveSeedOrCleanupTarget } from '../lib/demo-seed/target-guard'
+import { resolveSeedOrCleanupTarget, computeTargetFingerprint } from '../lib/demo-seed/target-guard'
 import {
   validateCompletedSemesterChronology,
   resolveProgrammeMaxSemesters,
@@ -25,7 +25,9 @@ import {
   bulkImportEventParticipants,
   updateEventAttendance,
   confirmAndSyncEventParticipations,
+  enterEventResults,
 } from '../lib/server/services/event'
+import { PrismaEventRepository } from '../lib/server/repositories/event-repository'
 import { generateInspectionZipPackage } from '../lib/server/services/inspection'
 import { stageImportJob, confirmImportJob, rollbackImportJob } from '../lib/server/services/import-center'
 import { previewImportRollback } from '../lib/server/services/import-rollback'
@@ -669,6 +671,82 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
       assert.equal(parsedManifest.complete, false)
       assert.equal(parsedManifest.failedReports?.[0]?.reportType, 'NON_EXISTENT_REPORT')
       assert.equal(parsedManifest.omittedDocuments?.[0]?.originalFilename, 'ns.pdf')
+
+      // F01: EVENTS noncontiguous academicYearIds preserves intervals in resolveIstTimestampWindow
+      await prisma.event.createMany({
+        data: [
+          { institutionId: instId, departmentId: deptCse, title: 'EVT_AY23', type: 'TECHNICAL', status: 'COMPLETED', startsAt: new Date('2023-10-05T05:00:00Z'), endsAt: new Date('2023-10-05T08:00:00Z') },
+          { institutionId: instId, departmentId: deptCse, title: 'EVT_AY24_GAP', type: 'TECHNICAL', status: 'COMPLETED', startsAt: new Date('2024-10-05T05:00:00Z'), endsAt: new Date('2024-10-05T08:00:00Z') },
+          { institutionId: instId, departmentId: deptCse, title: 'EVT_AY25', type: 'TECHNICAL', status: 'COMPLETED', startsAt: new Date('2025-10-05T05:00:00Z'), endsAt: new Date('2025-10-05T08:00:00Z') },
+        ],
+      })
+      const evNonContig = await runStudioReport(admin, 'EVENTS', { academicYearIds: [ay1.id, ay3.id] })
+      assert.deepEqual(evNonContig.rows.map((r) => r.title).sort(), ['EVT_AY23', 'EVT_AY25'])
+
+      // F02: enterEventResults on non-COMPLETED event rejects atomically with 0 persisted position updates
+      const draftEvtId = `${instId}_draft_evt`
+      await prisma.event.create({
+        data: { id: draftEvtId, institutionId: instId, departmentId: deptCse, title: 'Draft Evt', type: 'TECHNICAL', status: 'PUBLISHED', startsAt: new Date('2026-12-03T05:00:00Z'), endsAt: new Date('2026-12-03T08:00:00Z') },
+      })
+      await prisma.eventParticipation.create({
+        data: { institutionId: instId, eventId: draftEvtId, userId: stuId, role: 'PARTICIPANT', registrationStatus: 'CONFIRMED', attendanceStatus: 'PRESENT' },
+      })
+      await assert.rejects(
+        () => enterEventResults({
+          principal: admin,
+          repository: new PrismaEventRepository(),
+          eventId: draftEvtId,
+          results: [{ userId: stuId, role: 'WINNER', position: '1st Place' }],
+        }),
+        /COMPLETED/i,
+      )
+      const partAfterFail = await prisma.eventParticipation.findUnique({
+        where: { institutionId_eventId_userId: { institutionId: instId, eventId: draftEvtId, userId: stuId } },
+      })
+      assert.equal(partAfterFail?.position, null)
+
+      // F04: port-aware fingerprint & unbound manifest rejection
+      assert.notEqual(
+        computeTargetFingerprint('db.example.com', '5432', 'postgres'),
+        computeTargetFingerprint('db.example.com', '6543', 'postgres'),
+      )
+      const unboundManifest = path.join(os.tmpdir(), `f04-unbound-${Date.now()}.json`)
+      fs.writeFileSync(
+        unboundManifest,
+        JSON.stringify({
+          seedVersion: '13B.1',
+          generatedAt: new Date().toISOString(),
+          referenceDate: '2026-12-02',
+          institutionId: instId,
+          controlInstitutionId: instId,
+          counts: {},
+          ids: { institutionIds: [instId], userIds: [], eventIds: [], documentIds: [], inspectionIds: [], dataRequestIds: [], exportJobIds: [], importJobIds: [] },
+          credentials: [],
+        }),
+      )
+      try {
+        await assert.rejects(
+          () => cleanupDypsemDemoDataset(prisma, { manifestPath: unboundManifest, expectedTargetFingerprint: 'abc123' }),
+          /unbound manifest lacks targetFingerprint/i,
+        )
+      } finally {
+        if (fs.existsSync(unboundManifest)) fs.unlinkSync(unboundManifest)
+      }
+
+      // F07: destructive identity rollback (StudentProfile) is blocked server-side in controlled/production mode
+      const prevAEnv = process.env.ATTAINLY_ENV
+      process.env.ATTAINLY_ENV = 'production'
+      try {
+        const rbIdentity = await rollbackImportJob({ principal: admin, jobId: staged.jobId })
+        assert.ok(rbIdentity.skippedOrConflictedCount >= 1)
+        const stillExists = await prisma.studentProfile.findUnique({
+          where: { institutionId_id: { institutionId: instId, id: impSp.id } },
+        })
+        assert.ok(stillExists, 'Destructive identity rollback must be blocked server-side')
+      } finally {
+        if (prevAEnv === undefined) delete process.env.ATTAINLY_ENV
+        else process.env.ATTAINLY_ENV = prevAEnv
+      }
     } finally {
       await prisma.institution.deleteMany({ where: { id: instId } })
       await prisma.$disconnect()

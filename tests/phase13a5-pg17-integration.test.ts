@@ -15,6 +15,7 @@ test('Phase 13A.5 PG17: runtime role identity and _prisma_migrations denial', { 
   assert.equal(rows[0]?.su, 'attainly_runtime')
 
   await assert.rejects(() => prisma.$queryRaw`SELECT count(*)::int AS c FROM "_prisma_migrations"`)
+  await assert.rejects(() => prisma.$executeRaw`DELETE FROM "VerificationAuditLog" WHERE id = 'nonexistent'`)
 })
 
 test('Phase 13A.5 PG17 FND-011: real DB cross-tenant ImportJob claim isolation, atomicity, and cron wildcard', { skip: skipReason }, async () => {

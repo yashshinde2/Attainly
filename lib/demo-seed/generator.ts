@@ -212,6 +212,25 @@ export async function generateDypsemDemoDataset(
   }
   const instId = config.institution.id
 
+  // F05 / F06: One-time fresh-institution live seed preflight; disable live reseed by default
+  if (isProd || isLiveFlag) {
+    const existingInst = await prisma.institution.findFirst({
+      where: { OR: [{ id: instId }, { slug: config.institution.slug }] },
+      select: { id: true, slug: true },
+    })
+    if (existingInst) {
+      throw new Error(
+        `Live reseed is disabled: institution (${existingInst.slug}) already exists. Only one-time fresh-institution live seed is permitted.`,
+      )
+    }
+    const existingUsers = await prisma.user.count({
+      where: { email: { in: config.allowlistedEmails } },
+    })
+    if (existingUsers > 0) {
+      throw new Error('Live seed aborted: one or more allowlisted demo emails already exist in target database.')
+    }
+  }
+
   // 1. Institution + InstitutionConfig (P1.10: never overwrite existing config on reseed)
   await prisma.institution.upsert({
     where: { id: instId },

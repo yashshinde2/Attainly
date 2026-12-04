@@ -33,6 +33,17 @@ function extractLegacyOwnerUserId(pathname: string, institutionId: string): stri
 export async function POST(request: NextRequest) {
   try {
     const principal = await getCurrentPrincipal()
+    const isProdOrLive = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
+    if (
+      isProdOrLive &&
+      process.env.ATTAINLY_ENABLE_CLAMAV !== 'true' &&
+      process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS !== 'true'
+    ) {
+      return NextResponse.json(
+        { error: 'Document uploads are disabled in controlled live demo until malware scanning is active.' },
+        { status: 503 },
+      )
+    }
     const formData = await request.formData()
     const file = formData.get('file')
     const allowDuplicate = formData.get('allowDuplicate') === 'true'
@@ -160,7 +171,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'You do not have permission to access this document.' }, { status: 403 })
     }
 
-    if (!isDocumentDownloadAllowed(docRecord.scanStatus)) {
+    const requireScanned =
+      process.env.NODE_ENV === 'production' ||
+      process.env.ATTAINLY_ENV === 'production' ||
+      process.env.ATTAINLY_REQUIRE_SCANNED_DOWNLOADS === 'true'
+    if (!isDocumentDownloadAllowed(docRecord.scanStatus, requireScanned)) {
       return NextResponse.json(
         { error: 'This document is quarantined pending security review and cannot be downloaded.' },
         { status: 403 },

@@ -93,7 +93,9 @@ async function resolveIstTimestampWindow(
     const parsed = parseIstDateBound(filters.dateTo, true)
     if (parsed) to = parsed
   }
-  return from || to ? { from, to } : undefined
+  return from || to || base.window?.intervals?.length
+    ? { from, to, intervals: base.window?.intervals }
+    : undefined
 }
 
 function buildVerificationWhere(filters: ReportFilterValues) {

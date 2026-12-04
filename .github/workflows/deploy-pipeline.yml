@@ -51,25 +51,9 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DIRECT_URL }}
         run: pnpm exec prisma migrate deploy
-      - name: Provision restricted attainly_runtime role, _prisma_migrations denial, and CI fixtures
+      - name: Provision restricted attainly_runtime role, RLS policies, and CI fixtures
         run: |
-          PGPASSWORD=ci_pg17_password psql -h 127.0.0.1 -p 55435 -U postgres -d attainly_test -v ON_ERROR_STOP=1 -c "
-            DO \$\$
-            BEGIN
-              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'attainly_runtime') THEN
-                CREATE ROLE attainly_runtime LOGIN PASSWORD 'ci_pg17_runtime_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-              END IF;
-            END
-            \$\$;
-            GRANT USAGE ON SCHEMA public TO attainly_runtime;
-            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO attainly_runtime;
-            GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO attainly_runtime;
-            REVOKE ALL ON TABLE \"_prisma_migrations\" FROM attainly_runtime;
-            REVOKE UPDATE, DELETE ON TABLE \"VerificationAuditLog\" FROM attainly_runtime;
-            INSERT INTO \"Institution\" (id, name, slug, \"updatedAt\") VALUES ('inst_alpha', 'Alpha Test', 'alpha-test', NOW()), ('inst_beta', 'Beta Test', 'beta-test', NOW()) ON CONFLICT DO NOTHING;
-            INSERT INTO \"Role\" (id, institution_id, key, name, \"updatedAt\") VALUES ('r_alpha_admin', 'inst_alpha', 'INSTITUTION_ADMIN', 'Admin', NOW()), ('r_beta_admin', 'inst_beta', 'INSTITUTION_ADMIN', 'Admin', NOW()) ON CONFLICT DO NOTHING;
-            INSERT INTO \"User\" (id, institution_id, \"roleId\", email, \"firstName\", \"lastName\", \"updatedAt\") VALUES ('u_alpha_admin', 'inst_alpha', 'r_alpha_admin', 'admin@alpha.test', 'Alpha', 'Admin', NOW()), ('u_beta_admin', 'inst_beta', 'r_beta_admin', 'admin@beta.test', 'Beta', 'Admin', NOW()) ON CONFLICT DO NOTHING;
-          "
+          PGPASSWORD=ci_pg17_password psql -h 127.0.0.1 -p 55435 -U postgres -d attainly_test -v ON_ERROR_STOP=1 -f scripts/ci-bootstrap-pg17.sql
       - name: Seed Phase 13B synthetic dataset on isolated PG17 (maintenance role)
         env:
           DATABASE_URL: ${{ env.DIRECT_URL }}

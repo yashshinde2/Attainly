@@ -90,33 +90,47 @@ async function hasDependentReferences(
   institutionId: string,
   targetModel: string,
   targetRecordId: string,
+  db: typeof prisma = prisma,
 ): Promise<string | null> {
   if (targetModel === 'StudentProfile') {
-    const [ach, sem, cert, offer, evt] = await Promise.all([
-      prisma.achievement.count({ where: { institutionId, studentProfileId: targetRecordId } }),
-      prisma.studentSemesterRecord.count({ where: { institutionId, studentProfileId: targetRecordId } }),
-      prisma.studentCertification.count({ where: { institutionId, studentProfileId: targetRecordId } }),
-      prisma.studentPlacementOffer.count({ where: { institutionId, studentProfileId: targetRecordId } }),
-      prisma.studentLifecycleEvent.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+    const counts = await Promise.all([
+      db.achievement.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentSemesterRecord.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentEducation.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentSkill.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentProject.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentCertification.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentResearchPaper.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentPatent.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentInternship.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentPlacementOffer.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentGraduateOutcome.count({ where: { institutionId, studentProfileId: targetRecordId } }),
+      db.studentLifecycleEvent.count({ where: { institutionId, studentProfileId: targetRecordId } }),
     ])
-    const total = ach + sem + cert + offer + evt
+    const total = counts.reduce((a, b) => a + b, 0)
     if (total > 0) {
       return `Student profile has ${total} dependent academic/activity/lifecycle record(s).`
     }
   } else if (targetModel === 'FacultyProfile') {
-    const [fdp, grant, pat, cons, evt] = await Promise.all([
-      prisma.facultyDevelopmentProgram.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
-      prisma.facultyResearchGrant.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
-      prisma.facultyPatent.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
-      prisma.facultyConsultancy.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
-      prisma.facultyLifecycleEvent.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+    const counts = await Promise.all([
+      db.facultyEducation.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyExperience.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyTeachingLoad.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyResearchPaper.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyDevelopmentProgram.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyCertification.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyPatent.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyResearchGrant.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyConsultancy.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyContribution.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
+      db.facultyLifecycleEvent.count({ where: { institutionId, facultyProfileId: targetRecordId } }),
     ])
-    const total = fdp + grant + pat + cons + evt
+    const total = counts.reduce((a, b) => a + b, 0)
     if (total > 0) {
       return `Faculty profile has ${total} dependent development/research/lifecycle record(s).`
     }
   } else if (targetModel === 'CANONICAL_PUBLICATION') {
-    const authors = await prisma.publicationContributor.count({
+    const authors = await db.publicationContributor.count({
       where: { institutionId, canonicalPublicationId: targetRecordId },
     })
     if (authors > 1) {
@@ -232,6 +246,23 @@ export async function previewImportRollback(input: {
     }
 
     if (r.status === 'CREATED') {
+      const blockIdentityDelete =
+        process.env.NODE_ENV === 'production' ||
+        process.env.ATTAINLY_ENV === 'production' ||
+        process.env.ATTAINLY_ALLOW_DESTRUCTIVE_IDENTITY_ROLLBACK === 'false'
+      if (blockIdentityDelete && (r.targetModel === 'StudentProfile' || r.targetModel === 'FacultyProfile')) {
+        conflictCount += 1
+        items.push({
+          rowId: r.id,
+          rowNumber: r.rowNumber,
+          originalStatus: r.status,
+          targetModel: r.targetModel,
+          targetRecordId: r.targetRecordId,
+          action: 'CONFLICT',
+          reason: 'Destructive identity rollback is disabled server-side in controlled/production mode.',
+        })
+        continue
+      }
       if (currentVersion > 1) {
         conflictCount += 1
         items.push({
@@ -371,6 +402,19 @@ export async function executeConflictAwareRollback(input: {
       }
 
       if (item.action === 'WILL_DELETE') {
+        const blockIdentityDelete =
+          process.env.NODE_ENV === 'production' ||
+          process.env.ATTAINLY_ENV === 'production' ||
+          process.env.ATTAINLY_ALLOW_DESTRUCTIVE_IDENTITY_ROLLBACK === 'false'
+        if (blockIdentityDelete && (item.targetModel === 'StudentProfile' || item.targetModel === 'FacultyProfile')) {
+          const conflictItem: RollbackPreviewItem = {
+            ...item,
+            action: 'CONFLICT',
+            reason: 'Destructive identity rollback is disabled server-side in controlled/production mode.',
+          }
+          skippedOrConflicted.push(conflictItem)
+          continue
+        }
         await delegate.deleteMany({
           where: { institutionId, id: item.targetRecordId },
         })
@@ -380,10 +424,22 @@ export async function executeConflictAwareRollback(input: {
         const before = rowRec?.beforeSnapshotJson
         if (before && typeof before === 'object' && !Array.isArray(before)) {
           const restoreData = sanitizeRestoreData(before as Record<string, unknown>)
-          await delegate.update({
-            where: { institutionId_id: { institutionId, id: item.targetRecordId } },
+          const condWhere: Record<string, unknown> = { institutionId, id: item.targetRecordId }
+          if (fresh.updatedAt) {
+            condWhere.updatedAt = new Date(String(fresh.updatedAt))
+          }
+          const updated = await delegate.updateMany({
+            where: condWhere,
             data: restoreData,
           })
+          if (updated.count === 0) {
+            skippedOrConflicted.push({
+              ...item,
+              action: 'CONFLICT',
+              reason: 'Concurrent modification detected during atomic conditional rollback.',
+            })
+            continue
+          }
           restoredCount += 1
           rolledBackRowIds.push(item.rowId)
         }

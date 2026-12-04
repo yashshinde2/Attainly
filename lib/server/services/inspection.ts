@@ -7,6 +7,7 @@ import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-st
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
+import { sanitizeActionError } from '@/lib/server/api-error'
 import { isDocumentDownloadAllowed } from './malware-scanner'
 import { buildCsvContent } from '@/lib/report-types'
 import type { ReportEntityType } from '@/lib/reporting-registry'
@@ -95,8 +96,15 @@ export async function generateInspectionZipPackage(
   })
 
   const entries: ZipEntryInput[] = []
-  const reportSummaries: Array<{ reportType: string; rows: number; countingUnit: string }> = []
+  const reportSummaries: Array<{
+    reportType: string
+    exportedRows: number
+    totalMatchedRows: number
+    truncated: boolean
+    countingUnit: string
+  }> = []
   const failedReports: Array<{ reportType: string; reason: string }> = []
+  const truncatedReports: string[] = []
 
   const reportTypes = (collection.reportIds.length
     ? collection.reportIds
@@ -116,15 +124,19 @@ export async function generateInspectionZipPackage(
       const xlsx = await buildNativeXlsxBuffer(result)
       entries.push({ name: `reports/${rt.toLowerCase()}.csv`, data: Buffer.from(csv, 'utf8') })
       entries.push({ name: `reports/${rt.toLowerCase()}.xlsx`, data: xlsx })
+      const isTrunc = Boolean(result.truncated)
+      if (isTrunc) truncatedReports.push(rt)
       reportSummaries.push({
         reportType: rt,
-        rows: result.totalRows ?? result.rows.length,
+        exportedRows: result.rows.length,
+        totalMatchedRows: result.totalRows ?? result.rows.length,
+        truncated: isTrunc,
         countingUnit: result.countingUnit ?? result.subtitle,
       })
     } catch (err) {
       failedReports.push({
         reportType: rt,
-        reason: err instanceof Error ? err.message : 'Report generation failed',
+        reason: sanitizeActionError(err, 'Report generation failed.'),
       })
     }
   }
@@ -168,6 +180,16 @@ export async function generateInspectionZipPackage(
   })
 
   const omittedDocuments: Array<{ id: string; originalFilename: string; reason: string }> = []
+  const foundDocIds = new Set(candidateDocs.map((d) => d.id))
+  for (const reqDocId of collection.documentIds) {
+    if (!foundDocIds.has(reqDocId)) {
+      omittedDocuments.push({
+        id: reqDocId,
+        originalFilename: '(missing)',
+        reason: 'Requested document not found or outside authorized department scope',
+      })
+    }
+  }
   const evidenceManifestEntries: Array<{
     id: string
     originalFilename: string
@@ -214,7 +236,7 @@ export async function generateInspectionZipPackage(
           }
         }
       } catch (err) {
-        note = err instanceof Error ? err.message : 'Storage retrieval unavailable'
+        note = sanitizeActionError(err, 'Storage retrieval unavailable.')
         omittedDocuments.push({ id: d.id, originalFilename: d.originalFilename, reason: note })
       }
     }
@@ -246,9 +268,10 @@ export async function generateInspectionZipPackage(
     disclaimer:
       'Attainly generates structured evidence packages and verified institutional reports. It does not calculate official accreditation grades or certify compliance.',
     generatedAt,
-    complete: failedReports.length === 0 && omittedDocuments.length === 0,
+    complete: failedReports.length === 0 && omittedDocuments.length === 0 && truncatedReports.length === 0,
     reports: reportSummaries,
     failedReports,
+    truncatedReports,
     omittedDocuments,
     evidenceDocuments: evidenceManifestEntries,
   }
@@ -259,11 +282,17 @@ export async function generateInspectionZipPackage(
     `- **Collection:** ${collection.title}`,
     `- **Framework:** ${collection.framework}`,
     `- **Verification Scope:** ${manifest.verificationScope}`,
+    `- **Completeness:** ${manifest.complete ? 'COMPLETE' : 'INCOMPLETE'}`,
     `- **Generated At:** ${generatedAt}`,
     `- **Disclaimer:** ${manifest.disclaimer}`,
     ``,
     `## Reports Included (${reportSummaries.length})`,
-    ...reportSummaries.map((r) => `- \`reports/${r.reportType.toLowerCase()}.xlsx\` & \`.csv\` — ${r.rows} rows (${r.countingUnit})`),
+    ...reportSummaries.map(
+      (r) =>
+        `- \`reports/${r.reportType.toLowerCase()}.xlsx\` & \`.csv\` — ${r.exportedRows} exported${
+          r.truncated ? ` (truncated from ${r.totalMatchedRows})` : ''
+        } (${r.countingUnit})`,
+    ),
     ``,
     `## Supporting Evidence Files (${evidenceManifestEntries.length})`,
     ...evidenceManifestEntries.map(

@@ -14,6 +14,9 @@ import {
 async function main() {
   const args = process.argv.slice(2)
   const target = resolveSeedOrCleanupTarget(args, 'cleanup')
+  if (target.isLive && process.env.ATTAINLY_ENABLE_UNSAFE_LIVE_CLEANUP !== 'true') {
+    throw new Error('Live cleanup is disabled by default until complete revision-safe ownership is approved.')
+  }
   const pgConfig = resolvePgConnectionConfig(target.connectionString)
   const pool = new Pool({
     connectionString: pgConfig.connectionString,
