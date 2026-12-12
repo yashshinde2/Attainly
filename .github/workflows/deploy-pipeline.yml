@@ -54,6 +54,10 @@ jobs:
       - name: Provision restricted attainly_runtime role, RLS policies, and CI fixtures
         run: |
           PGPASSWORD=ci_pg17_password psql -h 127.0.0.1 -p 55435 -U postgres -d attainly_test -v ON_ERROR_STOP=1 -f scripts/ci-bootstrap-pg17.sql
+      - name: Select a fresh manifest for the isolated seed
+        run: |
+          manifest_dir="$(mktemp -d "${RUNNER_TEMP}/attainly-seed.XXXXXX")"
+          printf 'ATTAINLY_DEMO_MANIFEST_PATH=%s/.demo-seed-manifest.json\n' "$manifest_dir" >> "$GITHUB_ENV"
       - name: Seed Phase 13B synthetic dataset on isolated PG17 (maintenance role)
         env:
           DATABASE_URL: ${{ env.DIRECT_URL }}

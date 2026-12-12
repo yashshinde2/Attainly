@@ -64,12 +64,8 @@ export interface DemoSeedManifest {
   }>
 }
 
-export const DEFAULT_MANIFEST_PATH = path.join(
-  process.cwd(),
-  'lib',
-  'demo-seed',
-  '.demo-seed-manifest.json',
-)
+export const DEFAULT_MANIFEST_PATH = process.env.ATTAINLY_DEMO_MANIFEST_PATH
+  || path.join(process.cwd(), 'lib', 'demo-seed', '.demo-seed-manifest.json')
 
 export function writeManifest(manifest: DemoSeedManifest, filePath = DEFAULT_MANIFEST_PATH): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
