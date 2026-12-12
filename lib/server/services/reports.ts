@@ -226,39 +226,7 @@ export async function certificationResearchPatentStats(input: {
     ...(hasStudentFilter ? { studentProfile: studentProfileFilter } : {}),
   }
 
-  const [
-    studentProfiles,
-    sCerts,
-    sPapers,
-    sPatents,
-    fCerts,
-    fPapers,
-    fCanonicalPubs,
-    fPatents,
-  ] = await Promise.all([
-    prisma.studentProfile.findMany({
-      where: { institutionId, ...studentProfileFilter },
-      select: {
-        id: true,
-        admissionYear: true,
-        department: { select: { name: true } },
-      },
-    }),
-    prisma.studentCertification.groupBy({
-      by: ['studentProfileId', 'verificationStatus'],
-      where: studentWhere,
-      _count: { _all: true },
-    }),
-    prisma.studentResearchPaper.groupBy({
-      by: ['studentProfileId', 'verificationStatus'],
-      where: studentWhere,
-      _count: { _all: true },
-    }),
-    prisma.studentPatent.groupBy({
-      by: ['studentProfileId', 'verificationStatus'],
-      where: studentWhere,
-      _count: { _all: true },
-    }),
+  const [fCerts, fPapers, fCanonicalPubs, fPatents] = await Promise.all([
     hasStudentFilter
       ? Promise.resolve([])
       : prisma.facultyCertification.groupBy({
@@ -289,16 +257,6 @@ export async function certificationResearchPatentStats(input: {
         }),
   ])
 
-  const profileMeta = new Map(
-    studentProfiles.map((p) => [
-      p.id,
-      {
-        departmentName: p.department?.name ?? 'Unassigned',
-        batchYear: p.admissionYear ? String(p.admissionYear) : 'Unassigned',
-      },
-    ]),
-  )
-
   const aggregated = new Map<string, CertResearchPatentStatRow>()
   const addRow = (
     recordType: string,
@@ -322,17 +280,35 @@ export async function certificationResearchPatentStats(input: {
     }
   }
 
-  for (const row of sCerts) {
-    const meta = profileMeta.get(row.studentProfileId) ?? { departmentName: 'Unassigned', batchYear: 'Unassigned' }
-    addRow('Student Certification', meta.departmentName, meta.batchYear, row.verificationStatus, row._count._all)
-  }
-  for (const row of sPapers) {
-    const meta = profileMeta.get(row.studentProfileId) ?? { departmentName: 'Unassigned', batchYear: 'Unassigned' }
-    addRow('Student Research Paper', meta.departmentName, meta.batchYear, row.verificationStatus, row._count._all)
-  }
-  for (const row of sPatents) {
-    const meta = profileMeta.get(row.studentProfileId) ?? { departmentName: 'Unassigned', batchYear: 'Unassigned' }
-    addRow('Student Patent', meta.departmentName, meta.batchYear, row.verificationStatus, row._count._all)
+  let profileCursor: string | undefined
+  while (true) {
+    const profiles = await prisma.studentProfile.findMany({
+      where: { institutionId, ...studentProfileFilter, ...(profileCursor ? { id: { gt: profileCursor } } : {}) },
+      select: { id: true, admissionYear: true, department: { select: { name: true } } },
+      orderBy: { id: 'asc' },
+      take: 1000,
+    })
+    if (!profiles.length) break
+    profileCursor = profiles[profiles.length - 1].id
+    const meta = new Map(profiles.map((profile) => [profile.id, profile]))
+    const where = { ...studentWhere, studentProfileId: { in: profiles.map((profile) => profile.id) } }
+    const [certs, papers, patents] = await Promise.all([
+      prisma.studentCertification.groupBy({ by: ['studentProfileId', 'verificationStatus'], where, _count: { _all: true } }),
+      prisma.studentResearchPaper.groupBy({ by: ['studentProfileId', 'verificationStatus'], where, _count: { _all: true } }),
+      prisma.studentPatent.groupBy({ by: ['studentProfileId', 'verificationStatus'], where, _count: { _all: true } }),
+    ])
+    for (const [recordType, rows] of [
+      ['Student Certification', certs],
+      ['Student Research Paper', papers],
+      ['Student Patent', patents],
+    ] as const) {
+      for (const row of rows) {
+        const profile = meta.get(row.studentProfileId)
+        addRow(recordType, profile?.department?.name ?? 'Unassigned',
+          profile?.admissionYear ? String(profile.admissionYear) : 'Unassigned',
+          row.verificationStatus, row._count._all)
+      }
+    }
   }
 
   for (const row of fCerts) {
@@ -370,22 +346,16 @@ export async function verificationQueueAging(input: {
   async function summarizePending(
     recordType: string,
     label: string,
-    fetcher: () => Promise<Array<{ createdAt: Date }>>,
+    count: (before?: Date) => Promise<number>,
   ): Promise<VerificationAgingRow> {
-    const rows = await fetcher()
-    let olderThan7Days = 0
-    let olderThan14Days = 0
-    let olderThan30Days = 0
-    for (const r of rows) {
-      const ts = r.createdAt.getTime()
-      if (ts < cutoff7) olderThan7Days += 1
-      if (ts < cutoff14) olderThan14Days += 1
-      if (ts < cutoff30) olderThan30Days += 1
-    }
+    const totalPending = await count()
+    const olderThan7Days = await count(new Date(cutoff7))
+    const olderThan14Days = await count(new Date(cutoff14))
+    const olderThan30Days = await count(new Date(cutoff30))
     return {
       recordType,
       label,
-      totalPending: rows.length,
+      totalPending,
       olderThan7Days,
       olderThan14Days,
       olderThan30Days,
@@ -396,57 +366,67 @@ export async function verificationQueueAging(input: {
 
   // Run in two small batches of 4 to stay well within Postgres session pool limits
   const batch1 = await Promise.all([
-    summarizePending('ACHIEVEMENT', 'Student Achievements', () =>
-      prisma.achievement.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('ACHIEVEMENT', 'Student Achievements', (before) =>
+      prisma.achievement.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('CERTIFICATION', 'Student Certifications', () =>
-      prisma.studentCertification.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('CERTIFICATION', 'Student Certifications', (before) =>
+      prisma.studentCertification.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('RESEARCH_PAPER', 'Student Research Papers', () =>
-      prisma.studentResearchPaper.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('RESEARCH_PAPER', 'Student Research Papers', (before) =>
+      prisma.studentResearchPaper.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('PATENT', 'Student Patents', () =>
-      prisma.studentPatent.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('PATENT', 'Student Patents', (before) =>
+      prisma.studentPatent.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
   ])
 
   const batch2 = await Promise.all([
-    summarizePending('INTERNSHIP', 'Student Internships', () =>
-      prisma.studentInternship.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('INTERNSHIP', 'Student Internships', (before) =>
+      prisma.studentInternship.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('FACULTY_CERTIFICATION', 'Faculty Certifications', () =>
-      prisma.facultyCertification.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_CERTIFICATION', 'Faculty Certifications', (before) =>
+      prisma.facultyCertification.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('FACULTY_RESEARCH_PAPER', 'Faculty Research Papers', () =>
-      prisma.facultyResearchPaper.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_RESEARCH_PAPER', 'Faculty Research Papers', (before) =>
+      prisma.facultyResearchPaper.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('FACULTY_PATENT', 'Faculty Patents', () =>
-      prisma.facultyPatent.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_PATENT', 'Faculty Patents', (before) =>
+      prisma.facultyPatent.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
   ])
 
   const batch3 = await Promise.all([
-    summarizePending('FACULTY_FDP', 'Faculty Professional Development', () =>
-      prisma.facultyDevelopmentProgram.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_FDP', 'Faculty Professional Development', (before) =>
+      prisma.facultyDevelopmentProgram.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('CANONICAL_PUBLICATION', 'Faculty Canonical Publications', () =>
-      prisma.canonicalPublication.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('CANONICAL_PUBLICATION', 'Faculty Canonical Publications', (before) =>
+      prisma.canonicalPublication.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('FACULTY_GRANT', 'Faculty Research Grants', () =>
-      prisma.facultyResearchGrant.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_GRANT', 'Faculty Research Grants', (before) =>
+      prisma.facultyResearchGrant.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
-    summarizePending('FACULTY_CONSULTANCY', 'Faculty Consultancy', () =>
-      prisma.facultyConsultancy.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_CONSULTANCY', 'Faculty Consultancy', (before) =>
+      prisma.facultyConsultancy.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
   ])
 
   const batch4 = await Promise.all([
-    summarizePending('FACULTY_CONTRIBUTION', 'Faculty Contributions', () =>
-      prisma.facultyContribution.findMany({ where: pendingWhere, select: { createdAt: true } }),
+    summarizePending('FACULTY_CONTRIBUTION', 'Faculty Contributions', (before) =>
+      prisma.facultyContribution.count({ where: { ...pendingWhere, ...(before ? { createdAt: { lt: before } } : {}) } }),
     ),
   ])
 
   return [...batch1, ...batch2, ...batch3, ...batch4]
+}
+
+async function* readById<T extends { id: string }>(query: (after?: string) => Promise<T[]>) {
+  let after: string | undefined
+  while (true) {
+    const rows = await query(after)
+    if (!rows.length) return
+    yield* rows
+    after = rows[rows.length - 1].id
+  }
 }
 
 export async function profileCompletenessLaggards(input: {
@@ -454,78 +434,92 @@ export async function profileCompletenessLaggards(input: {
   threshold?: number
   departmentId?: string | null
 }): Promise<CompletenessLaggardRow[]> {
+  const laggards: CompletenessLaggardRow[] = []
+  for await (const row of streamCompletenessLaggards(input)) laggards.push(row)
+  return laggards.sort((a, b) => a.completenessPercentage - b.completenessPercentage)
+}
+
+export async function* streamCompletenessLaggards(input: {
+  principal: AuthenticatedPrincipal
+  threshold?: number
+  departmentId?: string | null
+}): AsyncGenerator<CompletenessLaggardRow> {
   requirePermission(input.principal, 'report:view')
   const { institutionId } = input.principal
   const threshold = typeof input.threshold === 'number' && !Number.isNaN(input.threshold) ? input.threshold : 60
 
-  const [students, faculty] = await Promise.all([
-    prisma.studentProfile.findMany({
-      where: {
-        institutionId,
-        ...(input.departmentId ? { departmentId: input.departmentId } : {}),
-      },
-      select: {
-        enrollmentNumber: true,
-        departmentId: true,
-        phone: true,
-        department: { select: { name: true } },
-        user: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            email: true,
-            _count: { select: { eventEntries: true } },
-          },
-        },
-        _count: {
-          select: {
-            education: true,
-            semesterRecords: true,
-            achievements: true,
-            certifications: true,
-            researchPapers: true,
-            patents: true,
-            projects: true,
-            internships: true,
-            skills: true,
-          },
+  const studentOptions = {
+    where: {
+      institutionId,
+      ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+    },
+    select: {
+      id: true,
+      enrollmentNumber: true,
+      departmentId: true,
+      phone: true,
+      department: { select: { name: true } },
+      user: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          _count: { select: { eventEntries: true } },
         },
       },
-    }),
-    input.departmentId
-      ? Promise.resolve([])
-      : prisma.facultyProfile.findMany({
-          where: { institutionId },
-          select: {
-            phone: true,
-            office: true,
-            linkedinUrl: true,
-            researchGateOrOrcidUrl: true,
-            user: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-              },
-            },
-            _count: {
-              select: {
-                education: true,
-                experiences: true,
-                certifications: true,
-                researchPapers: true,
-                patents: true,
-              },
-            },
-          },
-        }),
-  ])
+      _count: {
+        select: {
+          education: true,
+          semesterRecords: true,
+          achievements: true,
+          certifications: true,
+          researchPapers: true,
+          patents: true,
+          projects: true,
+          internships: true,
+          skills: true,
+        },
+      },
+    },
+  } satisfies Prisma.StudentProfileFindManyArgs
+  const facultyOptions = {
+    where: { institutionId },
+    select: {
+      id: true,
+      phone: true,
+      office: true,
+      linkedinUrl: true,
+      researchGateOrOrcidUrl: true,
+      user: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+        },
+      },
+      _count: {
+        select: {
+          education: true,
+          experiences: true,
+          certifications: true,
+          researchPapers: true,
+          patents: true,
+        },
+      },
+    },
+  } satisfies Prisma.FacultyProfileFindManyArgs
+  const students = readById((after) => prisma.studentProfile.findMany({
+    ...studentOptions, take: 500, orderBy: { id: 'asc' },
+    where: { ...studentOptions.where, ...(after ? { id: { gt: after } } : {}) },
+  }))
+  const faculty = input.departmentId ? [] : readById((after) => prisma.facultyProfile.findMany({
+    ...facultyOptions, take: 500, orderBy: { id: 'asc' },
+    where: { ...facultyOptions.where, ...(after ? { id: { gt: after } } : {}) },
+  }))
 
-  const laggards: CompletenessLaggardRow[] = []
-
-  for (const s of students) {
+  for await (const s of students) {
     const result = calculateStudentCompleteness({
       hasPersonalInfo: Boolean(s.enrollmentNumber || s.departmentId || s.phone),
       educationCount: s._count.education,
@@ -540,7 +534,7 @@ export async function profileCompletenessLaggards(input: {
       skillCount: s._count.skills,
     })
     if (result.percentage < threshold) {
-      laggards.push({
+      yield {
         userId: s.user.id,
         name: `${s.user.firstName} ${s.user.lastName}`.trim(),
         email: s.user.email,
@@ -548,11 +542,11 @@ export async function profileCompletenessLaggards(input: {
         departmentName: s.department?.name ?? 'Unassigned',
         completenessPercentage: result.percentage,
         missingSections: result.missingSections,
-      })
+      }
     }
   }
 
-  for (const f of faculty) {
+  for await (const f of faculty) {
     const result = calculateFacultyCompleteness({
       hasPersonalInfo: Boolean(f.phone || f.office || f.linkedinUrl || f.researchGateOrOrcidUrl),
       educationCount: f._count.education,
@@ -562,7 +556,7 @@ export async function profileCompletenessLaggards(input: {
       patentCount: f._count.patents,
     })
     if (result.percentage < threshold) {
-      laggards.push({
+      yield {
         userId: f.user.id,
         name: `${f.user.firstName} ${f.user.lastName}`.trim(),
         email: f.user.email,
@@ -570,11 +564,10 @@ export async function profileCompletenessLaggards(input: {
         departmentName: 'Faculty',
         completenessPercentage: result.percentage,
         missingSections: result.missingSections,
-      })
+      }
     }
   }
 
-  return laggards.sort((a, b) => a.completenessPercentage - b.completenessPercentage)
 }
 
 export async function criterionCoverageReport(input: {
@@ -585,20 +578,11 @@ export async function criterionCoverageReport(input: {
   const { institutionId } = input.principal
   const includeUnverified = Boolean(input.includeUnverified)
 
-  const [customCriterionTags, itemTags] = await Promise.all([
-    prisma.criterionTag.findMany({
-      where: { institutionId, itemType: 'REFERENCE_CODE' },
-      select: { itemId: true, criterionCode: true },
-      orderBy: { createdAt: 'asc' },
-    }),
-    prisma.criterionTag.findMany({
-      where: {
-        institutionId,
-        itemType: { notIn: ['INSTITUTION_SETTING', 'REFERENCE_CODE'] },
-      },
-      select: { itemType: true, itemId: true, criterionCode: true },
-    }),
-  ])
+  const customCriterionTags = await prisma.criterionTag.findMany({
+    where: { institutionId, itemType: 'REFERENCE_CODE' },
+    select: { itemId: true, criterionCode: true },
+    orderBy: { createdAt: 'asc' },
+  })
 
   const customCriteria: CriterionReferenceItem[] = customCriterionTags.map((tag) => {
     const parts = tag.criterionCode.split(':::')
@@ -614,115 +598,131 @@ export async function criterionCoverageReport(input: {
     ...customCriteria,
   ]
 
-  // Group itemIds by itemType to verify underlying verificationStatus
-  const idsByType = new Map<string, string[]>()
-  for (const tag of itemTags) {
-    const list = idsByType.get(tag.itemType) ?? []
-    list.push(tag.itemId)
-    idsByType.set(tag.itemType, list)
-  }
-
-  const verifiedIdsByType = new Map<string, Set<string>>()
-  const fetchVerifiedIds = async (
-    itemType: string,
-    query: (ids: string[]) => Promise<Array<{ id: string }>>,
-  ) => {
-    const ids = idsByType.get(itemType)
-    if (!ids?.length) return
-    const rows = await query(ids)
-    verifiedIdsByType.set(itemType, new Set(rows.map((r) => r.id)))
-  }
-
-  await Promise.all([
-    fetchVerifiedIds('ACHIEVEMENT', (ids) =>
-      prisma.achievement.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('CERTIFICATION', (ids) =>
-      prisma.studentCertification.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('RESEARCH_PAPER', (ids) =>
-      prisma.studentResearchPaper.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('PATENT', (ids) =>
-      prisma.studentPatent.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('INTERNSHIP', (ids) =>
-      prisma.studentInternship.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_CERTIFICATION', (ids) =>
-      prisma.facultyCertification.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_RESEARCH_PAPER', (ids) =>
-      prisma.facultyResearchPaper.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_PATENT', (ids) =>
-      prisma.facultyPatent.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_FDP', (ids) =>
-      prisma.facultyDevelopmentProgram.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('CANONICAL_PUBLICATION', (ids) =>
-      prisma.canonicalPublication.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_GRANT', (ids) =>
-      prisma.facultyResearchGrant.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_CONSULTANCY', (ids) =>
-      prisma.facultyConsultancy.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-    fetchVerifiedIds('FACULTY_CONTRIBUTION', (ids) =>
-      prisma.facultyContribution.findMany({
-        where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
-        select: { id: true },
-      }),
-    ),
-  ])
-
   const verifiedCounts = new Map<string, number>()
   const totalTaggedCounts = new Map<string, number>()
 
-  for (const tag of itemTags) {
-    totalTaggedCounts.set(tag.criterionCode, (totalTaggedCounts.get(tag.criterionCode) ?? 0) + 1)
-    const verifiedSet = verifiedIdsByType.get(tag.itemType)
-    if (verifiedSet?.has(tag.itemId)) {
-      verifiedCounts.set(tag.criterionCode, (verifiedCounts.get(tag.criterionCode) ?? 0) + 1)
+  let cursor: string | undefined
+  while (true) {
+    const itemTags = await prisma.criterionTag.findMany({
+      where: {
+        institutionId,
+        itemType: { notIn: ['INSTITUTION_SETTING', 'REFERENCE_CODE'] },
+        ...(cursor ? { id: { gt: cursor } } : {}),
+      },
+      select: { id: true, itemType: true, itemId: true, criterionCode: true },
+      orderBy: { id: 'asc' },
+      take: 1000,
+    })
+    if (!itemTags.length) break
+    cursor = itemTags[itemTags.length - 1].id
+    // Group itemIds by itemType to verify underlying verificationStatus
+    const idsByType = new Map<string, string[]>()
+    for (const tag of itemTags) {
+      const list = idsByType.get(tag.itemType) ?? []
+      list.push(tag.itemId)
+      idsByType.set(tag.itemType, list)
     }
+
+    const verifiedIdsByType = new Map<string, Set<string>>()
+    const fetchVerifiedIds = async (
+      itemType: string,
+      query: (ids: string[]) => Promise<Array<{ id: string }>>,
+    ) => {
+      const ids = idsByType.get(itemType)
+      if (!ids?.length) return
+      const rows = await query(ids)
+      verifiedIdsByType.set(itemType, new Set(rows.map((r) => r.id)))
+    }
+
+    await Promise.all([
+      fetchVerifiedIds('ACHIEVEMENT', (ids) =>
+        prisma.achievement.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('CERTIFICATION', (ids) =>
+        prisma.studentCertification.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('RESEARCH_PAPER', (ids) =>
+        prisma.studentResearchPaper.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('PATENT', (ids) =>
+        prisma.studentPatent.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('INTERNSHIP', (ids) =>
+        prisma.studentInternship.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_CERTIFICATION', (ids) =>
+        prisma.facultyCertification.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_RESEARCH_PAPER', (ids) =>
+        prisma.facultyResearchPaper.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_PATENT', (ids) =>
+        prisma.facultyPatent.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_FDP', (ids) =>
+        prisma.facultyDevelopmentProgram.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('CANONICAL_PUBLICATION', (ids) =>
+        prisma.canonicalPublication.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_GRANT', (ids) =>
+        prisma.facultyResearchGrant.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_CONSULTANCY', (ids) =>
+        prisma.facultyConsultancy.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+      fetchVerifiedIds('FACULTY_CONTRIBUTION', (ids) =>
+        prisma.facultyContribution.findMany({
+          where: { institutionId, id: { in: ids }, ...(includeUnverified ? {} : { verificationStatus: 'VERIFIED' }) },
+          select: { id: true },
+        }),
+      ),
+    ])
+
+    for (const tag of itemTags) {
+      totalTaggedCounts.set(tag.criterionCode, (totalTaggedCounts.get(tag.criterionCode) ?? 0) + 1)
+      const verifiedSet = verifiedIdsByType.get(tag.itemType)
+      if (verifiedSet?.has(tag.itemId)) {
+        verifiedCounts.set(tag.criterionCode, (verifiedCounts.get(tag.criterionCode) ?? 0) + 1)
+      }
+    }
+
   }
 
   return allCriteria.map((criterion) => {

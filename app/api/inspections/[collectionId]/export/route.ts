@@ -1,7 +1,9 @@
+import { createReadStream } from 'node:fs'
+import { Readable } from 'node:stream'
 import { NextResponse } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { apiErrorResponse } from '@/lib/server/api-error'
-import { generateInspectionZipPackage } from '@/lib/server/services/inspection'
+import { generateInspectionZipFile } from '@/lib/server/services/inspection'
 import { enqueueInspectionExportJob, preflightInspectionExport } from '@/lib/server/services/export-jobs'
 
 export async function GET(
@@ -26,9 +28,11 @@ export async function GET(
       )
     }
 
-    const { filename, buffer } = await generateInspectionZipPackage(principal, collectionId)
+    const { filename, archive } = await generateInspectionZipFile(principal, collectionId)
 
-    return new NextResponse(new Uint8Array(buffer), {
+    const download = createReadStream(archive.filePath, { signal: request.signal })
+    download.once('close', () => { void archive.cleanup().catch(console.error) })
+    return new NextResponse(Readable.toWeb(download) as ReadableStream<Uint8Array>, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',

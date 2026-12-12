@@ -1,3 +1,5 @@
+import { Writable } from 'node:stream'
+import { writeNativeXlsx } from '../lib/server/xlsx-export'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
@@ -104,12 +106,34 @@ describe('Phase 13B.4/13B.5 — Performance, >50k Export, Same-Inst Cleanup & Se
         spId,
       )
 
-      const report100k = await runStudioReport(adminBulk, 'ACHIEVEMENTS', {
+      let workbookBytes = 0
+      let exportedRows = 0
+      let largestBatch = 0
+      const baselineRss = process.memoryUsage().rss
+      const started = performance.now()
+      const report100k = await writeNativeXlsx(new Writable({
+        write(chunk: Buffer, _encoding, done) {
+          workbookBytes += chunk.length
+          done()
+        },
+      }), (writeBatch) => runStudioReport(adminBulk, 'ACHIEVEMENTS', {
         dateFrom: '2026-01-01',
         dateTo: '2026-12-31',
         exportAll: true,
+      }, async (columns, batch) => {
+        largestBatch = Math.max(largestBatch, batch.length)
+        exportedRows += batch.length
+        await writeBatch(columns, batch)
+      }))
+      assert.equal(exportedRows, 100000)
+      assert.equal(report100k.rows.length, 0)
+      assert.ok(largestBatch <= 5000)
+      assert.ok(workbookBytes > 0)
+      console.log('100k PostgreSQL XLSX', {
+        workbookBytes, largestBatch, elapsedMs: Math.round(performance.now() - started),
+        baselineMiB: Math.round(baselineRss / 1048576),
+        processPeakMiB: Math.round(process.resourceUsage().maxRSS / 1024),
       })
-      assert.equal(report100k.rows.length, 100000)
       assert.equal(report100k.totalRows, 100000)
       assert.equal(report100k.truncated, undefined)
 

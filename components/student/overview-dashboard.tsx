@@ -40,6 +40,7 @@ export function StudentOverviewDashboard({
   const { profileSummary, completeness, counts, semesters, recentActivity, notifications } = data
   const latestSem = semesters.length > 0 ? semesters[semesters.length - 1] : null
   const mandatory = completeness.mandatory
+  const nextRequirement = mandatory?.items.find((item) => !item.complete && item.href)
   const optional = completeness.optional
   const actionRequiredCount = notifications.filter((n) => n.severity === 'action_required').length
 
@@ -77,6 +78,12 @@ export function StudentOverviewDashboard({
             </Link>
           </div>
         )}
+      {nextRequirement?.href && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-card p-4">
+          <div><p className="text-sm text-muted-foreground">Next profile requirement</p><h2 className="font-semibold">{nextRequirement.label}</h2></div>
+          <Link href={nextRequirement.href} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Complete requirement</Link>
+        </section>
+      )}
       {/* Student Profile Summary Card */}
       <section className="rounded-xl border border-border border-l-4 border-l-primary bg-card p-5 shadow-[var(--shadow-card)] sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">

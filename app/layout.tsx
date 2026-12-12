@@ -1,20 +1,7 @@
 import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
-import { Inter, JetBrains_Mono } from 'next/font/google'
 import { ThemeProvider } from '@/components/theme-provider'
 import './globals.css'
-
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-sans',
-  display: 'swap',
-})
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  display: 'swap',
-})
 
 export const metadata: Metadata = {
   title: { default: 'Attainly — Engineering College Portal', template: '%s | Attainly' },
@@ -52,14 +39,37 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  const registerServiceWorker = process.env.NODE_ENV === 'production'
+    ? `if ('serviceWorker' in navigator) {
+      const register = async () => {
+        try {
+          await navigator.serviceWorker.register('/sw.js')
+        } catch (error) {
+          if (error?.name === 'AbortError' && !navigator.serviceWorker.controller) {
+            await new Promise((resolve) => setTimeout(resolve, 250))
+            try {
+              await navigator.serviceWorker.register('/sw.js')
+            } catch (retryError) {
+              if (retryError?.name !== 'AbortError') console.error('Service worker registration failed', retryError)
+            }
+          } else if (error?.name !== 'AbortError') {
+            console.error('Service worker registration failed', error)
+          }
+        }
+      }
+      window.addEventListener('load', register, { once: true })
+    }`
+    : ''
+
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body className="font-sans antialiased">
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{if(window.__attainlyPwaInit)return;window.__attainlyPwaInit=true;window.__attainlyDeferredInstallPrompt=null;window.__attainlyAppInstalled=false;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__attainlyDeferredInstallPrompt=e;window.dispatchEvent(new Event('attainly:pwa-prompt-ready'));});window.addEventListener('appinstalled',function(){window.__attainlyDeferredInstallPrompt=null;window.__attainlyAppInstalled=true;window.dispatchEvent(new Event('attainly:pwa-installed'));});}catch(_){}})();`,
           }}
         />
+        {registerServiceWorker && <script dangerouslySetInnerHTML={{ __html: registerServiceWorker }} />}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
           {process.env.VERCEL === '1' && <Analytics />}

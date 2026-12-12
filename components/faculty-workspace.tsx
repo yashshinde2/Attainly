@@ -99,6 +99,7 @@ function DocumentUploadField({
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = ''
     setUploading(true)
     setUploadError('')
     const fd = new FormData()
@@ -124,17 +125,18 @@ function DocumentUploadField({
           id={id}
           type="file"
           accept=".pdf,.png,.jpg,.jpeg"
+          disabled={uploading}
           onChange={handleUpload}
           className="text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-secondary-foreground hover:file:opacity-90"
         />
-        {uploading && <span className="text-xs text-muted-foreground">Uploading document…</span>}
+        {uploading && <span role="status" className="text-xs text-muted-foreground">Uploading document…</span>}
         {fileUrl && (
           <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
             ✓ Document attached
           </span>
         )}
       </div>
-      {uploadError && <p className="mt-1 text-xs text-destructive">{uploadError}</p>}
+      {uploadError && <p role="alert" className="mt-1 text-xs text-destructive">{uploadError}</p>}
     </div>
   )
 }
@@ -147,6 +149,7 @@ function PhotoUploadField({ defaultValue = '' }: { defaultValue?: string }) {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = ''
     setUploading(true)
     setError('')
     const fd = new FormData()
@@ -184,10 +187,11 @@ function PhotoUploadField({ defaultValue = '' }: { defaultValue?: string }) {
             id="faculty-photo-upload"
             type="file"
             accept=".png,.jpg,.jpeg"
+            disabled={uploading}
             onChange={handleUpload}
             className="text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-secondary-foreground"
           />
-          {uploading && <span className="block text-xs text-muted-foreground mt-1">Uploading photo…</span>}
+          {uploading && <span role="status" className="block text-xs text-muted-foreground mt-1">Uploading photo…</span>}
           {error && <span className="block text-xs text-destructive mt-1">{error}</span>}
         </div>
       </div>

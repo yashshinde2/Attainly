@@ -358,10 +358,11 @@ export function SmartSingleDocumentField({
         onDrop={(e) => {
           e.preventDefault()
           setDragActive(false)
+          if (uploading) return
           const f = e.dataTransfer.files?.[0]
           if (f) void processFile(f)
         }}
-        className={`rounded-xl border border-dashed p-3 transition ${
+        className={`rounded-xl border border-dashed p-3 transition focus-within:ring-2 focus-within:ring-ring ${
           dragActive ? 'border-primary bg-primary/5' : 'border-border bg-background/60'
         }`}
       >
@@ -376,6 +377,7 @@ export function SmartSingleDocumentField({
           <input
             id={id}
             type="file"
+            disabled={uploading}
             accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
             onChange={(e) => {
               const f = e.target.files?.[0]
@@ -387,6 +389,7 @@ export function SmartSingleDocumentField({
 
           <button
             type="button"
+            disabled={uploading}
             onClick={() => setPickerOpen(true)}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
           >
@@ -562,9 +565,10 @@ export function SmartMultiDocumentField({
         onDrop={(e) => {
           e.preventDefault()
           setDragActive(false)
+          if (uploading) return
           void processFiles(Array.from(e.dataTransfer.files ?? []))
         }}
-        className={`rounded-xl border border-dashed p-3 transition ${
+        className={`rounded-xl border border-dashed p-3 transition focus-within:ring-2 focus-within:ring-ring ${
           dragActive ? 'border-primary bg-primary/5' : 'border-border bg-background/60'
         }`}
       >
@@ -579,6 +583,7 @@ export function SmartMultiDocumentField({
           <input
             id={id}
             type="file"
+            disabled={uploading}
             multiple
             accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
             onChange={(e) => {
@@ -589,6 +594,7 @@ export function SmartMultiDocumentField({
           />
           <button
             type="button"
+            disabled={uploading}
             onClick={() => setPickerOpen(true)}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
           >

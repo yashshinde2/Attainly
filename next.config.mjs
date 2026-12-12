@@ -2,6 +2,7 @@ import withPWAInit, { runtimeCaching as defaultRuntimeCaching } from '@ducanh291
 
 const withPWA = withPWAInit({
   dest: 'public',
+  register: false,
   disable: process.env.NODE_ENV !== 'production',
   fallbacks: { document: '/offline.html' },
   // Never cache authenticated institutional portals, private documents, or API responses offline
@@ -18,16 +19,7 @@ const withPWA = withPWAInit({
           url.pathname.startsWith('/change-password') ||
           url.pathname.startsWith('/login'),
         handler: 'NetworkOnly',
-        options: {
-          plugins: [
-            {
-              handlerDidError: async ({ request }) =>
-                request.mode === 'navigate'
-                  ? (await caches.match('/offline.html', { ignoreSearch: true })) || Response.error()
-                  : Response.error(),
-            },
-          ],
-        },
+        options: { precacheFallback: { fallbackURL: '/offline.html' } },
       },
       {
         urlPattern: ({ url }) => url.pathname.startsWith('/api'),
@@ -41,6 +33,7 @@ const withPWA = withPWAInit({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   turbopack: {},
+  serverExternalPackages: ['exceljs'],
   outputFileTracingIncludes: {
     '/**': ['./certificates/prod-ca-2021.crt'],
   },

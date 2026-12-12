@@ -41,10 +41,11 @@ export class PrismaDepartmentRepository implements DepartmentRepository<Departme
     }
   }
 
-  async listCourses(input: { institutionId: string; departmentId?: string }): Promise<CourseWithDepartment[]> {
+  async listCourses(input: { institutionId: string; departmentId?: string; allowedDepartmentIds?: string[] }): Promise<CourseWithDepartment[]> {
     return prisma.course.findMany({
       where: {
         institutionId: input.institutionId,
+        ...(input.allowedDepartmentIds ? { AND: { departmentId: { in: input.allowedDepartmentIds } } } : {}),
         ...(input.departmentId ? { departmentId: input.departmentId } : {}),
       },
       include: {

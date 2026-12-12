@@ -26,6 +26,71 @@ describe('Phase 13B — DYPSEM Kolhapur Synthetic Dataset & Scale Validation', (
     return { pool, prisma }
   }
 
+  it('streams grouped and custom-sorted rows with the same order and totals as buffered reports', async () => {
+    const { runStudioReport } = await import('../lib/server/services/report-studio')
+    const pool = new Pool({ connectionString: process.env.ATTAINLY_PG17_ADMIN_URL ?? PG17_URL })
+    const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
+    const institutionId = `report_order_${Date.now()}`
+    const userId = 'student'
+    const roleId = 'student'
+    const principal = {
+      institutionId, userId, roleId,
+      roleKey: 'INSTITUTION_ADMIN', email: 'qa@example.test', name: 'QA',
+      permissions: ['report:view', 'institution:manage'],
+    }
+    try {
+      await prisma.institution.create({ data: { id: institutionId, name: 'Report order', slug: institutionId } })
+      await prisma.role.create({ data: { id: roleId, institutionId, key: 'STUDENT', name: 'Student' } })
+      await prisma.user.create({ data: { id: userId, roleId, institutionId, email: principal.email, firstName: 'QA', lastName: 'Student' } })
+      await prisma.department.create({ data: { id: 'cse', institutionId, code: 'CSE', name: 'Computer Science' } })
+      await prisma.studentProfile.create({ data: { id: 'student', userId, institutionId, departmentId: 'cse' } })
+      await prisma.achievement.createMany({ data: ['Zebra', 'Beta', 'Alpha'].map((title, index) => ({
+        id: String(index), institutionId, studentProfileId: 'student', title,
+        category: 'TECHNICAL', verificationStatus: 'VERIFIED',
+        status: 'PARTICIPATION', awardedAt: new Date('2026-01-01'),
+      })) })
+      await prisma.achievement.create({ data: {
+        id: 'fallback', institutionId, studentProfileId: 'student', title: 'Fallback date',
+        category: 'TECHNICAL', verificationStatus: 'VERIFIED', status: 'PARTICIPATION',
+        createdAt: new Date('2026-01-02'), awardedAt: null,
+      } })
+      for (const filters of [
+        { exportAll: true, groupBy: 'departmentCode' },
+        { exportAll: true, sortBy: 'title', sortDir: 'desc' as const },
+        { exportAll: true, groupBy: 'departmentCode', drillDownValue: 'CSE' },
+        { exportAll: true, includeMissingActivityDates: true, dateFrom: '2026-01-01', dateTo: '2026-01-31', sortBy: 'title' },
+      ]) {
+        const expected = await runStudioReport(principal, 'ACHIEVEMENTS', filters)
+        const rows: typeof expected.rows = []
+        const actual = await runStudioReport(principal, 'ACHIEVEMENTS', filters, async (_columns, batch) => {
+          rows.push(...batch)
+        })
+        assert.ok(expected.rows.length > 0)
+        assert.deepEqual(actual.columns, expected.columns)
+        assert.equal(actual.totalRows, expected.totalRows)
+        assert.deepEqual(rows, expected.rows)
+        assert.equal(actual.rows.length, 0)
+        if ('includeMissingActivityDates' in filters) assert.ok(rows.some((row) => row.activityDate === '2026-01-02 (fallback)'))
+      }
+    } finally {
+      await prisma.institution.deleteMany({ where: { id: institutionId } })
+      await prisma.$disconnect()
+      await pool.end()
+    }
+  })
+
+  it('limits course choices to every assigned department, including an empty assignment', async () => {
+    const { PrismaDepartmentRepository } = await import('../lib/server/repositories/department-repository')
+    const repository = new PrismaDepartmentRepository()
+    const courses = await repository.listCourses({ institutionId: instId })
+    const departments = [...new Set(courses.map((course) => course.departmentId))]
+    assert.ok(departments.length >= 3)
+    for (const ids of [[], departments.slice(0, 1), departments.slice(0, 2)]) {
+      const scoped = await repository.listCourses({ institutionId: instId, allowedDepartmentIds: ids })
+      assert.deepEqual(scoped.map((course) => course.id), courses.filter((course) => ids.includes(course.departmentId)).map((course) => course.id))
+    }
+  })
+
   it('validates exact DYPSEM student/faculty/batch/event/participation counts and zero anomalies', async () => {
     const { pool, prisma } = createClient()
     try {

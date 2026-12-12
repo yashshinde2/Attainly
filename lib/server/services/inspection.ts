@@ -1,5 +1,6 @@
 import 'server-only'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { z } from 'zod'
 import { get } from '@vercel/blob'
 import { resolveBlobReadWriteToken } from '@/lib/server/env'
@@ -9,11 +10,9 @@ import { requirePermission, type AuthenticatedPrincipal } from '../authorization
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { sanitizeActionError } from '@/lib/server/api-error'
 import { isDocumentDownloadAllowed } from './malware-scanner'
-import { buildCsvContent } from '@/lib/report-types'
 import type { ReportEntityType } from '@/lib/reporting-registry'
-import { runStudioReport } from './report-studio'
-import { buildNativeXlsxBuffer } from '../xlsx-export'
-import { buildZipBuffer, type ZipEntryInput } from '../zip'
+import { addStudioReportToArchive } from './report-archive'
+import { StreamingZipWriter } from '../streaming-zip'
 
 const inspectionSchema = z.object({
   framework: z.enum(['NAAC', 'NBA', 'AICTE', 'CUSTOM']).default('CUSTOM'),
@@ -58,25 +57,36 @@ export async function deleteInspectionCollection(principal: AuthenticatedPrincip
   })
 }
 
-async function readStreamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
-  const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (value) chunks.push(value)
-  }
-  return Buffer.concat(chunks)
-}
-
 function sanitizeSegment(s: string): string {
   return s.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'item'
 }
 
-export async function generateInspectionZipPackage(
+export async function generateInspectionZipPackage(principal: AuthenticatedPrincipal, collectionId: string) {
+  const { filename, archive } = await generateInspectionZipFile(principal, collectionId)
+  try {
+    return { filename, buffer: await readFile(archive.filePath) }
+  } finally {
+    await archive.cleanup()
+  }
+}
+
+export async function generateInspectionZipFile(principal: AuthenticatedPrincipal, collectionId: string) {
+  const archive = new StreamingZipWriter('attainly-inspection')
+  try {
+    const filename = await writeInspectionZip(principal, collectionId, archive)
+    await archive.finalize()
+    return { filename, archive }
+  } catch (error) {
+    await archive.cleanup()
+    throw error
+  }
+}
+
+async function writeInspectionZip(
   principal: AuthenticatedPrincipal,
   collectionId: string,
-): Promise<{ filename: string; buffer: Buffer }> {
+  archive: StreamingZipWriter,
+) {
   requirePermission(principal, 'report:view')
   const { institutionId } = principal
   const allowedDepts = await resolveDepartmentScope(principal)
@@ -95,7 +105,6 @@ export async function generateInspectionZipPackage(
     select: { name: true, slug: true },
   })
 
-  const entries: ZipEntryInput[] = []
   const reportSummaries: Array<{
     reportType: string
     exportedRows: number
@@ -114,22 +123,18 @@ export async function generateInspectionZipPackage(
 
   for (const rt of reportTypes) {
     try {
-      const result = await runStudioReport(principal, rt, {
+      const path = `reports/${rt.toLowerCase()}`
+      const result = await addStudioReportToArchive(archive, principal, rt, {
         departmentIds,
         academicYearIds,
         includeUnverified: collection.includeUnverified,
-        exportAll: true,
-      })
-      const csv = buildCsvContent(result)
-      const xlsx = await buildNativeXlsxBuffer(result)
-      entries.push({ name: `reports/${rt.toLowerCase()}.csv`, data: Buffer.from(csv, 'utf8') })
-      entries.push({ name: `reports/${rt.toLowerCase()}.xlsx`, data: xlsx })
+      }, path + '.csv', path + '.xlsx')
       const isTrunc = Boolean(result.truncated)
       if (isTrunc) truncatedReports.push(rt)
       reportSummaries.push({
         reportType: rt,
-        exportedRows: result.rows.length,
-        totalMatchedRows: result.totalRows ?? result.rows.length,
+        exportedRows: result.exportedRows,
+        totalMatchedRows: result.totalRows ?? result.exportedRows,
         truncated: isTrunc,
         countingUnit: result.countingUnit ?? result.subtitle,
       })
@@ -221,14 +226,14 @@ export async function generateInspectionZipPackage(
       try {
         const token = resolveBlobReadWriteToken()
         if (!token) {
-          const fileBuf = await readFile(resolveLocalBlobPath(d.pathname))
-          entries.push({ name: archivePath, data: fileBuf })
+          const path = resolveLocalBlobPath(d.pathname)
+          await stat(path)
+          await archive.addStream(archivePath, createReadStream(path))
           includedBinary = true
         } else {
           const blobRes = await get(d.pathname, { access: 'private', token })
           if (blobRes && blobRes.statusCode === 200 && blobRes.stream) {
-            const fileBuf = await readStreamToBuffer(blobRes.stream)
-            entries.push({ name: archivePath, data: fileBuf })
+            await archive.addStream(archivePath, blobRes.stream)
             includedBinary = true
           } else {
             note = 'Private blob not found in storage'
@@ -301,11 +306,9 @@ export async function generateInspectionZipPackage(
     ),
   ].join('\n')
 
-  entries.push({ name: 'INDEX.md', data: Buffer.from(humanIndex, 'utf8') })
-  entries.push({ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') })
-  entries.push({
-    name: 'evidence/evidence-index.csv',
-    data: Buffer.from(
+  await archive.addBuffer('INDEX.md', Buffer.from(humanIndex, 'utf8'))
+  await archive.addBuffer('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2), 'utf8'))
+  await archive.addBuffer('evidence/evidence-index.csv', Buffer.from(
       [
         'ID,Filename,Owner,Department,EntityType,MimeType,SizeBytes,SHA256,IncludedBinary,ArchivePath,Note',
         ...evidenceManifestEntries.map((d) =>
@@ -328,7 +331,7 @@ export async function generateInspectionZipPackage(
       ].join('\r\n'),
       'utf8',
     ),
-  })
+  )
 
   await prisma.inspectionCollection.update({
     where: { institutionId_id: { institutionId, id: collectionId } },
@@ -336,8 +339,5 @@ export async function generateInspectionZipPackage(
   })
 
   const safeSlug = collection.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)
-  return {
-    filename: `${institution?.slug ?? 'attainly'}-${collection.framework.toLowerCase()}-${safeSlug}.zip`,
-    buffer: buildZipBuffer(entries),
-  }
+  return `${institution?.slug ?? 'attainly'}-${collection.framework.toLowerCase()}-${safeSlug}.zip`
 }

@@ -1,4 +1,5 @@
 import 'server-only'
+import { createReportRowSorter } from './report-row-sort'
 import { prisma } from '@/lib/server/db'
 import type { Prisma } from '@/generated/prisma/client'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
@@ -23,6 +24,7 @@ import {
   certificationResearchPatentStats,
   criterionCoverageReport,
   profileCompletenessLaggards,
+  streamCompletenessLaggards,
   verificationQueueAging,
 } from './reports'
 
@@ -116,6 +118,25 @@ function buildVerificationWhere(filters: ReportFilterValues) {
 
 const EXPORT_MAX_ROWS = 100000
 
+const BATCHED_PRESETS = new Set<ReportEntityType>([
+  'STUDENT_ACADEMICS', 'ACHIEVEMENTS', 'SPORTS_CULTURAL', 'INTERNSHIPS',
+  'PLACEMENTS', 'HIGHER_EDUCATION', 'FACULTY_QUALIFICATIONS', 'FACULTY_EXPERIENCE',
+  'FACULTY_FDPS', 'FACULTY_CONSULTANCY', 'FACULTY_WORKLOAD', 'EVENTS',
+  'CERTIFICATIONS', 'RESEARCH_PUBLICATIONS', 'COMPLETENESS_LAGGARDS', 'HACKATHONS',
+])
+
+function compareReportRows(
+  a: ReportTableResult['rows'][number],
+  b: ReportTableResult['rows'][number],
+  key: string,
+  direction: number,
+) {
+  const av = a[key] ?? ''
+  const bv = b[key] ?? ''
+  if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * direction
+  return String(av).localeCompare(String(bv)) * direction
+}
+
 function applySortAndPaginate<T extends Record<string, string | number | boolean>>(
   rows: T[],
   filters: ReportFilterValues,
@@ -124,12 +145,7 @@ function applySortAndPaginate<T extends Record<string, string | number | boolean
   if (filters.sortBy) {
     const key = filters.sortBy
     const dir = filters.sortDir === 'asc' ? 1 : -1
-    sorted.sort((a, b) => {
-      const av = a[key] ?? ''
-      const bv = b[key] ?? ''
-      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir
-      return String(av).localeCompare(String(bv)) * dir
-    })
+    sorted.sort((a, b) => compareReportRows(a, b, key, dir))
   }
   if (filters.exportAll) {
     const pagedRows = sorted.slice(0, EXPORT_MAX_ROWS)
@@ -177,8 +193,89 @@ export async function runStudioReport(
   principal: AuthenticatedPrincipal,
   entityType: ReportEntityType,
   filters: ReportFilterValues = {},
+  writeBatch?: (columns: ReportTableResult['columns'], rows: ReportTableResult['rows']) => Promise<void>,
+  exportLimit = EXPORT_MAX_ROWS,
 ): Promise<ReportTableResult> {
   requirePermission(principal, 'report:view')
+  const defaultCompletenessSort = entityType === 'COMPLETENESS_LAGGARDS' && Number.isFinite(exportLimit) && !filters.sortBy
+  if (writeBatch && filters.exportAll && BATCHED_PRESETS.has(entityType) &&
+      (filters.groupBy || filters.sortBy || filters.drillDownValue || defaultCompletenessSort)) {
+    const { groupBy, sortBy, sortDir, drillDownValue, ...sourceFilters } = filters
+    const drillDown = Boolean(groupBy && drillDownValue)
+    const grouped = Boolean(groupBy && !drillDown)
+    const direction = sortDir === 'asc' ? 1 : -1
+    const groupKey = (row: ReportTableResult['rows'][number]) => String(row[groupBy!] ?? 'Unspecified')
+    const input = await createReportRowSorter(grouped
+      ? (a, b) => groupKey(a) < groupKey(b) ? -1 : groupKey(a) > groupKey(b) ? 1 : 0
+      : (a, b) => sortBy
+        ? compareReportRows(a, b, sortBy, direction)
+        : defaultCompletenessSort
+          ? Number.parseFloat(String(a.completenessPercentage)) - Number.parseFloat(String(b.completenessPercentage))
+          : 0)
+    try {
+      const source = await runStudioReport(principal, entityType, sourceFilters, async (_columns, rows) => {
+        await input.add(drillDown ? rows.filter((row) => groupKey(row) === drillDownValue) : rows)
+      }, Number.POSITIVE_INFINITY)
+      const columns = grouped
+        ? [{ key: 'groupValue', label: groupBy! }, { key: 'recordCount', label: 'Record Count' }]
+        : source.columns
+      let totalRows = 0
+      let output: ReportTableResult['rows'] = []
+      const emit = async (row: ReportTableResult['rows'][number]) => {
+        if (totalRows++ >= exportLimit) return
+        output.push(row)
+        if (output.length === 1000) {
+          await writeBatch(columns, output)
+          output = []
+        }
+      }
+      if (grouped) {
+        const groups = await createReportRowSorter((a, b) =>
+          (sortBy ? compareReportRows(a, b, sortBy, direction) : 0) ||
+          Number(b.recordCount) - Number(a.recordCount) || Number(a.firstIndex) - Number(b.firstIndex))
+        try {
+          let group: { groupValue: string; recordCount: number; firstIndex: number } | undefined
+          let batch: ReportTableResult['rows'] = []
+          for await (const { row, index } of input.entries()) {
+            const key = groupKey(row)
+            if (group?.groupValue === key) {
+              group.recordCount++
+            } else {
+              if (group) batch.push(group)
+              group = { groupValue: key, recordCount: 1, firstIndex: index }
+              if (batch.length === 1000) {
+                await groups.add(batch)
+                batch = []
+              }
+            }
+          }
+          if (group) batch.push(group)
+          await groups.add(batch)
+          for await (const { row } of groups.entries()) {
+            await emit({ groupValue: row.groupValue, recordCount: row.recordCount })
+          }
+        } finally {
+          await groups.cleanup()
+        }
+      } else {
+        for await (const { row } of input.entries()) await emit(row)
+      }
+      if (output.length) await writeBatch(columns, output)
+      return {
+        ...source, columns, totalRows, pageSize: Math.min(totalRows, exportLimit) || 1,
+        truncated: totalRows > exportLimit || undefined,
+        groupedBy: grouped ? groupBy : undefined,
+        drillDownValue: drillDown ? drillDownValue : undefined,
+        ...(drillDown ? {
+          title: `${source.title} - ${groupBy}: ${drillDownValue}`,
+          appliedFilters: { ...source.appliedFilters, [groupBy!]: drillDownValue! },
+        } : {}),
+      }
+    } finally {
+      await input.cleanup()
+    }
+  }
+
   const { institutionId } = principal
   const registry = REPORT_REGISTRY[entityType]
   if (!registry) throw new Error(`Unsupported report type: ${entityType}`)
@@ -224,39 +321,53 @@ export async function runStudioReport(
   let rawRows: Array<Record<string, string | number | boolean>> = []
   let summaryMetrics: ReportSummaryMetric[] = []
   let excludedMissingDateCount = 0
+  let streamedRows = 0
   let sqlTotalRows: number | null = null
   let columns = registry.columns
     .filter((c) => !filters.selectedColumns?.length || filters.selectedColumns.includes(c.key))
     .map((c) => ({ key: c.key, label: c.label }))
 
+  const streamPlainExport = writeBatch && filters.exportAll && !filters.groupBy && !filters.sortBy && !filters.drillDownValue
+  const streamPreset = async <T extends { id: string }>(
+    query: (after: string | undefined, take: number) => Promise<T[]>,
+    format: (row: T) => ReportTableResult['rows'][number],
+    includeRow: (row: T) => boolean = () => true,
+  ) => {
+    let cursor: string | undefined
+    let total = 0
+    while (true) {
+      const batch = await query(cursor, 1000)
+      if (!batch.length) break
+      const matched = batch.filter(includeRow)
+      total += matched.length
+      const rows = matched.slice(0, Math.max(0, exportLimit - streamedRows)).map(format)
+      if (rows.length) await writeBatch!(columns, rows)
+      streamedRows += rows.length
+      cursor = batch[batch.length - 1].id
+    }
+    sqlTotalRows = (sqlTotalRows ?? 0) + total
+  }
+
   switch (entityType) {
     case 'STUDENT_ACADEMICS': {
-      const records = await prisma.studentSemesterRecord.findMany({
-        where: {
-          institutionId,
-          ...(filters.semester ? { semesterNumber: filters.semester } : {}),
-          studentProfile: {
-            ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
-            ...(filters.courseId ? { courseId: filters.courseId } : {}),
-            ...(filters.batchYear ? { admissionYear: filters.batchYear } : {}),
+      const where: Prisma.StudentSemesterRecordWhereInput = {
+        institutionId,
+        ...(filters.semester ? { semesterNumber: filters.semester } : {}),
+        studentProfile: {
+          ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
+          ...(filters.courseId ? { courseId: filters.courseId } : {}),
+          ...(filters.batchYear ? { admissionYear: filters.batchYear } : {}),
+        },
+      }
+      const include = {
+        studentProfile: {
+          include: {
+            user: { select: { firstName: true, lastName: true } },
+            department: { select: { code: true } },
           },
         },
-        include: {
-          studentProfile: {
-            include: {
-              user: { select: { firstName: true, lastName: true } },
-              department: { select: { code: true } },
-            },
-          },
-        },
-        orderBy: [{ semesterNumber: 'asc' }],
-      })
-      const uniqueStudents = new Set(records.map((r) => r.studentProfileId)).size
-      summaryMetrics = [
-        { label: 'Unique Students', value: uniqueStudents },
-        { label: 'Semester Records', value: records.length },
-      ]
-      rawRows = records.map((r) => ({
+      } satisfies Prisma.StudentSemesterRecordInclude
+      const toReportRow = (r: Prisma.StudentSemesterRecordGetPayload<{ include: typeof include }>) => ({
         studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
         enrollmentNumber: r.studentProfile.enrollmentNumber ?? '—',
         departmentCode: r.studentProfile.department?.code ?? 'Unassigned',
@@ -265,7 +376,39 @@ export async function runStudioReport(
         sgpa: r.sgpa ?? '—',
         cgpa: r.cgpaAtSemester ?? '—',
         backlogsCount: r.backlogCount ?? 0,
-      }))
+      })
+      if (writeBatch && filters.exportAll && !filters.groupBy && !filters.sortBy && !filters.drillDownValue) {
+        await prisma.$transaction(async (tx) => {
+          sqlTotalRows = await tx.studentSemesterRecord.count({ where })
+          let cursor: { semesterNumber: number; id: string } | undefined
+          while (streamedRows < Math.min(sqlTotalRows, exportLimit)) {
+            const records = await tx.studentSemesterRecord.findMany({
+              where: cursor ? { AND: [where, { OR: [
+                { semesterNumber: { gt: cursor.semesterNumber } },
+                { semesterNumber: cursor.semesterNumber, id: { gt: cursor.id } },
+              ] }] } : where,
+              include,
+              orderBy: [{ semesterNumber: 'asc' }, { id: 'asc' }],
+              take: Math.min(5000, exportLimit - streamedRows),
+            })
+            if (!records.length) break
+            await writeBatch(columns, records.map(toReportRow))
+            streamedRows += records.length
+            cursor = records[records.length - 1]
+          }
+        }, { isolationLevel: 'RepeatableRead', timeout: 120000 })
+        break
+      }
+      const records = await prisma.studentSemesterRecord.findMany({
+        where,
+        include,
+        orderBy: [{ semesterNumber: 'asc' }, { id: 'asc' }],
+      })
+      summaryMetrics = [
+        { label: 'Unique Students', value: new Set(records.map((r) => r.studentProfileId)).size },
+        { label: 'Semester Records', value: records.length },
+      ]
+      rawRows = records.map(toReportRow)
       break
     }
 
@@ -295,35 +438,30 @@ export async function runStudioReport(
         ...(filters.result ? { status: filters.result as never } : {}),
         ...(filters.batchYear ? { studentProfile: { admissionYear: filters.batchYear } } : {}),
       }
+      const bounds = {
+        ...(dateWindow?.from ? { gte: dateWindow.from } : {}),
+        ...(dateWindow?.to ? { lte: dateWindow.to } : {}),
+      }
+      const activityDateWhere = (field: 'awardedAt' | 'createdAt'): Prisma.AchievementWhereInput => ({
+        AND: [
+          { [field]: bounds },
+          ...(dateWindow?.intervals?.length ? [{
+            OR: dateWindow.intervals.map(({ from, to }) => ({ [field]: { gte: from, lte: to } })),
+          }] : []),
+        ],
+      })
+      const dated: Prisma.AchievementWhereInput = {
+        AND: [{ awardedAt: { not: null } }, activityDateWhere('awardedAt')],
+      }
       const dateWhere: Prisma.AchievementWhereInput = includeMissing
-        ? {}
-        : dateWindow?.intervals?.length
-          ? {
-              AND: [
-                { awardedAt: { not: null } },
-                { OR: dateWindow.intervals.map((iv) => ({ awardedAt: { gte: iv.from, lte: iv.to } })) },
-                ...(dateWindow.from || dateWindow.to
-                  ? [{ awardedAt: { ...(dateWindow.from ? { gte: dateWindow.from } : {}), ...(dateWindow.to ? { lte: dateWindow.to } : {}) } }]
-                  : []),
-              ],
-            }
-          : {
-              awardedAt: {
-                not: null,
-                ...(dateWindow?.from ? { gte: dateWindow.from } : {}),
-                ...(dateWindow?.to ? { lte: dateWindow.to } : {}),
-              },
-            }
+        ? { OR: [dated, { awardedAt: null, ...activityDateWhere('createdAt') }] }
+        : dated
 
-      const canSqlPaginate =
-        !includeMissing &&
-        !filters.groupBy &&
-        !filters.drillDownValue &&
-        !filters.sortBy
+      const canSqlPaginate = !filters.groupBy && !filters.drillDownValue && !filters.sortBy
 
       const reqPage = filters.exportAll ? 1 : Math.max(1, filters.page ?? 1)
-      const reqPageSize = filters.exportAll ? EXPORT_MAX_ROWS : Math.min(500, Math.max(1, filters.pageSize ?? 25))
-      const combinedWhere: Prisma.AchievementWhereInput = { ...baseWhere, ...dateWhere }
+      const reqPageSize = filters.exportAll ? exportLimit : Math.min(500, Math.max(1, filters.pageSize ?? 25))
+      const combinedWhere: Prisma.AchievementWhereInput = { AND: [baseWhere, dateWhere] }
 
       if (canSqlPaginate) {
         const snapshotCutoff = new Date()
@@ -355,25 +493,43 @@ export async function runStudioReport(
           { createdAt: 'desc' },
           { id: 'asc' },
         ]
-        const startOffset = (reqPage - 1) * reqPageSize
+        const startOffset = filters.exportAll ? 0 : (reqPage - 1) * reqPageSize
         const chunkLimit = 5000
+
+        const toReportRow = (r: Prisma.AchievementGetPayload<{ select: typeof achSelect }>) => {
+          const resolved = resolveActivityDateWithFlag(r.awardedAt, r.createdAt)
+          return {
+            title: r.title,
+            studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
+            enrollmentNumber: r.studentProfile.enrollmentNumber ?? '—',
+            departmentCode:
+              (r.departmentId ? deptCodeById.get(r.departmentId) : undefined) ??
+              r.studentProfile.department?.code ??
+              'Unassigned',
+            category: r.categoryCode ?? r.category,
+            teamName: r.teamName ?? 'Individual',
+            participationLevel: r.participationLevel ?? '—',
+            status: r.status,
+            activityDate: resolved.isFallbackCreatedAt
+              ? `${resolved.date.toISOString().slice(0, 10)} (fallback)`
+              : resolved.date.toISOString().slice(0, 10),
+            verificationStatus: r.verificationStatus,
+          }
+        }
 
         const runSqlQuery = async (db: typeof prisma) => {
           const [totalCount, uniqueGroups, missingAwardedCount] = await Promise.all([
             db.achievement.count({ where: snapshotWhere }),
-            db.achievement
-              .groupBy({ by: ['studentProfileId'], where: snapshotWhere })
-              .then((g) => g.length),
-            db.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
+            db.studentProfile.count({ where: { institutionId, achievements: { some: snapshotWhere } } }),
+            includeMissing ? Promise.resolve(0) : db.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
           ])
 
           const targetTotal = Math.min(totalCount, startOffset + reqPageSize)
-          const rows: Array<Prisma.AchievementGetPayload<{ select: typeof achSelect }>> = []
-          const seenIds = new Set<string>()
+          const rows: Array<ReturnType<typeof toReportRow>> = []
           if (filters.exportAll) {
             let lastCursor: { createdAt: Date; id: string } | null = null
-            while (rows.length < targetTotal) {
-              const take = Math.min(chunkLimit, targetTotal - rows.length)
+            while (rows.length + streamedRows < targetTotal) {
+              const take = Math.min(chunkLimit, targetTotal - rows.length - streamedRows)
               const cursorWhere: Prisma.AchievementWhereInput = lastCursor
                 ? {
                     AND: [
@@ -394,11 +550,11 @@ export async function runStudioReport(
                 take,
               })
               if (batch.length === 0) break
-              for (const row of batch) {
-                if (!seenIds.has(row.id)) {
-                  seenIds.add(row.id)
-                  rows.push(row)
-                }
+              if (writeBatch) {
+                await writeBatch(columns, batch.map(toReportRow))
+                streamedRows += batch.length
+              } else {
+                for (const row of batch) rows.push(toReportRow(row))
               }
               const last = batch[batch.length - 1]
               lastCursor = { createdAt: last.createdAt, id: last.id }
@@ -412,7 +568,7 @@ export async function runStudioReport(
               skip: startOffset,
               take: Math.min(chunkLimit, reqPageSize),
             })
-            rows.push(...batch)
+            for (const row of batch) rows.push(toReportRow(row))
           }
           return { pagedAch: rows, totalCount, uniqueGroups, missingAwardedCount }
         }
@@ -422,10 +578,10 @@ export async function runStudioReport(
             ? await prisma
                 .$transaction((tx) => runSqlQuery(tx as unknown as typeof prisma), {
                   isolationLevel: 'RepeatableRead',
-                  timeout: 30000,
+                  timeout: writeBatch ? 120000 : 30000,
                 })
                 .catch((err) => {
-                  if (err instanceof TypeError) return runSqlQuery(prisma)
+                  if (!writeBatch && err instanceof TypeError) return runSqlQuery(prisma)
                   throw err
                 })
             : await runSqlQuery(prisma)
@@ -439,26 +595,7 @@ export async function runStudioReport(
             ? [{ label: 'Excluded (Missing Activity Date)', value: excludedMissingDateCount }]
             : []),
         ]
-        rawRows = pagedAch.map((r) => {
-          const resolved = resolveActivityDateWithFlag(r.awardedAt, r.createdAt)
-          return {
-            title: r.title,
-            studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
-            enrollmentNumber: r.studentProfile.enrollmentNumber ?? '—',
-            departmentCode:
-              (r.departmentId ? deptCodeById.get(r.departmentId) : undefined) ??
-              r.studentProfile.department?.code ??
-              'Unassigned',
-            category: r.categoryCode ?? r.category,
-            teamName: r.teamName ?? 'Individual',
-            participationLevel: r.participationLevel ?? '—',
-            status: r.status,
-            activityDate: resolved.isFallbackCreatedAt
-              ? `${resolved.date.toISOString().slice(0, 10)} (fallback)`
-              : resolved.date.toISOString().slice(0, 10),
-            verificationStatus: r.verificationStatus,
-          }
-        })
+        rawRows = pagedAch
         break
       }
 
@@ -473,7 +610,7 @@ export async function runStudioReport(
               },
             },
           },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         }),
         includeMissing ? Promise.resolve(0) : prisma.achievement.count({ where: { ...baseWhere, awardedAt: null } }),
       ])
@@ -535,50 +672,118 @@ export async function runStudioReport(
               ...(dateWindow?.to ? { lte: dateWindow.to } : {}),
             },
           }
-      const [achRows, hackathonEvents] = await Promise.all([
-        prisma.achievement.findMany({
-          where: { ...hackathonBaseWhere, ...hackathonDateWhere },
-          include: {
-            studentProfile: {
-              include: {
-                user: { select: { firstName: true, lastName: true } },
-                department: { select: { code: true } },
-              },
+      const achievementOptions = {
+        where: { ...hackathonBaseWhere, ...hackathonDateWhere },
+        include: {
+          studentProfile: {
+            include: {
+              user: { select: { firstName: true, lastName: true } },
+              department: { select: { code: true } },
             },
           },
-        }),
-        prisma.event.findMany({
-          where: {
-            institutionId,
-            categoryCode: 'HACKATHON',
-            ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
-            ...(filters.participationLevel ? { level: filters.participationLevel } : {}),
-            ...(dateWindow
-              ? {
-                  startsAt: {
-                    ...(dateWindow.from ? { gte: dateWindow.from } : {}),
-                    ...(dateWindow.to ? { lte: dateWindow.to } : {}),
-                  },
-                }
-              : {}),
-          },
-          include: {
-            department: { select: { code: true } },
-            participation: {
-              include: {
-                user: {
-                  select: {
-                    firstName: true,
-                    lastName: true,
-                    student: { select: { id: true, department: { select: { code: true } } } },
-                  },
+        },
+      } satisfies Prisma.AchievementFindManyArgs
+      const eventOptions = {
+        where: {
+          institutionId,
+          categoryCode: 'HACKATHON',
+          ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
+          ...(filters.participationLevel ? { level: filters.participationLevel } : {}),
+          ...(dateWindow
+            ? {
+                startsAt: {
+                  ...(dateWindow.from ? { gte: dateWindow.from } : {}),
+                  ...(dateWindow.to ? { lte: dateWindow.to } : {}),
+                },
+              }
+            : {}),
+        },
+        include: {
+          department: { select: { code: true } },
+          participation: {
+            include: {
+              user: {
+                select: {
+                  firstName: true,
+                  lastName: true,
+                  student: { select: { id: true, department: { select: { code: true } } } },
                 },
               },
             },
           },
-        }),
-      ])
+        },
+      } satisfies Prisma.EventFindManyArgs
+      const readExternal = (after?: string, take?: number) => prisma.achievement.findMany({
+        ...achievementOptions, take, orderBy: { id: 'asc' },
+        where: { AND: [achievementOptions.where, ...(after ? [{ id: { gt: after } }] : [])] },
+      })
+      const istDateWindow = await resolveIstTimestampWindow(institutionId, filters)
+      const formatExternal = (r: Awaited<ReturnType<typeof readExternal>>[number]) => {
+        const resolved = resolveActivityDateWithFlag(r.awardedAt, r.createdAt)
+        return {
+          title: r.title,
+          studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
+          departmentCode:
+          (r.departmentId ? deptCodeById.get(r.departmentId) : undefined) ??
+          r.studentProfile.department?.code ??
+          'Unassigned',
+          teamName: r.teamName ?? 'Individual',
+          participationLevel: r.participationLevel ?? '—',
+          status: r.status,
+          activityDate: resolved.isFallbackCreatedAt
+            ? `${resolved.date.toISOString().slice(0, 10)} (fallback)`
+            : resolved.date.toISOString().slice(0, 10),
+          verificationStatus: r.verificationStatus,
+        }
+      }
+      const externalDateMatches = (row: Awaited<ReturnType<typeof readExternal>>[number]) =>
+        isHackathonAchievement(row) && evaluateOfficialDateFilter(row.awardedAt, row.createdAt, dateWindow, includeMissing).included
 
+      if (streamPlainExport) {
+        await streamPreset((after, take) => prisma.eventParticipation.findMany({
+          where: {
+            institutionId,
+            event: eventOptions.where,
+            user: { student: { isNot: null } },
+            registrationStatus: { not: 'CANCELLED' },
+            OR: [
+              { attendanceStatus: { in: ['PRESENT', 'ATTENDED'] } },
+              { registrationStatus: 'CONFIRMED', attendanceStatus: { not: 'ABSENT' } },
+            ],
+            ...(after ? { id: { gt: after } } : {}),
+          },
+          orderBy: { id: 'asc' }, take,
+          include: {
+            event: { include: { department: { select: { code: true } } } },
+            user: eventOptions.include.participation.include.user,
+          },
+        }), (p) => ({
+          title: p.event.title,
+          studentName: `${p.user.firstName} ${p.user.lastName}`,
+          departmentCode: p.user.student?.department?.code ?? p.event.department.code,
+          teamName: p.teamName ?? 'Individual',
+          participationLevel: p.event.level,
+          status: p.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
+          activityDate: formatInstitutionIsoDate(p.event.startsAt),
+          verificationStatus: p.confirmedAt ? 'VERIFIED' : 'PENDING',
+        }), (p) => isWithinDateWindow(p.event.startsAt, istDateWindow))
+        await streamPreset(async (after, take) => {
+          const rows = await readExternal(after, take)
+          const sourceIds = [...new Set(rows.flatMap((row) => row.sourceEventId ? [row.sourceEventId] : []))]
+          const internal = sourceIds.length ? await prisma.event.findMany({
+            where: { ...eventOptions.where, id: { in: sourceIds } },
+            select: { id: true, startsAt: true },
+          }) : []
+          const synced = new Set(internal.filter((event) => isWithinDateWindow(event.startsAt, istDateWindow)).map((event) => event.id))
+          return rows.map((row) => ({ ...row, duplicate: !!row.sourceEventId && synced.has(row.sourceEventId) }))
+        }, formatExternal, (row) => !row.duplicate && externalDateMatches(row))
+        break
+      }
+
+      const [achRows, hackathonEvents] = await Promise.all([
+        readExternal(),
+        prisma.event.findMany(eventOptions),
+      ])
       const externalHackathons = achRows
         .filter((r) => isHackathonAchievement(r))
         .filter((r) => {
@@ -587,7 +792,6 @@ export async function runStudioReport(
           return res.included
         })
 
-      const istDateWindow = await resolveIstTimestampWindow(institutionId, filters)
       const internalHackathons = hackathonEvents.filter((e) =>
         isWithinDateWindow(e.startsAt, istDateWindow),
       )
@@ -658,86 +862,89 @@ export async function runStudioReport(
 
       rawRows = [
         ...internalRows,
-        ...externalOnly.map((r) => {
-          const resolved = resolveActivityDateWithFlag(r.awardedAt, r.createdAt)
-          return {
-            title: r.title,
-            studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
-            departmentCode:
-            (r.departmentId ? deptCodeById.get(r.departmentId) : undefined) ??
-            r.studentProfile.department?.code ??
-            'Unassigned',
-            teamName: r.teamName ?? 'Individual',
-            participationLevel: r.participationLevel ?? '—',
-            status: r.status,
-            activityDate: resolved.isFallbackCreatedAt
-              ? `${resolved.date.toISOString().slice(0, 10)} (fallback)`
-              : resolved.date.toISOString().slice(0, 10),
-            verificationStatus: r.verificationStatus,
-          }
-        }),
+        ...externalOnly.map(formatExternal),
       ]
       break
     }
 
     case 'CERTIFICATIONS': {
-      const [sCerts, fCerts] = await Promise.all([
-        prisma.studentCertification.findMany({
-          where: {
-            institutionId,
-            ...verificationWhere,
-            studentProfile: {
-              ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
-              ...(filters.batchYear ? { admissionYear: filters.batchYear } : {}),
-            },
+      const sCertsOptions = {
+        where: {
+          institutionId,
+          ...verificationWhere,
+          studentProfile: {
+            ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
+            ...(filters.batchYear ? { admissionYear: filters.batchYear } : {}),
           },
-          include: {
-            studentProfile: {
-              include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
-            },
+        },
+        include: {
+          studentProfile: {
+            include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
-        }),
-        prisma.facultyCertification.findMany({
-          where: {
-            institutionId,
-            ...verificationWhere,
-            facultyProfile: {
-              ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
-            },
+        },
+      }
+      const querySCerts = (after?: string, take?: number) => prisma.studentCertification.findMany({
+        ...sCertsOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [sCertsOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
+      })
+      const fCertsOptions = {
+        where: {
+          institutionId,
+          ...verificationWhere,
+          facultyProfile: {
+            ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
           },
-          include: {
-            facultyProfile: {
-              include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
-            },
+        },
+        include: {
+          facultyProfile: {
+            include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
-        }),
-      ])
+        },
+      }
+      const queryFCerts = (after?: string, take?: number) => prisma.facultyCertification.findMany({
+        ...fCertsOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [fCertsOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
+      })
+      const formatSCerts = (c: Awaited<ReturnType<typeof querySCerts>>[number]) => ({
+        ownerKey: `S:${c.studentProfileId}`,
+        name: c.name,
+        issuer: c.issuer ?? '—',
+        ownerName: `${c.studentProfile.user.firstName} ${c.studentProfile.user.lastName}`,
+        ownerRole: 'STUDENT',
+        departmentCode: c.studentProfile.department?.code ?? 'Unassigned',
+        issuedDate: resolveEffectiveActivityDate(c.issuedAt, c.createdAt).toISOString().slice(0, 10),
+        verificationStatus: c.verificationStatus,
+      })
+      const formatFCerts = (c: Awaited<ReturnType<typeof queryFCerts>>[number]) => ({
+        ownerKey: `F:${c.facultyProfileId}`,
+        name: c.name,
+        issuer: c.issuer ?? '—',
+        ownerName: `${c.facultyProfile.user.firstName} ${c.facultyProfile.user.lastName}`,
+        ownerRole: 'FACULTY',
+        departmentCode: c.facultyProfile.department?.code ?? 'Unassigned',
+        issuedDate: resolveEffectiveActivityDate(c.issuedAt, c.createdAt).toISOString().slice(0, 10),
+        verificationStatus: c.verificationStatus,
+      })
+      const includeRow = (row: { issuedAt: Date | null; createdAt: Date }) =>
+        isWithinDateWindow(resolveEffectiveActivityDate(row.issuedAt, row.createdAt), dateWindow)
+      if (streamPlainExport) {
+        await streamPreset(querySCerts, (row) => {
+          const { ownerKey: _, ...data } = formatSCerts(row)
+          return data
+        }, includeRow)
+        await streamPreset(queryFCerts, (row) => {
+          const { ownerKey: _, ...data } = formatFCerts(row)
+          return data
+        }, includeRow)
+        break
+      }
+      const [sCerts, fCerts] = await Promise.all([querySCerts(), queryFCerts()])
 
       const combined = [
-        ...sCerts
-          .filter((c) => isWithinDateWindow(resolveEffectiveActivityDate(c.issuedAt, c.createdAt), dateWindow))
-          .map((c) => ({
-            ownerKey: `S:${c.studentProfileId}`,
-            name: c.name,
-            issuer: c.issuer ?? '—',
-            ownerName: `${c.studentProfile.user.firstName} ${c.studentProfile.user.lastName}`,
-            ownerRole: 'STUDENT',
-            departmentCode: c.studentProfile.department?.code ?? 'Unassigned',
-            issuedDate: resolveEffectiveActivityDate(c.issuedAt, c.createdAt).toISOString().slice(0, 10),
-            verificationStatus: c.verificationStatus,
-          })),
-        ...fCerts
-          .filter((c) => isWithinDateWindow(resolveEffectiveActivityDate(c.issuedAt, c.createdAt), dateWindow))
-          .map((c) => ({
-            ownerKey: `F:${c.facultyProfileId}`,
-            name: c.name,
-            issuer: c.issuer ?? '—',
-            ownerName: `${c.facultyProfile.user.firstName} ${c.facultyProfile.user.lastName}`,
-            ownerRole: 'FACULTY',
-            departmentCode: c.facultyProfile.department?.code ?? 'Unassigned',
-            issuedDate: resolveEffectiveActivityDate(c.issuedAt, c.createdAt).toISOString().slice(0, 10),
-            verificationStatus: c.verificationStatus,
-          })),
+        ...sCerts.filter(includeRow).map(formatSCerts),
+        ...fCerts.filter(includeRow).map(formatFCerts),
       ]
       summaryMetrics = [
         { label: 'Certification Records', value: combined.length },
@@ -754,7 +961,7 @@ export async function runStudioReport(
             ...(dateWindow.to ? { lte: dateWindow.to } : {}),
           }
         : null
-      const rows = await prisma.studentInternship.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...verificationWhere,
@@ -776,13 +983,13 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.studentInternship.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      const filtered = rows.filter((r) => isWithinDateWindow(resolveEffectiveActivityDate(r.startDate, r.createdAt), dateWindow))
-      summaryMetrics = [
-        { label: 'Internship Records', value: filtered.length },
-        { label: 'Unique Students', value: new Set(filtered.map((r) => r.studentProfileId)).size },
-      ]
-      rawRows = filtered.map((r) => ({
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
         company: r.organization,
         role: r.role ?? '—',
         studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
@@ -791,7 +998,19 @@ export async function runStudioReport(
         startDate: resolveEffectiveActivityDate(r.startDate, r.createdAt).toISOString().slice(0, 10),
         stipend: r.stipendAmount ?? '—',
         verificationStatus: r.verificationStatus,
-      }))
+      })
+      const includeRow = (r: Awaited<ReturnType<typeof query>>[number]) => isWithinDateWindow(resolveEffectiveActivityDate(r.startDate, r.createdAt), dateWindow)
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow, includeRow)
+        break
+      }
+      const rows = await query()
+      const filtered = rows.filter(includeRow)
+      summaryMetrics = [
+        { label: 'Internship Records', value: filtered.length },
+        { label: 'Unique Students', value: new Set(filtered.map((r) => r.studentProfileId)).size },
+      ]
+      rawRows = filtered.map(formatRow)
       break
     }
 
@@ -802,7 +1021,7 @@ export async function runStudioReport(
             ...(dateWindow.to ? { lte: dateWindow.to } : {}),
           }
         : null
-      const rows = await prisma.studentPlacementOffer.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...verificationWhere,
@@ -824,8 +1043,30 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.studentPlacementOffer.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      const filtered = rows.filter((r) => isWithinDateWindow(resolveEffectiveActivityDate(r.offeredAt, r.createdAt), dateWindow))
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
+        studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
+        enrollmentNumber: r.studentProfile.enrollmentNumber ?? '—',
+        departmentCode: r.studentProfile.department?.code ?? 'Unassigned',
+        batchYear: r.studentProfile.admissionYear ?? '—',
+        companyName: r.companyName,
+        roleTitle: r.role,
+        packageLpa: r.packageCtc ?? '—',
+        offerStatus: r.status,
+        verificationStatus: r.verificationStatus,
+      })
+      const includeRow = (r: Awaited<ReturnType<typeof query>>[number]) => isWithinDateWindow(resolveEffectiveActivityDate(r.offeredAt, r.createdAt), dateWindow)
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow, includeRow)
+        break
+      }
+      const rows = await query()
+      const filtered = rows.filter(includeRow)
       const metrics = computePlacementMetrics(
         filtered.map((r) => {
           const num = r.packageCtc ? Number.parseFloat(r.packageCtc.replace(/[^0-9.]/g, '')) : null
@@ -844,22 +1085,12 @@ export async function runStudioReport(
         { label: 'Accepted Offers', value: metrics.acceptedOffers },
         { label: 'Confirmed Placed Students', value: metrics.confirmedPlacedStudents },
       ]
-      rawRows = filtered.map((r) => ({
-        studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
-        enrollmentNumber: r.studentProfile.enrollmentNumber ?? '—',
-        departmentCode: r.studentProfile.department?.code ?? 'Unassigned',
-        batchYear: r.studentProfile.admissionYear ?? '—',
-        companyName: r.companyName,
-        roleTitle: r.role,
-        packageLpa: r.packageCtc ?? '—',
-        offerStatus: r.status,
-        verificationStatus: r.verificationStatus,
-      }))
+      rawRows = filtered.map(formatRow)
       break
     }
 
     case 'HIGHER_EDUCATION': {
-      const rows = await prisma.studentGraduateOutcome.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...verificationWhere,
@@ -873,12 +1104,13 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.studentGraduateOutcome.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      summaryMetrics = [
-        { label: 'Graduate Outcomes', value: rows.length },
-        { label: 'Unique Students', value: new Set(rows.map((r) => r.studentProfileId)).size },
-      ]
-      rawRows = rows.map((r) => ({
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
         studentName: `${r.studentProfile.user.firstName} ${r.studentProfile.user.lastName}`,
         departmentCode: r.studentProfile.department?.code ?? 'Unassigned',
         outcomeType: r.outcomeType,
@@ -886,12 +1118,22 @@ export async function runStudioReport(
         programOrExam: r.programOrRole ?? '—',
         admissionYear: r.recordedAt.getFullYear(),
         verificationStatus: r.verificationStatus,
-      }))
+      })
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow)
+        break
+      }
+      const rows = await query()
+      summaryMetrics = [
+        { label: 'Graduate Outcomes', value: rows.length },
+        { label: 'Unique Students', value: new Set(rows.map((r) => r.studentProfileId)).size },
+      ]
+      rawRows = rows.map(formatRow)
       break
     }
 
     case 'FACULTY_QUALIFICATIONS': {
-      const rows = await prisma.facultyEducation.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           facultyProfile: { ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}) },
@@ -901,12 +1143,13 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.facultyEducation.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      summaryMetrics = [
-        { label: 'Qualification Records', value: rows.length },
-        { label: 'Unique Faculty', value: new Set(rows.map((r) => r.facultyProfileId)).size },
-      ]
-      rawRows = rows.map((r) => ({
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
         facultyName: `${r.facultyProfile.user.firstName} ${r.facultyProfile.user.lastName}`,
         employeeId: r.facultyProfile.employeeId ?? '—',
         departmentCode: r.facultyProfile.department?.code ?? 'Unassigned',
@@ -914,21 +1157,35 @@ export async function runStudioReport(
         specialization: r.fieldOfStudy ?? '—',
         institutionName: r.institutionName,
         yearOfCompletion: r.yearCompleted ?? '—',
-      }))
+      })
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow)
+        break
+      }
+      const rows = await query()
+      summaryMetrics = [
+        { label: 'Qualification Records', value: rows.length },
+        { label: 'Unique Faculty', value: new Set(rows.map((r) => r.facultyProfileId)).size },
+      ]
+      rawRows = rows.map(formatRow)
       break
     }
 
     case 'FACULTY_EXPERIENCE': {
-      const rows = await prisma.facultyProfile.findMany({
+      const queryOptions = {
         where: { institutionId, ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}) },
         include: {
           user: { select: { firstName: true, lastName: true } },
           department: { select: { code: true } },
           experiences: true,
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.facultyProfile.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      summaryMetrics = [{ label: 'Unique Faculty Profiles', value: rows.length }]
-      rawRows = rows.map((r) => {
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => {
         const calcYears = (type: string) =>
           Math.round(
             r.experiences
@@ -947,67 +1204,94 @@ export async function runStudioReport(
           teachingYears: calcYears('TEACHING'),
           industryYears: calcYears('INDUSTRY'),
         }
-      })
+      }
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow)
+        break
+      }
+      const rows = await query()
+      summaryMetrics = [{ label: 'Unique Faculty Profiles', value: rows.length }]
+      rawRows = rows.map(formatRow)
       break
     }
 
     case 'RESEARCH_PUBLICATIONS': {
-      const [canonical, facultyPapers] = await Promise.all([
-        prisma.canonicalPublication.findMany({
-          where: {
-            institutionId,
-            ...verificationWhere,
-            ...(deptScopeFilter
-              ? {
-                  contributors: {
-                    some: {
-                      OR: [
-                        { departmentId: deptScopeFilter },
-                        { departmentId: null, facultyProfile: { departmentId: deptScopeFilter } },
-                      ],
-                    },
+      const canonicalOptions = {
+        where: {
+          institutionId,
+          ...verificationWhere,
+          ...(deptScopeFilter
+            ? {
+                contributors: {
+                  some: {
+                    OR: [
+                      { departmentId: deptScopeFilter },
+                      { departmentId: null, facultyProfile: { departmentId: deptScopeFilter } },
+                    ],
                   },
-                }
-              : {}),
-          },
-          include: { _count: { select: { contributors: true } } },
-        }),
-        prisma.facultyResearchPaper.findMany({
-          where: {
-            institutionId,
-            ...verificationWhere,
-            facultyProfile: { ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}) },
-          },
-        }),
-      ])
+                },
+              }
+            : {}),
+        },
+        include: { _count: { select: { contributors: true } } },
+      }
+      const queryCanonical = (after?: string, take?: number) => prisma.canonicalPublication.findMany({
+        ...canonicalOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [canonicalOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
+      })
+      const facultyPapersOptions = {
+        where: {
+          institutionId,
+          ...verificationWhere,
+          facultyProfile: { ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}) },
+        },
+      }
+      const queryFacultyPapers = (after?: string, take?: number) => prisma.facultyResearchPaper.findMany({
+        ...facultyPapersOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [facultyPapersOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
+      })
+      const formatCanonical = (p: Awaited<ReturnType<typeof queryCanonical>>[number]) => ({
+        id: p.id,
+        title: p.title,
+        sourceScope: 'Canonical Publication',
+        venue: p.journalOrConference ?? '—',
+        doi: p.doi ?? '—',
+        indexing: p.indexing ?? '—',
+        authorCount: Math.max(1, p._count.contributors),
+        publishedDate: resolveEffectiveActivityDate(p.publishedAt, p.createdAt).toISOString().slice(0, 10),
+        verificationStatus: p.verificationStatus,
+      })
+      const formatFacultyPapers = (p: Awaited<ReturnType<typeof queryFacultyPapers>>[number]) => ({
+        id: p.id,
+        title: p.title,
+        sourceScope: 'Faculty Paper',
+        venue: p.publication ?? '—',
+        doi: p.doi ?? '—',
+        indexing: '—',
+        authorCount: 1,
+        publishedDate: resolveEffectiveActivityDate(p.publishedAt, p.createdAt).toISOString().slice(0, 10),
+        verificationStatus: p.verificationStatus,
+      })
+      const includeRow = (row: { publishedAt: Date | null; createdAt: Date }) =>
+        isWithinDateWindow(resolveEffectiveActivityDate(row.publishedAt, row.createdAt), dateWindow)
+      if (streamPlainExport) {
+        await streamPreset(queryCanonical, (row) => {
+          const { id: _, ...data } = formatCanonical(row)
+          return data
+        }, includeRow)
+        await streamPreset(queryFacultyPapers, (row) => {
+          const { id: _, ...data } = formatFacultyPapers(row)
+          return data
+        }, includeRow)
+        break
+      }
+      const [canonical, facultyPapers] = await Promise.all([queryCanonical(), queryFacultyPapers()])
 
       const allPubs = [
-        ...canonical
-          .filter((p) => isWithinDateWindow(resolveEffectiveActivityDate(p.publishedAt, p.createdAt), dateWindow))
-          .map((p) => ({
-            id: p.id,
-            title: p.title,
-            sourceScope: 'Canonical Publication',
-            venue: p.journalOrConference ?? '—',
-            doi: p.doi ?? '—',
-            indexing: p.indexing ?? '—',
-            authorCount: Math.max(1, p._count.contributors),
-            publishedDate: resolveEffectiveActivityDate(p.publishedAt, p.createdAt).toISOString().slice(0, 10),
-            verificationStatus: p.verificationStatus,
-          })),
-        ...facultyPapers
-          .filter((p) => isWithinDateWindow(resolveEffectiveActivityDate(p.publishedAt, p.createdAt), dateWindow))
-          .map((p) => ({
-            id: p.id,
-            title: p.title,
-            sourceScope: 'Faculty Paper',
-            venue: p.publication ?? '—',
-            doi: p.doi ?? '—',
-            indexing: '—',
-            authorCount: 1,
-            publishedDate: resolveEffectiveActivityDate(p.publishedAt, p.createdAt).toISOString().slice(0, 10),
-            verificationStatus: p.verificationStatus,
-          })),
+        ...canonical.filter(includeRow).map(formatCanonical),
+        ...facultyPapers.filter(includeRow).map(formatFacultyPapers),
       ]
 
       const pubMetrics = computeDistinctPublicationStats(
@@ -1030,7 +1314,7 @@ export async function runStudioReport(
     }
 
     case 'FACULTY_FDPS': {
-      const rows = await prisma.facultyDevelopmentProgram.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...verificationWhere,
@@ -1056,13 +1340,13 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.facultyDevelopmentProgram.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      const filtered = rows.filter((r) => isWithinDateWindow(resolveEffectiveActivityDate(r.startDate, r.createdAt), dateWindow))
-      summaryMetrics = [
-        { label: 'FDP / STTP Records', value: filtered.length },
-        { label: 'Unique Faculty', value: new Set(filtered.map((r) => r.facultyProfileId)).size },
-      ]
-      rawRows = filtered.map((r) => ({
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
         title: r.title,
         facultyName: `${r.facultyProfile.user.firstName} ${r.facultyProfile.user.lastName}`,
         departmentCode:
@@ -1074,12 +1358,24 @@ export async function runStudioReport(
         startDate: r.startDate.toISOString().slice(0, 10),
         endDate: r.endDate.toISOString().slice(0, 10),
         verificationStatus: r.verificationStatus,
-      }))
+      })
+      const includeRow = (r: Awaited<ReturnType<typeof query>>[number]) => isWithinDateWindow(resolveEffectiveActivityDate(r.startDate, r.createdAt), dateWindow)
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow, includeRow)
+        break
+      }
+      const rows = await query()
+      const filtered = rows.filter(includeRow)
+      summaryMetrics = [
+        { label: 'FDP / STTP Records', value: filtered.length },
+        { label: 'Unique Faculty', value: new Set(filtered.map((r) => r.facultyProfileId)).size },
+      ]
+      rawRows = filtered.map(formatRow)
       break
     }
 
     case 'FACULTY_CONSULTANCY': {
-      const rows = await prisma.facultyConsultancy.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...verificationWhere,
@@ -1105,15 +1401,13 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.facultyConsultancy.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      const filtered = rows.filter((r) => isWithinDateWindow(resolveEffectiveActivityDate(r.startDate, r.createdAt), dateWindow))
-      const totalAmount = filtered.reduce((acc, r) => acc + (Number(r.amount) || 0), 0)
-      summaryMetrics = [
-        { label: 'Consultancy Projects', value: filtered.length },
-        { label: 'Unique Faculty', value: new Set(filtered.map((r) => r.facultyProfileId)).size },
-        { label: 'Total Amount', value: totalAmount },
-      ]
-      rawRows = filtered.map((r) => ({
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
         title: r.title,
         facultyName: `${r.facultyProfile.user.firstName} ${r.facultyProfile.user.lastName}`,
         departmentCode:
@@ -1124,12 +1418,26 @@ export async function runStudioReport(
         amount: r.amount ?? 0,
         startDate: r.startDate.toISOString().slice(0, 10),
         verificationStatus: r.verificationStatus,
-      }))
+      })
+      const includeRow = (r: Awaited<ReturnType<typeof query>>[number]) => isWithinDateWindow(resolveEffectiveActivityDate(r.startDate, r.createdAt), dateWindow)
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow, includeRow)
+        break
+      }
+      const rows = await query()
+      const filtered = rows.filter(includeRow)
+      const totalAmount = filtered.reduce((acc, r) => acc + (Number(r.amount) || 0), 0)
+      summaryMetrics = [
+        { label: 'Consultancy Projects', value: filtered.length },
+        { label: 'Unique Faculty', value: new Set(filtered.map((r) => r.facultyProfileId)).size },
+        { label: 'Total Amount', value: totalAmount },
+      ]
+      rawRows = filtered.map(formatRow)
       break
     }
 
     case 'FACULTY_WORKLOAD': {
-      const rows = await prisma.facultyTeachingLoad.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...(filters.semester ? { semester: filters.semester } : {}),
@@ -1140,12 +1448,13 @@ export async function runStudioReport(
             include: { user: { select: { firstName: true, lastName: true } }, department: { select: { code: true } } },
           },
         },
+      } as const
+      const query = (after?: string, take?: number) => prisma.facultyTeachingLoad.findMany({
+        ...queryOptions,
+        orderBy: { id: 'asc' },
+        ...(take ? { take, where: { AND: [queryOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
       })
-      summaryMetrics = [
-        { label: 'Workload Entries', value: rows.length },
-        { label: 'Unique Faculty', value: new Set(rows.map((r) => r.facultyProfileId)).size },
-      ]
-      rawRows = rows.map((r) => ({
+      const formatRow = (r: Awaited<ReturnType<typeof query>>[number]) => ({
         facultyName: `${r.facultyProfile.user.firstName} ${r.facultyProfile.user.lastName}`,
         departmentCode: r.facultyProfile.department?.code ?? 'Unassigned',
         academicYear: r.academicYear,
@@ -1153,12 +1462,22 @@ export async function runStudioReport(
         courseCode: r.subjectCode ? `${r.subjectCode} — ${r.subjectName}` : r.subjectName,
         hoursPerWeek: r.hoursPerWeek,
         studentCount: r.studentCount ?? '—',
-      }))
+      })
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow)
+        break
+      }
+      const rows = await query()
+      summaryMetrics = [
+        { label: 'Workload Entries', value: rows.length },
+        { label: 'Unique Faculty', value: new Set(rows.map((r) => r.facultyProfileId)).size },
+      ]
+      rawRows = rows.map(formatRow)
       break
     }
 
     case 'EVENTS': {
-      const events = await prisma.event.findMany({
+      const queryOptions = {
         where: {
           institutionId,
           ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}),
@@ -1170,14 +1489,19 @@ export async function runStudioReport(
             select: { userId: true, registrationStatus: true, attendanceStatus: true, role: true },
           },
         },
-        orderBy: { startsAt: 'desc' },
+        orderBy: [{ startsAt: 'desc' }, { id: 'asc' }],
+      } satisfies Prisma.EventFindManyArgs
+      const query = (after?: string, take?: number) => prisma.event.findMany({
+        ...queryOptions,
+        take,
+        ...(after ? { cursor: { institutionId_id: { institutionId, id: after } }, skip: 1 } : {}),
       })
       const istDateWindow = await resolveIstTimestampWindow(institutionId, filters)
-      const filtered = events.filter((e) => isWithinDateWindow(e.startsAt, istDateWindow))
+      const includeRow = (e: Awaited<ReturnType<typeof query>>[number]) => isWithinDateWindow(e.startsAt, istDateWindow)
       let totalRegs = 0
       let totalConfirmed = 0
       let totalWinners = 0
-      rawRows = filtered.map((e) => {
+      const formatRow = (e: Awaited<ReturnType<typeof query>>[number]) => {
         const m = computeEventParticipationMetrics(e.participation)
         totalRegs += m.registrations
         totalConfirmed += m.confirmedParticipants
@@ -1193,7 +1517,13 @@ export async function runStudioReport(
           winnersCount: m.winners,
           startDate: formatInstitutionIsoDate(e.startsAt),
         }
-      })
+      }
+      if (streamPlainExport) {
+        await streamPreset(query, formatRow, includeRow)
+        break
+      }
+      const filtered = (await query()).filter(includeRow)
+      rawRows = filtered.map(formatRow)
       summaryMetrics = [
         { label: 'Total Events', value: filtered.length },
         { label: 'Registrations', value: totalRegs },
@@ -1211,19 +1541,32 @@ export async function runStudioReport(
     }
 
     case 'COMPLETENESS_LAGGARDS': {
-      const laggards = await profileCompletenessLaggards({
-        principal,
-        departmentId: filters.departmentId ?? null,
-        threshold: filters.threshold ?? 50,
-      })
-      rawRows = laggards.map((r) => ({
+      const options = { principal, departmentId: filters.departmentId ?? null, threshold: filters.threshold ?? 50 }
+      const format = (r: Awaited<ReturnType<typeof profileCompletenessLaggards>>[number]) => ({
         name: r.name,
         email: r.email,
         role: r.role,
         departmentName: r.departmentName,
         completenessPercentage: `${r.completenessPercentage}%`,
         missingSummary: r.missingSections.join(', '),
-      }))
+      })
+      if (streamPlainExport) {
+        let batch: ReportTableResult['rows'] = []
+        for await (const row of streamCompletenessLaggards(options)) {
+          batch.push(format(row))
+          if (batch.length === 500) {
+            await writeBatch!(columns, batch)
+            streamedRows += batch.length
+            batch = []
+          }
+        }
+        if (batch.length) await writeBatch!(columns, batch)
+        streamedRows += batch.length
+        sqlTotalRows = streamedRows
+        break
+      }
+      const laggards = await profileCompletenessLaggards(options)
+      rawRows = laggards.map(format)
       summaryMetrics = [{ label: 'Flagged Profiles', value: laggards.length }]
       break
     }
@@ -1327,9 +1670,15 @@ export async function runStudioReport(
           pageSize: filters.exportAll
             ? effectiveRows.length || 1
             : Math.min(500, Math.max(1, filters.pageSize ?? 25)),
-          truncated: Boolean(filters.exportAll && (sqlTotalRows > EXPORT_MAX_ROWS || sqlTotalRows > effectiveRows.length)),
+          truncated: Boolean(filters.exportAll && (sqlTotalRows > exportLimit || sqlTotalRows > effectiveRows.length + streamedRows)),
         }
       : applySortAndPaginate(effectiveRows, filters)
+
+  if (writeBatch && filters.exportAll) {
+    for (let offset = 0; offset < pagedRows.length; offset += 1000) {
+      await writeBatch(effectiveColumns, pagedRows.slice(offset, offset + 1000))
+    }
+  }
 
   return {
     entityType,
@@ -1347,6 +1696,7 @@ export async function runStudioReport(
     groupedBy: grouped ? filters.groupBy : undefined,
     drillDownValue: isDrillDown ? drillVal : undefined,
     appliedFilters: {
+      ...(filters.departmentIds?.length ? { departments: filters.departmentIds.map((id) => deptCodeById.get(id) ?? id).join(', ') } : {}),
       ...(ayLabel ? { academicYear: ayLabel } : {}),
       ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
       ...(filters.batchYear ? { batchYear: String(filters.batchYear) } : {}),
@@ -1356,7 +1706,7 @@ export async function runStudioReport(
     },
     summaryMetrics,
     columns: effectiveColumns,
-    rows: pagedRows,
+    rows: writeBatch && filters.exportAll ? [] : pagedRows,
     totalRows,
     page,
     pageSize,

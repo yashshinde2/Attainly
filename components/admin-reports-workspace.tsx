@@ -22,7 +22,6 @@ import {
 } from '@/app/actions/reports'
 import {
   buildCsvContent,
-  buildExcelXmlContent,
   type ReportEntityType,
   type ReportFilterValues,
   type ReportTableResult,
@@ -54,6 +53,7 @@ export function AdminReportsWorkspace({
     pageSize: 25,
   })
   const [result, setResult] = useState<ReportTableResult | null>(initialReport)
+  const [previewFilters, setPreviewFilters] = useState<ReportFilterValues>({})
   const [savedReports, setSavedReports] = useState<SavedReport[]>(initialSavedReports)
   const [snapshots, setSnapshots] = useState<ReportSnapshot[]>(initialSnapshots)
   const [saveName, setSaveName] = useState('')
@@ -74,6 +74,7 @@ export function AdminReportsWorkspace({
     startTransition(async () => {
       const res = await runReportAction({ entityType, filters: overrideFilters })
       if (res.status === 'success') {
+        setPreviewFilters(overrideFilters)
         setResult(res.result)
       } else {
         setErrorMsg(res.message)
@@ -107,7 +108,7 @@ export function AdminReportsWorkspace({
       const res = await createReportSnapshotAction({
         name,
         result,
-        filters,
+        filters: previewFilters,
       })
       if (res.status === 'success') {
         setSnapshotName('')
@@ -132,12 +133,29 @@ export function AdminReportsWorkspace({
 
   const handleDownloadExcel = async () => {
     if (!result) return
+    const payload = JSON.stringify({ entityType: result.entityType, filters: previewFilters })
+    if ((result.totalRows ?? result.rows.length) >= 5000) {
+      const form = document.createElement('form')
+      form.method = 'POST'
+      form.action = '/api/reports/export'
+      form.target = '_blank'
+      form.rel = 'noopener'
+      const input = document.createElement('input')
+      input.type = 'hidden'
+      input.name = 'report'
+      input.value = payload
+      form.append(input)
+      document.body.append(form)
+      form.submit()
+      form.remove()
+      return
+    }
     setErrorMsg('')
     try {
       const res = await fetch('/api/reports/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: selectedType, filters }),
+        body: payload,
       })
       if (!res.ok) throw new Error('XLSX export failed.')
       const blob = await res.blob()
@@ -148,15 +166,7 @@ export function AdminReportsWorkspace({
       a.click()
       URL.revokeObjectURL(url)
     } catch {
-      // Fallback to SpreadsheetML if needed
-      const xml = buildExcelXmlContent(result)
-      const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `attainly-${result.entityType.toLowerCase()}.xls`
-      a.click()
-      URL.revokeObjectURL(url)
+      setErrorMsg('Excel export failed. Please retry the download.')
     }
   }
 
@@ -208,7 +218,7 @@ export function AdminReportsWorkspace({
               onChange={(e) => {
                 const next = e.target.value as ReportEntityType
                 setSelectedType(next)
-                setFilters((f) => ({ ...f, page: 1, groupBy: undefined, selectedColumns: undefined }))
+                setFilters((f) => ({ ...f, page: 1, departmentIds: undefined, groupBy: undefined, selectedColumns: undefined }))
               }}
               className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
             >
@@ -241,6 +251,26 @@ export function AdminReportsWorkspace({
             </select>
           </div>
 
+          {selectedType === 'ACHIEVEMENTS' || selectedType === 'SPORTS_CULTURAL' ? (
+            <fieldset className="min-w-0">
+              <legend className="text-xs font-medium">Departments</legend>
+              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+                {departments.map((department) => {
+                  const ids = filters.departmentIds ?? (filters.departmentId ? [filters.departmentId] : [])
+                  return (
+                    <label key={department.id} className="flex items-center gap-2 py-1 text-sm">
+                      <input type="checkbox" checked={ids.includes(department.id)} onChange={(event) => {
+                        const next = event.target.checked ? [...ids, department.id] : ids.filter((id) => id !== department.id)
+                        setFilters((f) => ({ ...f, departmentId: undefined, departmentIds: next, page: 1 }))
+                      }} />
+                      {department.code}
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">Leave empty to include all permitted departments.</p>
+            </fieldset>
+          ) : (
           <div>
             <label htmlFor="rep-dept" className="text-xs font-medium text-foreground">Department</label>
             <select
@@ -255,6 +285,7 @@ export function AdminReportsWorkspace({
               ))}
             </select>
           </div>
+          )}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-5">
@@ -388,8 +419,8 @@ export function AdminReportsWorkspace({
               Save Definition
             </button>
           </div>
-          {errorMsg && <span className="text-xs font-medium text-destructive">{errorMsg}</span>}
-          {statusMsg && <span className="text-xs font-medium text-primary">{statusMsg}</span>}
+          {errorMsg && <span role="alert" className="text-xs font-medium text-destructive">{errorMsg}</span>}
+          {statusMsg && <span role="status" className="text-xs font-medium text-primary">{statusMsg}</span>}
         </div>
       </section>
 
@@ -431,13 +462,16 @@ export function AdminReportsWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <p className="w-full text-xs text-muted-foreground">
+                {result.appliedFilters?.departments ?? departments.find((d) => d.id === result.appliedFilters?.departmentId)?.name ?? result.appliedFilters?.departmentId ?? 'All permitted departments'} · {result.appliedFilters?.academicYear ?? 'All academic years'} · {result.rows.length} preview rows of {result.totalRows ?? result.rows.length}
+              </p>
               <button
                 type="button"
                 onClick={handleDownloadCsv}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
               >
                 <Download size={13} />
-                CSV
+                CSV (preview)
               </button>
               <button
                 type="button"
@@ -631,7 +665,10 @@ export function AdminReportsWorkspace({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setResult(snap.payload as unknown as ReportTableResult)}
+                    onClick={() => {
+                      setPreviewFilters(snap.filters as ReportFilterValues ?? {})
+                      setResult(snap.payload as unknown as ReportTableResult)
+                    }}
                     className="rounded-lg bg-secondary px-2.5 py-1 font-semibold text-secondary-foreground"
                   >
                     View Snapshot

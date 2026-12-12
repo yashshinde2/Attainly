@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState } from 'react'
 import { signOut } from 'next-auth/react'
 import { Loader2 } from 'lucide-react'
 
@@ -13,14 +13,8 @@ export function SessionSwitchPrompt({
   roleKey: string
   portalUrl: string
 }) {
-  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState('')
   const [isSigningOut, setIsSigningOut] = useState(false)
-
-  const handleOpenWorkspace = () => {
-    startTransition(() => {
-      window.location.assign(portalUrl)
-    })
-  }
 
   const roleLabel =
     roleKey === 'INSTITUTION_ADMIN'
@@ -37,32 +31,27 @@ export function SessionSwitchPrompt({
         <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Active session</p>
         <p className="mt-1 text-base font-semibold text-foreground">{name}</p>
         <span className="mt-1.5 inline-block rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">
-          {roleKey}
+          {roleLabel}
         </span>
       </div>
 
       <div className="flex flex-col gap-2 pt-2">
+        <a href={portalUrl} className="rounded-xl bg-primary px-4 py-2.5 text-center text-sm font-semibold text-primary-foreground">
+          Open {roleLabel} workspace &rarr;
+        </a>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <button
           type="button"
-          disabled={isPending || isSigningOut}
-          onClick={handleOpenWorkspace}
-          className="flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-center text-sm font-semibold text-primary-foreground shadow-sm transition active:scale-[0.98] hover:opacity-90 disabled:opacity-80 disabled:cursor-wait"
-        >
-          {isPending ? (
-            <>
-              <Loader2 size={16} className="animate-spin" />
-              <span>Opening {roleLabel} Workspace…</span>
-            </>
-          ) : (
-            <span>Open {roleLabel} Workspace &rarr;</span>
-          )}
-        </button>
-        <button
-          type="button"
-          disabled={isPending || isSigningOut}
-          onClick={() => {
+          disabled={isSigningOut}
+          onClick={async () => {
             setIsSigningOut(true)
-            signOut({ callbackUrl: '/login' })
+            setError('')
+            try {
+              await signOut({ callbackUrl: '/login' })
+            } catch {
+              setError('Sign-out failed. Please try again.')
+              setIsSigningOut(false)
+            }
           }}
           className="flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-2 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
         >

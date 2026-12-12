@@ -34,6 +34,8 @@ export function FacultyOverviewDashboard({
   const optional = completeness.optional
   const actionRequiredCount = notifications.filter((n) => n.severity === 'action_required').length
 
+  const nextAction = notifications.find((notification) => notification.severity === 'action_required')
+
   const initials =
     facultyName
       .split(' ')
@@ -44,6 +46,16 @@ export function FacultyOverviewDashboard({
 
   return (
     <div className="space-y-6">
+      {nextAction && (
+        <section className="rounded-xl border border-primary/30 bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Action required</p>
+          <h2 className="mt-1 font-semibold">{nextAction.title}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{nextAction.message}</p>
+          <Link href={nextAction.href} className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-primary">
+            Review details <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        </section>
+      )}
       {/* Faculty Academic Identity Card */}
       <section className="rounded-xl border border-border border-l-4 border-l-primary bg-card p-5 shadow-[var(--shadow-card)] sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">

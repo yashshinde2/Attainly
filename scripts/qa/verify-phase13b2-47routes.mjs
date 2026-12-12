@@ -8,15 +8,20 @@ const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3136'
 const RICH_STU_ID = process.env.RICH_STU_ID
 const RICH_FAC_ID = process.env.RICH_FAC_ID
 
-const CREDS = {
-  admin: 'Dypsem#Admin$2026!9a',
-  coord: 'Dypsem#Coord$2026!4b',
-  faculty: 'Dypsem#Fac$2026!7c',
-  studentRich: 'Dypsem#StuRich$2026!2d',
+if (new URL(BASE_URL).origin !== (process.env.QA_FIXTURE_ORIGIN || 'http://127.0.0.1:3136')) {
+  throw new Error('BASE_URL must match the approved QA fixture origin.')
 }
+const CREDS = {
+  admin: process.env.QA_ADMIN_PASSWORD,
+  coord: process.env.QA_COORD_PASSWORD,
+  faculty: process.env.QA_FACULTY_PASSWORD,
+  studentRich: process.env.QA_STUDENT_PASSWORD,
+}
+if (Object.values(CREDS).some((password) => !password)) throw new Error('Supply all four QA fixture passwords.')
 
 async function login(page, email, password, expectedPrefix) {
   await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' })
+  if (new URL(page.url()).origin !== new URL(BASE_URL).origin) throw new Error('Unexpected login redirect.')
   await page.fill('input[type="email"], input[name="email"]', email)
   await page.fill('input[type="password"], input[name="password"]', password)
   await Promise.all([
@@ -65,6 +70,30 @@ async function main() {
     ]
     await visitRoutes(page, adminRoutes, visited)
 
+    await page.goto(`${BASE_URL}/admin/reports`)
+    const departments = page.getByRole('group', { name: 'Departments' })
+    await departments.getByRole('checkbox', { name: 'CSE', exact: true }).check()
+    await departments.getByRole('checkbox', { name: 'DSE', exact: true }).check()
+    await page.getByRole('button', { name: 'Run Report' }).click()
+    const scope = page.getByText(/preview rows of/)
+    await scope.waitFor()
+    const scopeText = await scope.innerText()
+    if (!scopeText.includes('CSE') || !scopeText.includes('DSE')) throw new Error('Preview lost a selected department.')
+    const expectedRows = Number(scopeText.match(/preview rows of (\d+)/)?.[1])
+    await departments.getByRole('checkbox', { name: 'CSE', exact: true }).uncheck()
+    await page.route('**/api/reports/export', (route) => route.fulfill({ status: 503, body: 'Temporary fixture error' }), { times: 1 })
+    await page.getByRole('button', { name: 'Excel (.xlsx)' }).click()
+    await page.getByRole('alert').filter({ hasText: 'Excel export failed' }).waitFor()
+    const [exportFile] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Excel (.xlsx)' }).click(),
+    ])
+    const workbook = new (require('exceljs').Workbook)()
+    await workbook.xlsx.readFile(await exportFile.path())
+    const exportedRows = workbook.getWorksheet('Report Data').rowCount - 1
+    if (!expectedRows || exportedRows !== expectedRows) throw new Error('Export and preview scope disagree.')
+    summary.interactions.filteredExcelRows = exportedRows
+
     // Theme toggle + keyboard Tab + global search interaction
     const themeBtn = page.getByRole('button', { name: /theme|dark|light/i }).first()
     if (await themeBtn.count()) {
@@ -92,6 +121,17 @@ async function main() {
     ]
     await visitRoutes(page, facultyRoutes, visited)
 
+    await page.goto(`${BASE_URL}/faculty/research`, { waitUntil: 'networkidle' })
+    await page.route('**/api/documents', (route) => route.fulfill({ json: { fileUrl: 'qa/retried.pdf' } }), { times: 1 })
+    await page.route('**/api/documents', (route) => route.fulfill({ status: 503, json: { error: 'Fixture storage unavailable' } }), { times: 1 })
+    await page.waitForFunction(() => document.querySelectorAll('#pub-file').length === 1)
+    await page.locator('#pub-file').setInputFiles({ name: 'review.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nfixture\n%%EOF') })
+    const uploadAlert = page.getByRole('alert').filter({ hasText: 'Fixture storage unavailable' })
+    await uploadAlert.waitFor()
+    await uploadAlert.getByRole('button', { name: 'Retry' }).click()
+    await page.locator('input[name="fileUrl"][value="qa/retried.pdf"]').first().waitFor({ state: 'attached' })
+    summary.interactions.uploadRetry = true
+
     // Sign out -> Student 13 routes + achievement filter & resume download
     await context.clearCookies()
     await login(page, 'student.cse.rich@dypsem.attainly.demo', CREDS.studentRich, '/student')
@@ -115,6 +155,16 @@ async function main() {
     const dlPath = await dl.path()
     summary.interactions.desktopResumePdfBytes = dlPath ? fs.statSync(dlPath).size : 0
 
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller))
+    await context.setOffline(true)
+    try {
+      await page.goto(`${BASE_URL}/student/profile?offlineCheck=${Date.now()}`)
+      await page.getByRole('heading', { name: /^you['\u2019]re offline$/i }).waitFor()
+      summary.interactions.offlineFallback = true
+    } finally {
+      await context.setOffline(false)
+    }
     summary.browsers.push({ name: 'chromium-desktop', pageErrors })
     await context.close()
     await browser.close()
@@ -166,10 +216,9 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 768, height: 1024 } })
     const page = await context.newPage()
     const pageErrors = []
-    page.on('pageerror', (e) => pageErrors.push(e.message))
-    await login(page, 'coordinator.cse@dypsem.attainly.demo', CREDS.coord, '/admin')
-    await page.waitForTimeout(300)
-    await page.goto(`${BASE_URL}/admin/verifications`, { waitUntil: 'networkidle' })
+    page.on('pageerror', (error) => pageErrors.push({ url: page.url(), name: error.name, stack: error.stack ?? error.message }))
+    await login(page, 'coordinator.cse@dypsem.attainly.demo', CREDS.coord, '/admin/verifications')
+    await page.getByRole('heading', { name: /verification/i }).first().waitFor()
     summary.browsers.push({ name: 'firefox-tablet', pageErrors })
     await context.close()
     await browser.close()

@@ -1,3 +1,4 @@
+import { addStudioReportToArchive } from './report-archive'
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -12,10 +13,7 @@ import { prisma } from '@/lib/server/db'
 import { ClientError } from '../api-error'
 import { requirePermission, type AuthenticatedPrincipal, type PermissionKey } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
-import { buildCsvContent } from '@/lib/report-types'
 import { REPORT_REGISTRY, type ReportEntityType } from '@/lib/reporting-registry'
-import { runStudioReport } from './report-studio'
-import { buildNativeXlsxBuffer } from '../xlsx-export'
 import { allocateUniqueArchivePath, sanitizeArchiveSegment, StreamingZipWriter } from '../streaming-zip'
 
 export const EXPORT_LIMITS = {
@@ -478,19 +476,16 @@ export async function processExportJob(job: { institutionId: string; id: string 
         continue
       }
       try {
-        const result = await runStudioReport(principal, rt as ReportEntityType, {
+        const csvPath = allocateUniqueArchivePath(['reports'], `${rt.toLowerCase()}.csv`, usedPaths)
+        const xlsxPath = allocateUniqueArchivePath(['reports'], `${rt.toLowerCase()}.xlsx`, usedPaths)
+        const result = await addStudioReportToArchive(writer, principal, rt as ReportEntityType, {
           departmentIds,
           academicYearIds,
           includeUnverified: collection.includeUnverified,
-          exportAll: true,
-        })
-        const csvPath = allocateUniqueArchivePath(['reports'], `${rt.toLowerCase()}.csv`, usedPaths)
-        const xlsxPath = allocateUniqueArchivePath(['reports'], `${rt.toLowerCase()}.xlsx`, usedPaths)
-        await writer.addBuffer(csvPath, Buffer.from(buildCsvContent(result), 'utf8'))
-        await writer.addBuffer(xlsxPath, await buildNativeXlsxBuffer(result))
+        }, csvPath, xlsxPath)
         reportSummaries.push({
           reportType: rt,
-          rows: result.totalRows ?? result.rows.length,
+          rows: result.totalRows ?? result.exportedRows,
           countingUnit: result.countingUnit ?? result.subtitle,
         })
       } catch (err) {

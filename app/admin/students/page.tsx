@@ -41,7 +41,7 @@ export default async function AdminStudentsPage({
       ? listInstitutionCourses({ principal, repository: departmentRepository })
       : departmentRepository.listCourses({
           institutionId: principal.institutionId,
-          departmentId: allowedDeptIds?.[0],
+          allowedDepartmentIds: allowedDeptIds ?? undefined,
         }),
   ])
 

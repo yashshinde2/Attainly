@@ -162,11 +162,11 @@ test('Phase 13A.3 Closure: student certification repository resets verification 
   assert.ok(src.includes('verifiedAt: null'), 'Editing a certification must clear verifiedAt')
 })
 
-test('Phase 13A.3 Closure: next.config.mjs PWA NetworkOnly fallback matches precached /offline.html with ignoreSearch: true', () => {
+test('Phase 13A.3 Closure: next.config.mjs PWA NetworkOnly fallback uses Workbox precache lookup', () => {
   const src = readFileSync(join(ROOT, 'next.config.mjs'), 'utf8')
   assert.ok(
-    src.includes("caches.match('/offline.html', { ignoreSearch: true })"),
-    'PWA handlerDidError must pass ignoreSearch: true to match Workbox revisioned /offline.html precache',
+    src.includes("precacheFallback: { fallbackURL: '/offline.html' }"),
+    'Workbox must resolve the revisioned offline page',
   )
   const offlineHtml = readFileSync(join(ROOT, 'public/offline.html'), 'utf8')
   assert.ok(offlineHtml.includes('Try again'), 'offline.html must include a recovery action')

@@ -63,7 +63,7 @@ export interface ReportTableResult {
   generatedAt: string
 }
 
-export function buildCsvContent(result: ReportTableResult): string {
+export function buildCsvHeader(result: ReportTableResult, exportedRows = result.rows.length): string {
   const metaLines: string[] = [
     `# Institution,${escapeCsvCell(result.institutionName ?? 'Attainly Institution')}`,
     `# Report,${escapeCsvCell(result.title)}`,
@@ -71,14 +71,19 @@ export function buildCsvContent(result: ReportTableResult): string {
     `# Verification Scope,${escapeCsvCell(result.verificationScope ?? 'Verified records only')}`,
     `# Generated At,${escapeCsvCell(result.generatedAt)}`,
     ...(result.truncated
-      ? [`# Warning,${escapeCsvCell(`Export truncated at ${result.rows.length} of ${result.totalRows ?? result.rows.length} total rows.`)}`]
+      ? [`# Warning,${escapeCsvCell(`Export truncated at ${exportedRows} of ${result.totalRows ?? exportedRows} total rows.`)}`]
       : []),
   ]
   const header = result.columns.map((c) => escapeCsvCell(c.label)).join(',')
-  const body = result.rows.map((row) =>
-    result.columns.map((c) => escapeCsvCell(row[c.key])).join(','),
-  )
-  return [...metaLines, '', header, ...body].join('\r\n')
+  return [...metaLines, '', header].join('\r\n')
+}
+
+export function buildCsvRow(columns: ReportColumn[], row: ReportTableResult['rows'][number]): string {
+  return columns.map((column) => escapeCsvCell(row[column.key])).join(',')
+}
+
+export function buildCsvContent(result: ReportTableResult): string {
+  return [buildCsvHeader(result), ...result.rows.map((row) => buildCsvRow(result.columns, row))].join('\r\n')
 }
 
 function escapeXml(value: unknown): string {
