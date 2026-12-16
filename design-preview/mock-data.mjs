@@ -1,0 +1,70 @@
+export const INITIAL_MOCK_DATA = {
+  institution: {
+    name: 'D. Y. Patil School of Engineering & Management, Kolhapur',
+    shortName: 'DYPSEM Kolhapur',
+    academicYear: '2025-26',
+    departments: 6,
+    students: 1287,
+    faculty: 48,
+    pendingVerifications: 18,
+    verifiedRate: '91%',
+  },
+  student: {
+    name: 'Aarav Deshmukh',
+    enrollment: 'DYP23CSE042',
+    programme: 'B.Tech Computer Science & Engineering',
+    semester: 6,
+    cgpa: '8.74',
+    credits: '124 / 160',
+    education: 'HSC Science (91.4%) • Kolhapur Junior College',
+    pendingActions: [
+      { id: 'pa-1', title: 'Upload completion certificate for Smart India Hackathon', due: 'Due Dec 20', target: 'form' },
+      { id: 'pa-2', title: 'Confirm Semester 5 SGPA transcript entry (8.92)', due: 'Action needed', target: 'achievements' },
+    ],
+    projects: [
+      { id: 'pr-1', title: 'Campus Bus Telemetry & ETA Tracker', stack: 'Next.js, PostgreSQL, MQTT', status: 'Verified', date: '2025-10' },
+      { id: 'pr-2', title: 'Marathi OCR Question Bank Digitizer', stack: 'Python, Tesseract, FastAPI', status: 'Pending', date: '2026-02' },
+      { id: 'pr-3', title: 'Department Lab Inventory Ledger', stack: 'TypeScript, Prisma', status: 'Verified', date: '2025-04' },
+    ],
+    achievements: [
+      { id: 'ac-1', title: 'Smart India Hackathon 2025 — Finalist', category: 'Hackathon', level: 'National', date: '2025-12-12', status: 'Verified', summary: 'Built low-bandwidth crop advisory offline sync module in a 4-member CSE team.' },
+      { id: 'ac-2', title: 'IEEE Kolhapur Student Paper Presentation — 1st Place', category: 'Technical', level: 'State', date: '2025-10-18', status: 'Verified', summary: 'Presented edge caching benchmarks for rural smart-classroom networks.' },
+      { id: 'ac-3', title: 'DYPSEM Internal CodeSprint 2026 — Runner Up', category: 'Coding', level: 'Institute', date: '2026-02-07', status: 'Pending', summary: 'Solved 5/6 algorithmic optimization problems in 3-hour timed round.' },
+      { id: 'ac-4', title: 'NSS Blood Donation & Rural Digital Literacy Camp', category: 'Social', level: 'District', date: '2025-09-14', status: 'Verified', summary: 'Coordinated 40 student volunteers across 3 Kolhapur taluka schools.' },
+      { id: 'ac-5', title: 'AWS Academy Cloud Foundations Badge', category: 'Certification', level: 'Global', date: '2025-08-03', status: 'Needs Revision', summary: 'Certificate PDF missing issuer verification URL; re-upload requested.' },
+    ],
+  },
+  faculty: {
+    name: 'Dr. Sneha Kulkarni',
+    employeeId: 'FAC-CSE-104',
+    designation: 'Associate Professor, CSE',
+    qualifications: 'Ph.D. (Computer Engineering, Shivaji Univ.), M.Tech (CSE)',
+    teachingLoads: [
+      { id: 'tl-1', code: 'CS601', name: 'Distributed Systems', division: 'Div A', semester: 6, hours: 4, students: 64 },
+      { id: 'tl-2', code: 'CS601', name: 'Distributed Systems', division: 'Div B', semester: 6, hours: 4, students: 61 },
+      { id: 'tl-3', code: 'CS604', name: 'Cloud Architecture Lab', division: 'Div A', semester: 6, hours: 2, students: 32 },
+    ],
+    researchCount: 14,
+    grantsCount: 2,
+    pendingActions: [
+      { id: 'fa-1', title: 'Verify 6 CSE student achievement submissions', due: '4 overdue > 48h' },
+      { id: 'fa-2', title: 'Confirm NAAC Criterion 3 faculty publication summary', due: 'AY 2025-26' },
+    ],
+  },
+  admin: {
+    name: 'Prof. Rajesh Patil',
+    role: 'Institution Administrator',
+    departments: [
+      { code: 'CSE', name: 'Computer Science & Engg.', students: 380, faculty: 14, pending: 6 },
+      { code: 'AIML', name: 'AI & Machine Learning', students: 240, faculty: 9, pending: 4 },
+      { code: 'ENTC', name: 'Electronics & Telecom', students: 225, faculty: 9, pending: 3 },
+      { code: 'MECH', name: 'Mechanical Engineering', students: 232, faculty: 8, pending: 3 },
+      { code: 'CIVIL', name: 'Civil Engineering', students: 210, faculty: 8, pending: 2 },
+    ],
+    recentActivity: [
+      { id: 'ad-1', text: 'CSE Coordinator verified 12 student hackathon records', time: '18m ago' },
+      { id: 'ad-2', text: 'AY 2025-26 Faculty Teaching Workload CSV staged (48 rows)', time: '2h ago' },
+      { id: 'ad-3', text: 'NAAC Criterion 5 Placement & Progression package exported', time: 'Yesterday' },
+    ],
+  },
+}
