@@ -120,15 +120,19 @@ export class PrismaFacultyPortfolioRepository {
     semester: number
     subjectName: string
     subjectCode?: string | null
+    divisionCode?: string | null
     excludeId?: string
   }): Promise<void> {
     const normalizedCode = input.subjectCode?.trim().toUpperCase() || null
     const normalizedName = input.subjectName.trim()
+    const normalizedDivision = input.divisionCode?.trim().replace(/\s+/g, ' ').toUpperCase() ?? ''
+    const divisionLabel = normalizedDivision ? ` (Division ${normalizedDivision})` : ''
     const baseWhere: Prisma.FacultyTeachingLoadWhereInput = {
       institutionId: input.institutionId,
       facultyProfileId: input.facultyProfileId,
       academicYear: input.academicYear.trim(),
       semester: input.semester,
+      divisionCode: normalizedDivision,
       ...(input.excludeId ? { id: { not: input.excludeId } } : {}),
     }
 
@@ -142,7 +146,7 @@ export class PrismaFacultyPortfolioRepository {
       })
       if (dupCode) {
         throw new Error(
-          `A teaching workload with subject code "${normalizedCode}" already exists for ${input.academicYear} Semester ${input.semester}.`,
+          `A teaching workload with subject code "${normalizedCode}" already exists for ${input.academicYear} Semester ${input.semester}${divisionLabel}.`,
         )
       }
     }
@@ -156,7 +160,7 @@ export class PrismaFacultyPortfolioRepository {
     })
     if (dupName) {
       throw new Error(
-        `A teaching workload for "${normalizedName}" already exists for ${input.academicYear} Semester ${input.semester}.`,
+        `A teaching workload for "${normalizedName}" already exists for ${input.academicYear} Semester ${input.semester}${divisionLabel}.`,
       )
     }
   }
@@ -167,6 +171,7 @@ export class PrismaFacultyPortfolioRepository {
     data: Omit<Prisma.FacultyTeachingLoadUncheckedCreateInput, 'id' | 'institutionId' | 'facultyProfileId'>
   }): Promise<FacultyTeachingLoad> {
     const facultyProfileId = await ensureFacultyProfileId(input.institutionId, input.userId)
+    const normalizedDivision = input.data.divisionCode?.trim().replace(/\s+/g, ' ').toUpperCase() ?? ''
     await this.assertUniqueTeachingLoad({
       institutionId: input.institutionId,
       facultyProfileId,
@@ -174,10 +179,20 @@ export class PrismaFacultyPortfolioRepository {
       semester: input.data.semester,
       subjectName: input.data.subjectName,
       subjectCode: input.data.subjectCode,
+      divisionCode: normalizedDivision,
     })
-    return prisma.facultyTeachingLoad.create({
-      data: { ...input.data, institutionId: input.institutionId, facultyProfileId },
-    })
+    try {
+      return await prisma.facultyTeachingLoad.create({
+        data: { ...input.data, divisionCode: normalizedDivision, institutionId: input.institutionId, facultyProfileId },
+      })
+    } catch (error: unknown) {
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'P2002') {
+        throw new Error(
+          `A teaching workload for this subject already exists for ${input.data.academicYear} Semester ${input.data.semester}${normalizedDivision ? ` (Division ${normalizedDivision})` : ''}.`,
+        )
+      }
+      throw error
+    }
   }
 
   async updateTeachingLoad(input: {
@@ -192,6 +207,7 @@ export class PrismaFacultyPortfolioRepository {
     })
     if (!existing) throw new Error('Teaching workload record not found.')
 
+    const normalizedDivision = input.data.divisionCode?.trim().replace(/\s+/g, ' ').toUpperCase() ?? ''
     await this.assertUniqueTeachingLoad({
       institutionId: input.institutionId,
       facultyProfileId,
@@ -199,13 +215,23 @@ export class PrismaFacultyPortfolioRepository {
       semester: input.data.semester,
       subjectName: input.data.subjectName,
       subjectCode: input.data.subjectCode,
+      divisionCode: normalizedDivision,
       excludeId: input.id,
     })
 
-    return prisma.facultyTeachingLoad.update({
-      where: { institutionId_id: { institutionId: input.institutionId, id: input.id } },
-      data: input.data,
-    })
+    try {
+      return await prisma.facultyTeachingLoad.update({
+        where: { institutionId_id: { institutionId: input.institutionId, id: input.id } },
+        data: { ...input.data, divisionCode: normalizedDivision },
+      })
+    } catch (error: unknown) {
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'P2002') {
+        throw new Error(
+          `A teaching workload for this subject already exists for ${input.data.academicYear} Semester ${input.data.semester}${normalizedDivision ? ` (Division ${normalizedDivision})` : ''}.`,
+        )
+      }
+      throw error
+    }
   }
 
   async deleteTeachingLoad(input: { institutionId: string; userId: string; id: string }): Promise<void> {

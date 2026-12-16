@@ -386,10 +386,11 @@ export async function stageImportJob(input: {
         typeof validated.normalized.subjectCode === 'string' &&
         validated.normalized.subjectCode.trim()
       ) {
-        const subKey = `${String(validated.normalized.employeeId)}:${String(validated.normalized.academicYear)}:${String(validated.normalized.semester)}:${validated.normalized.subjectCode.trim().toUpperCase()}`
+        const divKey = typeof validated.normalized.divisionCode === 'string' ? validated.normalized.divisionCode : ''
+        const subKey = `${String(validated.normalized.employeeId)}:${String(validated.normalized.academicYear)}:${String(validated.normalized.semester)}:${divKey}:${validated.normalized.subjectCode.trim().toUpperCase()}`
         const priorSubRow = seenTeachingSubjectCodes.get(subKey)
         if (priorSubRow !== undefined) {
-          throw new Error(`Duplicate subject code within file for same academic year and semester (matches row ${priorSubRow}).`)
+          throw new Error(`Duplicate subject code within file for same academic year, semester, and division (matches row ${priorSubRow}).`)
         }
         seenTeachingSubjectCodes.set(subKey, rowNumber)
       }
@@ -1752,12 +1753,14 @@ async function applySingleImportRow(input: {
       const faculty = resolveFacultyOrThrow(ctx, String(norm.employeeId))
       const subjectCode = (norm.subjectCode as string | null)?.trim().toUpperCase() || null
       const subjectName = String(norm.subjectName).trim()
+      const divisionCode = typeof norm.divisionCode === 'string' ? norm.divisionCode.trim().replace(/\s+/g, ' ').toUpperCase() : ''
       const matches = await prisma.facultyTeachingLoad.findMany({
         where: {
           institutionId,
           facultyProfileId: faculty.id,
           academicYear: String(norm.academicYear),
           semester: Number(norm.semester),
+          divisionCode,
           OR: [
             { subjectName: { equals: subjectName, mode: 'insensitive' } },
             ...(subjectCode ? [{ subjectCode: { equals: subjectCode, mode: 'insensitive' as const } }] : []),
@@ -1772,33 +1775,42 @@ async function applySingleImportRow(input: {
         )
       }
       const existing = matches[0] ?? null
-      if (existing) {
-        if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id }
-        if (conflictMode === 'CREATE_ONLY') throw new Error('Teaching load entry already exists.')
-        const beforeSnapshot = await snapshotTargetRecord(institutionId, 'FacultyTeachingLoad', existing.id)
-        await prisma.facultyTeachingLoad.update({
-          where: { institutionId_id: { institutionId, id: existing.id } },
+      try {
+        if (existing) {
+          if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id }
+          if (conflictMode === 'CREATE_ONLY') throw new Error('Teaching load entry already exists.')
+          const beforeSnapshot = await snapshotTargetRecord(institutionId, 'FacultyTeachingLoad', existing.id)
+          await prisma.facultyTeachingLoad.update({
+            where: { institutionId_id: { institutionId, id: existing.id } },
+            data: {
+              subjectCode,
+              divisionCode,
+              hoursPerWeek: Number(norm.hoursPerWeek),
+              studentCount: (norm.studentCount as number | null) ?? null,
+            },
+          })
+          return { outcome: 'UPDATED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id, beforeSnapshot }
+        }
+        const created = await prisma.facultyTeachingLoad.create({
           data: {
-            subjectCode: (norm.subjectCode as string | null) ?? null,
+            institutionId,
+            facultyProfileId: faculty.id,
+            academicYear: String(norm.academicYear),
+            semester: Number(norm.semester),
+            subjectName,
+            subjectCode,
+            divisionCode,
             hoursPerWeek: Number(norm.hoursPerWeek),
             studentCount: (norm.studentCount as number | null) ?? null,
           },
         })
-        return { outcome: 'UPDATED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id, beforeSnapshot }
+        return { outcome: 'CREATED', targetModel: 'FacultyTeachingLoad', targetRecordId: created.id }
+      } catch (err: unknown) {
+        if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'P2002') {
+          throw new Error('Duplicate teaching workload for the same academic year, semester, division, and subject.')
+        }
+        throw err
       }
-      const created = await prisma.facultyTeachingLoad.create({
-        data: {
-          institutionId,
-          facultyProfileId: faculty.id,
-          academicYear: String(norm.academicYear),
-          semester: Number(norm.semester),
-          subjectName: String(norm.subjectName),
-          subjectCode: (norm.subjectCode as string | null) ?? null,
-          hoursPerWeek: Number(norm.hoursPerWeek),
-          studentCount: (norm.studentCount as number | null) ?? null,
-        },
-      })
-      return { outcome: 'CREATED', targetModel: 'FacultyTeachingLoad', targetRecordId: created.id }
     }
   }
 }

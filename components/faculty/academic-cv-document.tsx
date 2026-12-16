@@ -116,7 +116,7 @@ export function FacultyAcademicCvDocument({
             ))}
             {teachingLoads.map((tl) => (
               <Text key={tl.id} style={styles.item}>
-                Teaching: <Text style={styles.bold}>{tl.subjectName}</Text> ({tl.academicYear}, Sem {tl.semester}, {tl.hoursPerWeek} hrs/wk)
+                Teaching: <Text style={styles.bold}>{tl.subjectName}</Text> ({tl.academicYear}, Sem {tl.semester}{tl.divisionCode ? `, Div ${tl.divisionCode}` : ''}, {tl.hoursPerWeek} hrs/wk)
               </Text>
             ))}
           </View>

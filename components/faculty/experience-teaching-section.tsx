@@ -63,6 +63,10 @@ export function FacultyExperienceTeachingSection({
             <input id="tl-code" name="subjectCode" className={studentFieldClass} placeholder="CS501" />
           </div>
           <div>
+            <label htmlFor="tl-div" className={studentLabelClass}>Division (Optional)</label>
+            <input id="tl-div" name="divisionCode" className={studentFieldClass} placeholder="A" maxLength={20} />
+          </div>
+          <div>
             <label htmlFor="tl-subj" className={studentLabelClass}>Subject Name</label>
             <input id="tl-subj" name="subjectName" required className={studentFieldClass} placeholder="Operating Systems" />
           </div>
@@ -91,6 +95,7 @@ export function FacultyExperienceTeachingSection({
                 <input name="academicYear" defaultValue={tl.academicYear} required className={studentFieldClass} />
                 <input name="semester" type="number" defaultValue={tl.semester} required className={studentFieldClass} />
                 <input name="subjectCode" defaultValue={tl.subjectCode ?? ''} placeholder="Code" className={studentFieldClass} />
+                <input name="divisionCode" defaultValue={tl.divisionCode ?? ''} placeholder="Division (optional)" maxLength={20} className={studentFieldClass} />
                 <input name="subjectName" defaultValue={tl.subjectName} required className={studentFieldClass} />
                 <input name="hoursPerWeek" type="number" defaultValue={tl.hoursPerWeek} required className={studentFieldClass} />
                 <input name="studentCount" type="number" defaultValue={tl.studentCount ?? ''} placeholder="Students" className={studentFieldClass} />
@@ -107,7 +112,9 @@ export function FacultyExperienceTeachingSection({
                     {tl.subjectCode ? `${tl.subjectCode}: ` : ''}{tl.subjectName}
                   </h3>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {tl.academicYear} &bull; Semester {tl.semester} &bull; {tl.hoursPerWeek} hrs/week
+                    {tl.academicYear} &bull; Semester {tl.semester}
+                    {tl.divisionCode ? ` • Div ${tl.divisionCode}` : ''}
+                    {' '}&bull; {tl.hoursPerWeek} hrs/week
                     {tl.studentCount !== null && tl.studentCount !== undefined ? ` • ${tl.studentCount} students` : ''}
                   </p>
                 </div>

@@ -1115,6 +1115,7 @@ model FacultyTeachingLoad {
   semester         Int
   subjectName      String
   subjectCode      String?
+  divisionCode     String         @default("")
   hoursPerWeek     Int
   studentCount     Int?
   createdAt        DateTime       @default(now())

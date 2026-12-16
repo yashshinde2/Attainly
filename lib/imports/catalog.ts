@@ -313,7 +313,7 @@ export const IMPORT_CATALOG: Record<ImportTypeId, ImportTypeSpec> = {
     label: 'Teaching Workload',
     category: 'Faculty & Research',
     description: 'Import semester-wise faculty teaching load, course assignments, and weekly hours.',
-    matchKeyDescription: 'Matched by Employee ID + Academic Year + Semester + Subject Name.',
+    matchKeyDescription: 'Matched by Employee ID + Academic Year + Semester + Division + Subject Name.',
     supportsTrustedProvenance: false,
     fields: [
       { key: 'employeeId', label: 'Employee ID', required: true, type: 'string', description: 'Existing faculty employee ID.', example: 'FAC-CSE-101', aliases: ['employee_id', 'emp_id', 'faculty_id'] },
@@ -321,6 +321,7 @@ export const IMPORT_CATALOG: Record<ImportTypeId, ImportTypeSpec> = {
       { key: 'semester', label: 'Semester', required: true, type: 'integer', description: 'Semester number (1-12).', example: '5', aliases: ['sem'] },
       { key: 'subjectName', label: 'Subject Name', required: true, type: 'string', description: 'Course / subject title.', example: 'Database Management Systems', aliases: ['subject', 'course_name'] },
       { key: 'subjectCode', label: 'Subject Code', required: false, type: 'string', description: 'Course code.', example: 'CS301', aliases: ['course_code', 'code'] },
+      { key: 'divisionCode', label: 'Division', required: false, type: 'string', description: 'Optional class division or batch (e.g. A, B).', example: 'A', aliases: ['division', 'div', 'batch', 'section'] },
       { key: 'hoursPerWeek', label: 'Hours / Week', required: true, type: 'integer', description: 'Weekly contact hours (1-40).', example: '4', aliases: ['hours', 'weekly_hours'] },
       { key: 'studentCount', label: 'Student Count', required: false, type: 'integer', description: 'Enrolled students (>= 0).', example: '64', aliases: ['students', 'enrollment_count'] },
     ],

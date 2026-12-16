@@ -34,7 +34,7 @@ export const fdpSchema = z
     path: ['endDate'],
   })
 
-function normalizeAcademicYearLabel(raw: string): string {
+export function normalizeAcademicYearLabel(raw: string): string {
   const trimmed = raw.trim()
   const m = trimmed.match(/^(\d{4})-(\d{4})$/)
   if (m) {
@@ -43,6 +43,11 @@ function normalizeAcademicYearLabel(raw: string): string {
     if (end === start + 1) return `${m[1]}-${m[2].slice(-2)}`
   }
   return trimmed
+}
+
+export function normalizeDivisionCode(raw: string | null | undefined): string {
+  if (!raw) return ''
+  return raw.trim().replace(/\s+/g, ' ').toUpperCase()
 }
 
 function normalizeDoiValue(raw: string | null | undefined): string | null {
@@ -66,6 +71,13 @@ export const teachingLoadSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => (v && v.trim() ? v.trim().toUpperCase() : null)),
+  divisionCode: z
+    .string()
+    .trim()
+    .max(20)
+    .nullable()
+    .optional()
+    .transform((v) => normalizeDivisionCode(v)),
   hoursPerWeek: z.coerce.number().int().min(1).max(60),
   studentCount: z.coerce.number().int().min(0).max(2000).nullable().optional(),
 })

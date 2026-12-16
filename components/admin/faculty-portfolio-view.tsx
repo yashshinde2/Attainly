@@ -117,7 +117,7 @@ export function AdminFacultyPortfolioView({
             ))}
             {profile.teachingLoads.map((tl) => (
               <div key={tl.id} className="border-b border-border pb-1.5 text-muted-foreground">
-                Teaching: {tl.subjectName} ({tl.academicYear}, Sem {tl.semester}, {tl.hoursPerWeek}h/wk)
+                Teaching: {tl.subjectName} ({tl.academicYear}, Sem {tl.semester}{tl.divisionCode ? `, Div ${tl.divisionCode}` : ''}, {tl.hoursPerWeek}h/wk)
               </div>
             ))}
           </div>

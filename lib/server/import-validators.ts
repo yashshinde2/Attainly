@@ -98,8 +98,8 @@ function requireStr(val: string, label: string, max = 300): string {
   return trimmed
 }
 
-function optionalStr(val: string, max = 1000): string | null {
-  const trimmed = val.trim()
+function optionalStr(val: string | undefined | null, max = 1000): string | null {
+  const trimmed = (val ?? '').trim()
   if (!trimmed) return null
   if (trimmed.length > max) throw new Error(`Value exceeds ${max} characters.`)
   return trimmed
@@ -590,17 +590,19 @@ export function validateImportRow(
       if (semester === null) throw new Error('Semester is required.')
       const subjectName = requireStr(mapped.subjectName, 'Subject Name', 200)
       const subjectCode = optionalStr(mapped.subjectCode, 40)?.toUpperCase() ?? null
+      const divisionCode = optionalStr(mapped.divisionCode, 20)?.replace(/\s+/g, ' ').toUpperCase() ?? ''
       const hoursPerWeek = parseStrictInt(mapped.hoursPerWeek, 'Hours / Week', 1, 40)
       if (hoursPerWeek === null) throw new Error('Hours / Week is required.')
       const studentCount = parseStrictInt(mapped.studentCount, 'Student Count', 0, 2000)
       return {
-        matchKey: `LOAD:${employeeId}:${academicYear}:${semester}:${subjectName.toLowerCase()}`,
+        matchKey: `LOAD:${employeeId}:${academicYear}:${semester}:${divisionCode}:${subjectName.toLowerCase()}`,
         normalized: {
           employeeId,
           academicYear,
           semester,
           subjectName,
           subjectCode,
+          divisionCode,
           hoursPerWeek,
           studentCount,
         },
