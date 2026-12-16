@@ -38,7 +38,7 @@ import { createInstitutionUser, listInstitutionUsers, resetInstitutionUserPasswo
 import { PrismaCredentialAuthenticator } from '../lib/server/repositories/credential-authenticator'
 import { resolveActivePrincipalFromRecord } from '../lib/server/current-principal'
 import { resolvePostLoginDestination } from '../lib/auth-redirect'
-import { addOwnTeachingLoad, updateOwnTeachingLoad } from '../lib/server/services/faculty-portfolio'
+import { addOwnTeachingLoad, updateOwnTeachingLoad, addOwnCanonicalPublication } from '../lib/server/services/faculty-portfolio'
 import { PrismaDepartmentRepository } from '../lib/server/repositories/department-repository'
 import { createInstitutionDepartment, createInstitutionCourse } from '../lib/server/services/department'
 
@@ -1527,6 +1527,30 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
           }),
         /already exists/i,
       )
+
+      // 8b. AcademicYear '2025-2026' normalizes to '2025-26' and rejects duplicate CS301
+      await assert.rejects(
+        () =>
+          addOwnTeachingLoad(facPrincipal as never, {
+            academicYear: '2025-2026',
+            semester: 5,
+            subjectName: 'Algorithms Equivalent AY',
+            subjectCode: 'CS301',
+            hoursPerWeek: 4,
+          }),
+        /subject code "CS301" already exists/i,
+      )
+
+      // 8c. DOI URL prefix & case normalization links to single CanonicalPublication
+      const pubPrincipal = {
+        ...facPrincipal,
+        permissions: ['faculty_research:edit_own', 'faculty_profile:edit_own'],
+      }
+      const pub1 = await addOwnCanonicalPublication(pubPrincipal as never, {
+        title: 'Normalized DOI Study',
+        doi: 'HTTPS://DOI.ORG/10.1000/XYZ.2026',
+      })
+      assert.equal(pub1.doi, '10.1000/xyz.2026')
     } finally {
       try {
         await prisma.institution.deleteMany({ where: { id: { in: [instA, instB] } } })

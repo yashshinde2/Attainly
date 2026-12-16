@@ -1752,7 +1752,7 @@ async function applySingleImportRow(input: {
       const faculty = resolveFacultyOrThrow(ctx, String(norm.employeeId))
       const subjectCode = (norm.subjectCode as string | null)?.trim().toUpperCase() || null
       const subjectName = String(norm.subjectName).trim()
-      const existing = await prisma.facultyTeachingLoad.findFirst({
+      const matches = await prisma.facultyTeachingLoad.findMany({
         where: {
           institutionId,
           facultyProfileId: faculty.id,
@@ -1764,7 +1764,14 @@ async function applySingleImportRow(input: {
           ],
         },
         select: { id: true },
+        take: 2,
       })
+      if (matches.length > 1) {
+        throw new Error(
+          'Ambiguous teaching workload conflict: subject name and subject code match different existing records.',
+        )
+      }
+      const existing = matches[0] ?? null
       if (existing) {
         if (conflictMode === 'SKIP_EXISTING') return { outcome: 'SKIPPED', targetModel: 'FacultyTeachingLoad', targetRecordId: existing.id }
         if (conflictMode === 'CREATE_ONLY') throw new Error('Teaching load entry already exists.')

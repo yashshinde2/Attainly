@@ -488,7 +488,14 @@ export function validateImportRow(
       )
       const journalOrConference = optionalStr(mapped.journalOrConference, 240)
       const publisher = optionalStr(mapped.publisher, 200)
-      const doi = optionalStr(mapped.doi, 160)?.toLowerCase() ?? null
+      const rawDoi = optionalStr(mapped.doi, 160)
+      const doi = rawDoi
+        ? rawDoi
+            .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+            .replace(/^doi:\s*/i, '')
+            .trim()
+            .toLowerCase() || null
+        : null
       const issnOrIsbn = optionalStr(mapped.issnOrIsbn, 80)
       const indexing = optionalStr(mapped.indexing, 160)
       const authorsText = optionalStr(mapped.authorsText, 500)
@@ -570,10 +577,15 @@ export function validateImportRow(
 
     case 'TEACHING_WORKLOAD': {
       const employeeId = requireStr(mapped.employeeId, 'Employee ID', 80).toUpperCase()
-      const academicYear = requireStr(mapped.academicYear, 'Academic Year', 20)
-      if (!/^\d{4}-\d{2,4}$/.test(academicYear)) {
-        throw new Error(`Invalid Academic Year "${academicYear}". Expected format like 2025-26.`)
+      const rawAy = requireStr(mapped.academicYear, 'Academic Year', 20)
+      if (!/^\d{4}-\d{2,4}$/.test(rawAy)) {
+        throw new Error(`Invalid Academic Year "${rawAy}". Expected format like 2025-26.`)
       }
+      const ayMatch = rawAy.match(/^(\d{4})-(\d{4})$/)
+      const academicYear =
+        ayMatch && Number(ayMatch[2]) === Number(ayMatch[1]) + 1
+          ? `${ayMatch[1]}-${ayMatch[2].slice(-2)}`
+          : rawAy
       const semester = parseStrictInt(mapped.semester, 'Semester', 1, 12)
       if (semester === null) throw new Error('Semester is required.')
       const subjectName = requireStr(mapped.subjectName, 'Subject Name', 200)

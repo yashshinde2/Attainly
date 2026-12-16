@@ -464,10 +464,7 @@ export async function runStudioReport(
       const combinedWhere: Prisma.AchievementWhereInput = { AND: [baseWhere, dateWhere] }
 
       if (canSqlPaginate) {
-        const snapshotCutoff = new Date()
-        const snapshotWhere: Prisma.AchievementWhereInput = {
-          AND: [combinedWhere, { createdAt: { lte: snapshotCutoff } }],
-        }
+        const snapshotWhere: Prisma.AchievementWhereInput = combinedWhere
         const achSelect = {
           id: true,
           title: true,

@@ -34,8 +34,30 @@ export const fdpSchema = z
     path: ['endDate'],
   })
 
+function normalizeAcademicYearLabel(raw: string): string {
+  const trimmed = raw.trim()
+  const m = trimmed.match(/^(\d{4})-(\d{4})$/)
+  if (m) {
+    const start = Number(m[1])
+    const end = Number(m[2])
+    if (end === start + 1) return `${m[1]}-${m[2].slice(-2)}`
+  }
+  return trimmed
+}
+
+function normalizeDoiValue(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+    .replace(/^doi:\s*/i, '')
+    .trim()
+    .toLowerCase()
+  return cleaned || null
+}
+
 export const teachingLoadSchema = z.object({
-  academicYear: z.string().trim().min(4).max(30),
+  academicYear: z.string().trim().min(4).max(30).transform(normalizeAcademicYearLabel),
   semester: z.coerce.number().int().min(1).max(12),
   subjectName: z.string().trim().min(1).max(180),
   subjectCode: z
@@ -54,7 +76,13 @@ export const canonicalPublicationSchema = z.object({
   publicationType: z.enum(['JOURNAL', 'CONFERENCE', 'BOOK', 'BOOK_CHAPTER']).default('JOURNAL'),
   journalOrConference: z.string().trim().max(250).nullable().optional(),
   publisher: z.string().trim().max(200).nullable().optional(),
-  doi: z.string().trim().max(150).nullable().optional(),
+  doi: z
+    .string()
+    .trim()
+    .max(150)
+    .nullable()
+    .optional()
+    .transform((v) => normalizeDoiValue(v)),
   issnOrIsbn: z.string().trim().max(100).nullable().optional(),
   indexing: z.string().trim().max(100).nullable().optional(),
   authorsText: z.string().trim().max(500).nullable().optional(),
