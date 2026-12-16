@@ -45,7 +45,7 @@ export function FacultyContributionsSection({
   const [editingId, setEditingId] = useState<string | null>(null)
 
   return (
-    <div className="rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)] sm:p-6">
+    <div className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
       <StudentSectionHeader
         title="Academic, Institutional &amp; Professional Contributions"
         description="Track memberships, awards, mentorship, administrative roles, committees, industry collaborations, and social outreach."

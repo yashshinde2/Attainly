@@ -108,7 +108,7 @@ export function DocumentVaultClient({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-4">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -150,7 +150,7 @@ export function DocumentVaultClient({
         </button>
       </div>
 
-      <section className="rounded-2xl border border-border bg-card p-5">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-6">
         {vault.items.length === 0 ? (
           <div className="flex flex-col items-center py-12 text-center">
             <FolderOpen size={36} className="mb-3 text-muted-foreground/40" />

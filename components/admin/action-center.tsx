@@ -237,7 +237,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
       {/* TAB 1: ACTION INBOX */}
       {tab === 'inbox' && (
         <div className="grid gap-6 lg:grid-cols-2">
-          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Assigned Verifications ({data.summary.assignedTasks})</h2>
               <Link href="/admin/verifications" className="text-xs font-semibold text-primary hover:underline">
@@ -258,7 +258,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
             )}
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Overdue Data Requests ({data.summary.overdueRequests})</h2>
               <button
@@ -291,7 +291,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
             )}
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Saved Report Templates ({data.savedReports.length})</h2>
               <Link href="/admin/reports" className="text-xs font-semibold text-primary hover:underline">
@@ -320,7 +320,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
             )}
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm">
             <h2 className="text-sm font-semibold">Event Responsibilities &amp; Data Quality</h2>
             <div className="mt-3 space-y-2 text-xs">
               <div className="flex items-center justify-between rounded-xl border border-border bg-background p-3">
@@ -360,7 +360,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
       {/* TAB 2: REVIEWER ASSIGNMENT RULES */}
       {tab === 'rules' && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
+          <section className="space-y-3 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-5">
             <h2 className="text-sm font-semibold">Create Department Reviewer Rule</h2>
             <div>
               <label htmlFor="ruleDept" className="text-xs font-semibold">Department Scope</label>
@@ -405,7 +405,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
             </button>
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-7">
             <h2 className="text-sm font-semibold">Configured Assignment Rules</h2>
             {data.assignmentRules.length === 0 ? (
               <p className="mt-3 text-xs text-muted-foreground">No department assignment rules configured yet.</p>
@@ -439,7 +439,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
       {/* TAB 3: CAMPAIGN TEMPLATES */}
       {tab === 'campaigns' && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
+          <section className="space-y-3 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-5">
             <h2 className="text-sm font-semibold">Save Data Collection Template</h2>
             <input value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="Template Name (e.g. Annual NAAC FDP Drive)" className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
             <input value={tplTitle} onChange={(e) => setTplTitle(e.target.value)} placeholder="Request Title shown to recipients" className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
@@ -481,7 +481,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
             </button>
           </section>
 
-          <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
+          <section className="space-y-3 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">Saved Templates — 1-Click Launch</h2>
               <div className="flex gap-2">
@@ -545,7 +545,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
       {/* TAB 4: DEADLINE REMINDERS */}
       {tab === 'reminders' && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <section className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
+          <section className="space-y-3 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-5">
             <h2 className="text-sm font-semibold">Configure Deadline Reminder Rule</h2>
             <input value={remName} onChange={(e) => setRemName(e.target.value)} placeholder="Rule Name (e.g. 48h Before Due Date)" className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
             <div>
@@ -575,7 +575,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-7">
             <h2 className="text-sm font-semibold">Active Reminder Schedules</h2>
             {data.reminderRules.length === 0 ? (
               <p className="mt-3 text-xs text-muted-foreground">No reminder rules configured yet.</p>
@@ -603,7 +603,7 @@ export function AdminActionCenter({ data }: { data: ActionCenterData }) {
 
       {/* TAB 5: ACTIVITY HISTORY */}
       {tab === 'activity' && (
-        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+        <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm">
           <h2 className="text-sm font-semibold">Recent Administrative Activity &amp; Audit History</h2>
           <ul className="mt-3 divide-y divide-border text-xs">
             {data.recentAuditLogs.map((log) => (

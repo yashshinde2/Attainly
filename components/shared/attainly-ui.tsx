@@ -34,22 +34,22 @@ export function PageHeader({
   badge?: string
 }) {
   return (
-    <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end">
+    <div className="flex flex-col justify-between gap-4 pb-6 sm:flex-row sm:items-end">
       <div className="min-w-0">
         {eyebrow && (
-          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">{eyebrow}</p>
+          <p className="text-sm font-semibold text-[#394edb] dark:text-[#a8baff]">{eyebrow}</p>
         )}
-        <div className="mt-1 flex flex-wrap items-center gap-2.5">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{title}</h1>
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <h1 className="text-[clamp(28px,3vw,36px)] font-bold leading-tight tracking-[-0.03em] text-foreground">{title}</h1>
           {badge && (
-            <span className="rounded-full border border-border bg-muted/70 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="rounded-full bg-[var(--secondary)] px-3 py-1 text-[13px] font-semibold text-[var(--secondary-foreground)]">
               {badge}
             </span>
           )}
         </div>
-        {description && <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">{description}</p>}
+        {description && <p className="mt-1.5 max-w-2xl text-[15px] text-muted-foreground">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div>}
     </div>
   )
 }
@@ -66,8 +66,8 @@ export function SectionHeader({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
-        {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+        <h2 className="text-[19px] font-semibold tracking-[-0.02em] text-foreground">{title}</h2>
+        {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>
@@ -92,18 +92,18 @@ export function KpiCard({
   href?: string
 }) {
   const inner = (
-    <div className="flex h-full flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-[var(--shadow-card)] transition hover:border-primary/35">
+    <div className="flex h-full flex-col justify-between rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] transition hover:border-[var(--ring)]/50">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">{label}</span>
+        <span className="text-sm font-medium text-muted-foreground">{label}</span>
         {Icon && (
-          <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Icon aria-hidden="true" size={15} />
+          <span className="flex size-9 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
+            <Icon aria-hidden="true" size={17} />
           </span>
         )}
       </div>
       <div className="mt-3">
-        <p className="text-2xl font-semibold tracking-tight text-foreground">{value}</p>
-        {subtitle && <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>}
+        <p className="text-3xl font-bold tracking-tight text-foreground tabular-nums">{value}</p>
+        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
       </div>
     </div>
   )
@@ -112,7 +112,8 @@ export function KpiCard({
     return (
       <Link
         href={href}
-        className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        prefetch={false}
+        className="block rounded-[20px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {inner}
       </Link>
@@ -140,18 +141,18 @@ export function ProfileHeader({
     .join('')
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)]">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6">
       <div className="flex items-center gap-4">
-        <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-bold text-secondary-foreground">
+        <div className="flex size-14 shrink-0 items-center justify-center rounded-full bg-secondary text-base font-bold text-secondary-foreground">
           {initials}
         </div>
         <div>
-          <h2 className="text-lg font-semibold text-foreground">{name}</h2>
-          {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+          <h2 className="text-xl font-semibold text-foreground">{name}</h2>
+          {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
           {badges.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <div className="mt-2 flex flex-wrap gap-2">
               {badges.map((b) => (
-                <span key={b} className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                <span key={b} className="rounded-full bg-muted px-3 py-0.5 text-[13px] font-medium text-foreground">
                   {b}
                 </span>
               ))}
@@ -159,7 +160,7 @@ export function ProfileHeader({
           )}
         </div>
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex items-center gap-2.5">{actions}</div>}
     </div>
   )
 }

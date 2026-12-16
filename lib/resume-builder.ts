@@ -62,7 +62,7 @@ export interface ResumeContactVisibility {
 export const DEFAULT_CONTACT_VISIBILITY: ResumeContactVisibility = {
   showEmail: true,
   showPhone: false,
-  showLocation: true,
+  showLocation: false,
   showEnrollmentNumber: false,
   showLinks: true,
   showPhoto: false,

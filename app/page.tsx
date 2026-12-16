@@ -1,59 +1,221 @@
 import Link from 'next/link'
-import { ThemeToggle } from '@/components/theme-toggle'
+import { ArrowRight, CheckCircle2, FileCheck2, ShieldCheck, Sparkles } from 'lucide-react'
 import { InstallPrompt } from '@/components/install-prompt'
-import { ArrowRight, BookOpen, CalendarDays, GraduationCap, Layers3, ShieldCheck, UsersRound } from 'lucide-react'
+import { ThemeToggle } from '@/components/theme-toggle'
+import { AttainlyLogo } from '@/components/shared/attainly-logo'
 
-const portals = [
-  { title: 'Student portal', description: 'A home for learning, events, and achievements.', href: '/student', icon: GraduationCap, tone: 'indigo' },
-  { title: 'Faculty portal', description: 'Tools for teaching, mentoring, and research.', href: '/faculty', icon: BookOpen, tone: 'teal' },
-  { title: 'Institution admin', description: 'A connected view of your campus operations.', href: '/admin', icon: ShieldCheck, tone: 'amber' },
+const capabilities = [
+  {
+    role: 'Students',
+    title: 'Verified academic & co-curricular record',
+    summary:
+      'Maintain semester academics, certifications, projects, internships, and event participation with exportable resumes.',
+  },
+  {
+    role: 'Faculty',
+    title: 'Teaching, research & mentorship portfolio',
+    summary:
+      'Track division-wise teaching loads, publications, patents, funded grants, FDPs, and generate an institutional CV.',
+  },
+  {
+    role: 'Institution & Coordinators',
+    title: 'Department-scoped review & accreditation reporting',
+    summary:
+      'Verify submitted evidence with full audit history and export consistent NAAC, NBA, NIRF, and AQAR packages.',
+  },
+]
+
+const workflowSteps = [
+  {
+    step: '01',
+    title: 'Capture',
+    detail: 'Students and faculty record academic milestones with supporting evidence.',
+  },
+  {
+    step: '02',
+    title: 'Verify',
+    detail: 'Coordinators and admins review department-scoped records with versioned feedback.',
+  },
+  {
+    step: '03',
+    title: 'Report',
+    detail: 'Generate audit-ready resumes, CVs, CSV/XLSX workbooks, and inspection ZIP packages.',
+  },
 ]
 
 export default function Home() {
   return (
-    <main className="min-h-screen overflow-hidden">
-      <header className="mx-auto flex w-full max-w-7xl items-center justify-between px-6 py-6 lg:px-10">
-        <Link className="flex items-center gap-3" href="/">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Layers3 aria-hidden="true" size={20} /></span>
-          <span className="text-xl font-semibold tracking-tight">attainly</span>
-        </Link>
-        <div className="flex items-center gap-3"><InstallPrompt /><ThemeToggle /><a href="#portals" className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium transition hover:bg-muted">Explore portals <ArrowRight aria-hidden="true" size={16} /></a></div>
+    <main className="min-h-screen bg-[var(--canvas)] text-[var(--ink)]">
+      <header className="sticky top-0 z-20 border-b border-[var(--stroke)] bg-[var(--surface)]/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-[1220px] items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+          <Link href="/" className="inline-flex items-center">
+            <AttainlyLogo size="md" showWordmark />
+          </Link>
+          <div className="flex items-center gap-2.5">
+            <div className="hidden sm:block">
+              <InstallPrompt />
+            </div>
+            <ThemeToggle />
+            <Link
+              href="/login"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-[11px] bg-[#172035] px-5 py-2.5 text-[15px] font-semibold text-white transition hover:bg-[#232f4d] dark:bg-[#394edb] dark:hover:bg-[#495de6]"
+            >
+              Sign in
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
       </header>
 
-      <section className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-20 pt-14 lg:grid-cols-[1.05fr_.95fr] lg:px-10 lg:pb-28 lg:pt-20">
-        <div className="max-w-2xl">
-          <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-primary/15 bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary"><span className="size-2 rounded-full bg-accent" /> One campus, moving forward</div>
-          <h1 className="text-5xl font-semibold leading-[1.08] tracking-[-0.05em] sm:text-6xl lg:text-7xl">A clearer path through <span className="text-primary">campus life.</span></h1>
-          <p className="mt-6 max-w-xl text-lg leading-8 text-muted-foreground">Attainly brings student growth, faculty work, and institutional operations into one thoughtful place.</p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <a href="#portals" className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90">Explore the portals <ArrowRight aria-hidden="true" size={17} /></a>
-            <a href="#about" className="rounded-xl border border-border bg-card px-5 py-3 text-sm font-semibold transition hover:bg-muted">About Attainly</a>
-          </div>
-          <div className="mt-12 flex items-center gap-3 text-sm text-muted-foreground"><span className="flex -space-x-2"><span className="flex size-8 items-center justify-center rounded-full border-2 border-background bg-primary/10 text-primary"><UsersRound aria-hidden="true" size={14} /></span><span className="flex size-8 items-center justify-center rounded-full border-2 border-background bg-accent/20 text-foreground"><CalendarDays aria-hidden="true" size={14} /></span><span className="flex size-8 items-center justify-center rounded-full border-2 border-background bg-secondary text-secondary-foreground"><BookOpen aria-hidden="true" size={14} /></span></span><span>Designed around the whole campus community</span></div>
-        </div>
-
-        <div className="relative mx-auto w-full max-w-lg">
-          <div aria-hidden="true" className="absolute -right-8 -top-8 size-52 rounded-full bg-accent/15 blur-3xl" />
-          <div className="relative rounded-[2rem] border border-border bg-card p-5 shadow-[0_24px_80px_-32px_rgba(31,43,73,.25)] sm:p-7">
-            <div className="flex items-center justify-between border-b border-border pb-5"><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-muted-foreground">Your campus, connected</p><p className="mt-1 text-lg font-semibold">A better overview</p></div><span className="flex size-10 items-center justify-center rounded-xl bg-primary/8 text-primary"><Layers3 aria-hidden="true" size={19} /></span></div>
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              {['Learning', 'Campus events', 'Research', 'Student growth'].map((label, index) => <div key={label} className="rounded-2xl border border-border/70 bg-background p-4"><span className={`mb-5 flex size-9 items-center justify-center rounded-xl ${index % 2 ? 'bg-accent/20 text-foreground' : 'bg-primary/8 text-primary'}`}><span className="text-sm font-semibold">0{index + 1}</span></span><p className="text-sm font-medium">{label}</p><p className="mt-1 text-xs text-muted-foreground">A space to get started</p></div>)}
+      <section className="mx-auto max-w-[1220px] px-5 pt-10 pb-12 sm:px-8 sm:pt-14 sm:pb-16">
+        <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]">
+          <div>
+            <p className="inline-flex items-center gap-2 rounded-full border border-[var(--stroke)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--muted-ink)]">
+              <span className="size-2 rounded-full bg-[#ff5b33]" aria-hidden="true" />
+              Institutional Academic Portfolio &amp; Accreditation
+            </p>
+            <h1 className="mt-5 max-w-2xl text-[clamp(2rem,4.2vw,3.35rem)] font-bold leading-[1.12] tracking-tight text-[var(--ink)]">
+              Every academic achievement. One connected institution.
+            </h1>
+            <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-[var(--muted-ink)]">
+              Attainly brings student progress, faculty research, department verification, and official reporting into a single structured workspace.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link
+                href="/login"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-[11px] bg-[#172035] px-6 py-3 text-base font-semibold text-white transition hover:bg-[#232f4d] dark:bg-[#394edb] dark:hover:bg-[#495de6]"
+              >
+                Sign in to your portal
+                <ArrowRight size={18} aria-hidden="true" />
+              </Link>
+              <a
+                href="#workflow"
+                className="inline-flex min-h-[48px] items-center rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-5 py-3 text-base font-medium text-[var(--ink)] transition hover:bg-muted/60"
+              >
+                How it works
+              </a>
             </div>
-            <div className="mt-4 flex items-center gap-3 rounded-2xl bg-primary px-4 py-4 text-primary-foreground"><span className="flex size-10 items-center justify-center rounded-xl bg-white/10"><GraduationCap aria-hidden="true" size={20} /></span><div><p className="text-sm font-semibold">Built for every role</p><p className="mt-0.5 text-xs text-primary-foreground/75">The right tools, right where you need them</p></div></div>
+            <div className="mt-4 sm:hidden">
+              <InstallPrompt />
+            </div>
           </div>
-          <div aria-hidden="true" className="absolute -bottom-5 -left-5 -z-10 size-32 rounded-full bg-primary/10 blur-2xl" />
+
+          {/* Authentic synthetic product preview */}
+          <div className="rounded-[22px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-sm sm:p-6">
+            <div className="flex items-center justify-between border-b border-[var(--stroke)] pb-3.5">
+              <AttainlyLogo size="sm" showWordmark />
+              <span className="rounded-full bg-[#ff5b33]/12 px-2.5 py-1 text-xs font-semibold text-[#c63d1b] dark:text-[#ff8b6e]">
+                Academic Year 2025-26
+              </span>
+            </div>
+
+            <div className="mt-4 rounded-[16px] bg-[#202750] p-5 text-white">
+              <p className="text-xs font-medium uppercase tracking-wider text-white/75">
+                Verification &amp; Portfolio Status
+              </p>
+              <p className="mt-1.5 text-xl font-bold tracking-tight">
+                Structured Evidence Workspace
+              </p>
+              <div className="mt-4 grid grid-cols-3 gap-2.5 text-left">
+                <div className="rounded-xl bg-white/10 p-3">
+                  <p className="text-xs text-white/75">Student</p>
+                  <p className="mt-0.5 text-sm font-semibold">Academics &amp; CV</p>
+                </div>
+                <div className="rounded-xl bg-white/10 p-3">
+                  <p className="text-xs text-white/75">Faculty</p>
+                  <p className="mt-0.5 text-sm font-semibold">Teaching &amp; DOI</p>
+                </div>
+                <div className="rounded-xl bg-white/10 p-3">
+                  <p className="text-xs text-white/75">Reports</p>
+                  <p className="mt-0.5 text-sm font-semibold">NAAC / NBA</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              <div className="flex items-center justify-between rounded-xl border border-[var(--stroke)] px-3.5 py-2.5 text-sm">
+                <span className="inline-flex items-center gap-2 font-medium text-[var(--ink)]">
+                  <CheckCircle2 size={16} className="text-[#0e6b63]" aria-hidden="true" />
+                  Department-scoped verification queue
+                </span>
+                <span className="text-xs font-semibold text-[#0e6b63]">Audited</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-[var(--stroke)] px-3.5 py-2.5 text-sm">
+                <span className="inline-flex items-center gap-2 font-medium text-[var(--ink)]">
+                  <FileCheck2 size={16} className="text-[#394edb]" aria-hidden="true" />
+                  PDF Resume, Faculty CV &amp; XLSX exports
+                </span>
+                <span className="text-xs font-semibold text-[#394edb]">Ready</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-[var(--stroke)] px-3.5 py-2.5 text-sm">
+                <span className="inline-flex items-center gap-2 font-medium text-[var(--ink)]">
+                  <ShieldCheck size={16} className="text-[#ff5b33]" aria-hidden="true" />
+                  Role-based institutional isolation
+                </span>
+                <span className="text-xs font-semibold text-[var(--muted-ink)]">RBAC</span>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section id="portals" className="border-y border-border/70 bg-card/60">
-        <div className="mx-auto max-w-7xl px-6 py-16 lg:px-10 lg:py-20">
-          <div className="mb-9 flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><p className="text-xs font-semibold uppercase tracking-[.17em] text-primary">Choose your workspace</p><h2 className="mt-3 text-3xl font-semibold tracking-tight">Made for the work you do.</h2></div><p className="max-w-md text-sm leading-6 text-muted-foreground">A focused starting point for each part of the college community.</p></div>
-          <div className="grid gap-4 md:grid-cols-3">
-            {portals.map(({ title, description, href, icon: Icon, tone }) => <Link key={href} href={href} className="group rounded-2xl border border-border bg-background p-6 transition hover:-translate-y-1 hover:border-primary/30 hover:shadow-lg"><div className={`mb-7 flex size-12 items-center justify-center rounded-2xl ${tone === 'amber' ? 'bg-accent/20 text-foreground' : tone === 'teal' ? 'bg-secondary text-secondary-foreground' : 'bg-primary/8 text-primary'}`}><Icon aria-hidden="true" size={21} /></div><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{title}</h3><ArrowRight aria-hidden="true" size={18} className="text-muted-foreground transition group-hover:translate-x-1 group-hover:text-primary" /></div><p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p></Link>)}
+      <section className="mx-auto max-w-[1220px] px-5 pb-12 sm:px-8">
+        <div className="grid gap-4 md:grid-cols-3">
+          {capabilities.map((item) => (
+            <div
+              key={item.role}
+              className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-6"
+            >
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#ff5b33]">
+                {item.role}
+              </p>
+              <h2 className="mt-2 text-lg font-semibold text-[var(--ink)]">{item.title}</h2>
+              <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted-ink)]">
+                {item.summary}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section id="workflow" className="mx-auto max-w-[1220px] px-5 pb-14 sm:px-8">
+        <div className="rounded-[22px] border border-[var(--stroke)] bg-[var(--surface)] p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--stroke)] pb-5">
+            <div>
+              <h2 className="text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">
+                Consistent institutional workflow
+              </h2>
+              <p className="mt-1 text-[15px] text-[var(--muted-ink)]">
+                Designed for daily campus operations and accreditation readiness.
+              </p>
+            </div>
+            <Sparkles size={20} className="text-[#ff5b33]" aria-hidden="true" />
+          </div>
+          <div className="mt-6 grid gap-6 md:grid-cols-3">
+            {workflowSteps.map((item) => (
+              <div key={item.step}>
+                <p className="font-mono text-xs font-semibold text-[#394edb]">STEP {item.step}</p>
+                <h3 className="mt-1.5 text-base font-semibold text-[var(--ink)]">{item.title}</h3>
+                <p className="mt-1.5 text-[15px] leading-relaxed text-[var(--muted-ink)]">
+                  {item.detail}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
-      <footer id="about" className="mx-auto flex max-w-7xl flex-col gap-3 px-6 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between lg:px-10"><span className="font-semibold tracking-tight text-foreground">attainly</span><span>A thoughtful foundation for engineering education.</span></footer>
+
+      <footer className="border-t border-[var(--stroke)] bg-[var(--surface)]">
+        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-[var(--muted-ink)] sm:px-8">
+          <div className="flex items-center gap-3">
+            <AttainlyLogo size="sm" showWordmark />
+            <span>Academic Achievement &amp; Accreditation Platform</span>
+          </div>
+          <Link href="/login" className="font-medium text-[var(--ink)] hover:underline">
+            Portal sign in
+          </Link>
+        </div>
+      </footer>
     </main>
   )
 }

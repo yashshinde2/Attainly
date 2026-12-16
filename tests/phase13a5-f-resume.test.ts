@@ -200,3 +200,65 @@ test('Phase 13A.5-F: verified-only default, legacy categoryCode=NULL, deduplicat
   assert.equal(modernPdf.subarray(0, 5).toString('utf8'), '%PDF-')
   assert.ok(modernPdf.byteLength > 2000)
 })
+
+test('Phase 13C.5A S02: resume hides full residential address by default and exposes it only on explicit opt-in', () => {
+  const now = new Date('2026-04-01T10:00:00.000Z')
+  const syntheticProfile = {
+    id: 'sp_priv',
+    institutionId: 'inst_1',
+    userId: 'u_priv',
+    enrollmentNumber: 'DYP23CSE042',
+    address: 'Flat 402, Rajarampuri 3rd Lane, Kolhapur 416008',
+    phone: '+91 98220 00001',
+    bio: null,
+    linkedinUrl: null,
+    githubUrl: null,
+    portfolioUrl: null,
+    photoUrl: null,
+    department: { name: 'Computer Science & Engineering' },
+    course: { name: 'B.Tech CSE' },
+    dateOfBirth: null,
+    alternateEmail: null,
+    emergencyContactName: null,
+    emergencyContactPhone: null,
+    departmentId: 'd1',
+    courseId: 'c1',
+    admissionYear: 2023,
+    currentSemester: 6,
+    batchLabel: '2023-27',
+    division: 'A',
+    isLateralEntry: false,
+    graduationYear: null,
+    alumniSince: null,
+    discontinuedAt: null,
+    lastPromotedAcademicYearId: null,
+    academicStatus: 'ACTIVE',
+    createdAt: now,
+    updatedAt: now,
+  } as unknown as Parameters<typeof buildCanonicalResumeData>[0]['profile']
+
+  const base = {
+    studentName: 'Aarav Kulkarni',
+    email: 'aarav@test.local',
+    profile: syntheticProfile,
+    education: [],
+    achievements: [],
+    certifications: [],
+    researchPapers: [],
+    patents: [],
+    projects: [],
+    internships: [],
+    skills: [],
+    semesters: [],
+    participations: [],
+  }
+
+  const defaultResume = buildCanonicalResumeData(base)
+  assert.equal(defaultResume.header.location, null)
+
+  const optedInResume = buildCanonicalResumeData({
+    ...base,
+    options: { contactVisibility: { showLocation: true } },
+  })
+  assert.equal(optedInResume.header.location, 'Flat 402, Rajarampuri 3rd Lane, Kolhapur 416008')
+})

@@ -258,81 +258,61 @@ export function StudentAchievementsSection({
       </form>
       )}
 
-      {/* Search & Status Filters + Category Filter */}
-      <div className="mb-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              navigateFilters({ q: searchInput })
-            }}
-            className="relative flex min-w-[200px] flex-1 max-w-sm items-center gap-1.5"
-          >
-            <div className="relative flex-1">
-              <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtle)]" />
-              <input
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Filter achievements by title or organizer…"
-                aria-label="Filter achievements"
-                className="min-h-[46px] w-full rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] pl-10 pr-3 text-base text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25"
-              />
-            </div>
-            <button type="submit" className="min-h-[46px] rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] hover:bg-[var(--canvas)]">
-              Search
-            </button>
-          </form>
-          <div className="flex flex-wrap gap-2">
-            {(['ALL', 'VERIFIED', 'PENDING', 'REJECTED'] as const).map((st) => (
-              <Link
-                key={st}
-                href={buildAchievementsHref({ category: activeCategoryCode, status: st, q: searchInput })}
-                prefetch={false}
-                className={`inline-flex min-h-[40px] items-center rounded-full px-3.5 text-sm font-semibold transition ${
-                  activeStatus === st
-                    ? 'bg-[var(--ink)] text-[var(--surface)]'
-                    : 'bg-[var(--canvas)] text-[var(--subtle)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {st === 'ALL' ? 'All Statuses' : st === 'REJECTED' ? 'Needs Changes' : st}
-              </Link>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Category Filter */}
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <Link
-          href={buildAchievementsHref({ status: activeStatus, q: searchInput })}
-          prefetch={false}
-          className={`inline-flex min-h-[40px] items-center rounded-full px-3.5 text-sm font-medium ${
-            !activeCategoryCode ? 'bg-[var(--ink)] text-[var(--surface)] font-semibold' : 'bg-[var(--canvas)] text-[var(--subtle)] hover:text-[var(--ink)]'
-          }`}
+      {/* Search, Status & Category Filters */}
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            navigateFilters({ q: searchInput })
+          }}
+          className="relative flex min-w-[220px] flex-1 items-center gap-2"
         >
-          All
-        </Link>
-        {categories.map((c) => (
-          <Link
-            key={c.code}
-            href={buildAchievementsHref({ category: c.code, status: activeStatus, q: searchInput })}
-            prefetch={false}
-            className={`inline-flex min-h-[40px] items-center rounded-full px-3.5 text-sm font-medium ${
-              activeCategoryCode === c.code
-                ? 'bg-[var(--ink)] text-[var(--surface)] font-semibold'
-                : 'bg-[var(--canvas)] text-[var(--subtle)] hover:text-[var(--ink)]'
-            }`}
-          >
-            {c.name}
-          </Link>
-        ))}
+          <div className="relative flex-1">
+            <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtle)]" />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Filter achievements by title or organizer…"
+              aria-label="Filter achievements"
+              className="min-h-[46px] w-full rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] pl-10 pr-3 text-base text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25"
+            />
+          </div>
+          <button type="submit" className="min-h-[46px] rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] hover:bg-[var(--canvas)]">
+            Search
+          </button>
+        </form>
+
+        <select
+          aria-label="Filter by verification status"
+          value={activeStatus}
+          onChange={(e) => navigateFilters({ status: e.target.value })}
+          className="min-h-[46px] rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-3.5 text-[15px] font-medium text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25"
+        >
+          <option value="ALL">All Statuses</option>
+          <option value="VERIFIED">Verified</option>
+          <option value="PENDING">Pending</option>
+          <option value="REJECTED">Needs Changes</option>
+        </select>
+
+        <select
+          aria-label="Filter by category"
+          value={activeCategoryCode ?? ''}
+          onChange={(e) => navigateFilters({ category: e.target.value })}
+          className="min-h-[46px] rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-3.5 text-[15px] font-medium text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25"
+        >
+          <option value="">All Categories</option>
+          {categories.map((c) => (
+            <option key={c.code} value={c.code}>{c.name}</option>
+          ))}
+        </select>
+
         {(activeCategoryCode || activeStatus !== 'ALL' || activeQuery) && (
           <Link
             href="/student/achievements"
             prefetch={false}
             onClick={() => setSearchInput('')}
-            className="inline-flex min-h-[40px] items-center rounded-full border border-[var(--stroke)] px-3.5 text-sm text-[var(--subtle)] hover:text-[var(--ink)]"
+            className="inline-flex min-h-[46px] items-center rounded-[11px] border border-[var(--stroke)] px-4 text-[15px] font-medium text-[var(--subtle)] hover:text-[var(--ink)]"
           >
             Reset
           </Link>

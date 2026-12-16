@@ -206,7 +206,7 @@ export function AdminReportsWorkspace({
       </div>
 
       {/* Preset Selector & Filters */}
-      <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+      <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
         <div className="grid gap-4 sm:grid-cols-4">
           <div className="sm:col-span-2">
             <label htmlFor="report-preset" className="text-xs font-medium text-foreground">
@@ -426,7 +426,7 @@ export function AdminReportsWorkspace({
 
       {/* Report Results */}
       {result && (
-        <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+        <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -604,7 +604,7 @@ export function AdminReportsWorkspace({
 
       {/* Saved Reports & Immutable Snapshots */}
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-card p-5">
+        <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6">
           <h3 className="text-sm font-semibold text-foreground">Saved Report Definitions ({savedReports.length})</h3>
           <div className="mt-3 space-y-2">
             {savedReports.length === 0 ? (
@@ -649,7 +649,7 @@ export function AdminReportsWorkspace({
           </div>
         </section>
 
-        <section className="rounded-2xl border border-border bg-card p-5">
+        <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6">
           <h3 className="text-sm font-semibold text-foreground">Immutable Report Snapshots ({snapshots.length})</h3>
           <div className="mt-3 space-y-2">
             {snapshots.length === 0 ? (

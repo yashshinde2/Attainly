@@ -65,7 +65,7 @@ export function StudentAcademicsSection({
           <StudentSectionHeader
             title="Academic Performance & Progression"
             description="Track semester-wise SGPA, cumulative CGPA, and backlogs."
-            badge={`${sortedSemesters.length} Semesters`}
+            badge={`${sortedSemesters.length} ${sortedSemesters.length === 1 ? 'Semester' : 'Semesters'}`}
           />
           <Link
             href="/student/courses"

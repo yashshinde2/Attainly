@@ -39,7 +39,7 @@ import {
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { InstallPrompt } from '@/components/install-prompt'
-import { StudentShell } from '@/components/student/student-shell'
+import { PortalShell } from '@/components/shared/portal-shell'
 import {
   PORTAL_META,
   type NavGroupConfig,
@@ -381,22 +381,21 @@ export function AppShell({
     )
   }
 
-  if (portal === 'student') {
-    return (
-      <PortalShellContext.Provider value={true}>
-        <StudentShell
-          navGroups={navGroups}
-          institutionName={institutionName}
-          userName={userName}
-          userEmail={userEmail}
-          roleLabel={roleLabel}
-          academicYearLabel={academicYearLabel ?? null}
-        >
-          {children}
-        </StudentShell>
-      </PortalShellContext.Provider>
-    )
-  }
+  return (
+    <PortalShellContext.Provider value={true}>
+      <PortalShell
+        portal={portal}
+        navGroups={navGroups}
+        institutionName={institutionName}
+        userName={userName}
+        userEmail={userEmail}
+        roleLabel={roleLabel}
+        academicYearLabel={academicYearLabel ?? null}
+      >
+        {children}
+      </PortalShell>
+    </PortalShellContext.Provider>
+  )
 
   return (
     <PortalShellContext.Provider value={true}>

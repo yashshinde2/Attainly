@@ -200,25 +200,25 @@ export function LoginForm() {
             type="email"
             required
             autoComplete="username"
-            className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            className="mt-1.5 min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 text-base outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
         <div>
-          <label htmlFor="password" className="text-sm font-medium">Password</label>
+          <label htmlFor="password" className="text-[15px] font-medium">Password</label>
           <input
             id="password"
             name="password"
             type="password"
             required
             autoComplete="current-password"
-            className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            className="mt-1.5 min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 text-base outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
-        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <button
           type="submit"
           disabled={pending}
-          className="mt-1 flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition active:scale-[0.98] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-1 flex min-h-[48px] items-center justify-center gap-2 rounded-[11px] bg-primary px-4 py-3 text-base font-semibold text-primary-foreground shadow-sm transition active:scale-[0.98] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pending && !activeRole ? (
             <>

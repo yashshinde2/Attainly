@@ -83,7 +83,7 @@ export function AdminStudentDirectoryClient({
 
   return (
     <div className="mt-6 flex flex-col gap-6">
-      <section className="rounded-2xl border border-border bg-card p-5">
+      <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-lg font-semibold">Student Directory</h1>

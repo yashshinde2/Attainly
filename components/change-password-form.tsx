@@ -46,7 +46,7 @@ export function ChangePasswordForm() {
             autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            className="w-full rounded-xl border border-input bg-background px-3.5 py-2.5 pr-10 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 pr-10 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
             placeholder="At least 8 characters"
           />
           <button
@@ -89,7 +89,7 @@ export function ChangePasswordForm() {
       </div>
 
       <div>
-        <label htmlFor="confirmPassword" className="text-sm font-medium text-foreground">
+        <label htmlFor="confirmPassword" className="text-[15px] font-medium text-foreground">
           Confirm new password
         </label>
         <input
@@ -100,7 +100,7 @@ export function ChangePasswordForm() {
           autoComplete="new-password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
-          className={`mt-2 w-full rounded-xl border bg-background px-3.5 py-2.5 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:ring-2 ${
+          className={`mt-2 min-h-[48px] w-full rounded-[11px] border bg-background px-3.5 py-2.5 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:ring-2 ${
             passwordsMismatch
               ? 'border-destructive focus-visible:ring-destructive'
               : 'border-input focus-visible:ring-ring'
@@ -108,11 +108,11 @@ export function ChangePasswordForm() {
           placeholder="Re-enter your new password"
         />
         {passwordsMismatch && (
-          <p className="mt-1.5 text-xs text-destructive">Passwords do not match.</p>
+          <p className="mt-1.5 text-sm text-destructive">Passwords do not match.</p>
         )}
         {passwordsMatch && (
-          <p className="mt-1.5 flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
-            <ShieldCheck size={13} /> Passwords match
+          <p className="mt-1.5 flex items-center gap-1 text-sm text-emerald-600 dark:text-emerald-400">
+            <ShieldCheck size={14} /> Passwords match
           </p>
         )}
       </div>
@@ -120,7 +120,7 @@ export function ChangePasswordForm() {
       <button
         type="submit"
         disabled={pending || !hasLength || passwordsMismatch || !confirmPassword}
-        className="mt-2 flex w-full items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+        className="mt-2 flex min-h-[48px] w-full items-center justify-center rounded-[11px] bg-primary px-4 py-3 text-base font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {pending ? 'Updating password…' : 'Update password & continue'}
       </button>

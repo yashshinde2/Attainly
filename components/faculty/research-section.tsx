@@ -67,7 +67,7 @@ export function FacultyResearchSection({
   return (
     <div className="mt-6 flex flex-col gap-6">
       {/* Canonical Research Publications (Journals, Conferences, Books, Book Chapters) */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Research Publications, Books &amp; Chapters"
           description="Canonical publications prevent institutional double-counting: entering an existing DOI links you as a co-author contributor."
@@ -262,7 +262,7 @@ export function FacultyResearchSection({
       </section>
 
       {/* Research Projects & Grants */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Research Projects &amp; Grants"
           description="Track funded research projects, agencies, sanctioned amounts, and PI/Co-PI roles."
@@ -372,7 +372,7 @@ export function FacultyResearchSection({
       </section>
 
       {/* Patents */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Patents &amp; Intellectual Property"
           description="Track filed, published, and granted faculty patents."

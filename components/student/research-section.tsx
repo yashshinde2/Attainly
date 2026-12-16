@@ -51,7 +51,7 @@ export function StudentResearchSection({
         <StudentSectionHeader
           title="Research Publications"
           description="Submit journal and conference publications with DOI, venue, and supporting manuscripts."
-          badge={`${papers.length} Papers`}
+          badge={`${papers.length} ${papers.length === 1 ? 'Paper' : 'Papers'}`}
         />
 
         <form action={paperAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-2">

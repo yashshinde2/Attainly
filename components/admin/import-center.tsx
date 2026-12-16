@@ -257,7 +257,7 @@ export function ImportCenter({
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Import Type & Configuration */}
-        <section className="space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
+        <section className="space-y-5 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-5">
           <div>
             <label htmlFor="importTypeSelect" className="text-sm font-semibold text-foreground">
               1. Select Import Dataset
@@ -413,7 +413,7 @@ export function ImportCenter({
         </section>
 
         {/* Right: Mapping, Dry-Run Preview & Execution */}
-        <section className="space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-7">
+        <section className="space-y-5 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm lg:col-span-7">
           {!staged && !activeJob && (
             <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-xl border border-dashed border-border p-8 text-center">
               <FileSpreadsheet size={36} className="text-muted-foreground/60" />
@@ -656,7 +656,7 @@ export function ImportCenter({
       </div>
 
       {/* Recent Import Jobs */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+      <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] shadow-sm">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-foreground">Import History & Audit Log</h2>

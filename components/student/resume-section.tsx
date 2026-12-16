@@ -290,7 +290,7 @@ export function StudentResumeSection({
               [
                 ['showEmail', 'Email'],
                 ['showPhone', 'Phone'],
-                ['showLocation', 'City / Location'],
+                ['showLocation', 'Full Residential Address'],
                 ['showEnrollmentNumber', 'Enrollment No.'],
                 ['showLinks', 'Profile Links'],
                 ['showPhoto', 'Photo (Modern)'],

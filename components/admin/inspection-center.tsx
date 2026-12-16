@@ -171,7 +171,7 @@ export function InspectionCenterClient({
 
       {tab === 'collections' && (
         <div className="space-y-6">
-          <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] space-y-4">
             <h2 className="text-base font-semibold">Create Inspection Evidence Collection</h2>
             <p className="text-xs text-muted-foreground">
               Select reports, academic years, departments, and supporting evidence to export as a structured ZIP package with manifest.
@@ -252,7 +252,7 @@ export function InspectionCenterClient({
             </form>
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 space-y-3">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] space-y-3">
             <h2 className="text-base font-semibold">Configured Collections</h2>
             {delState.message && <p className="text-xs text-primary">{delState.message}</p>}
             {collections.length === 0 ? (
@@ -303,7 +303,7 @@ export function InspectionCenterClient({
             )}
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-5 space-y-3">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold">Export Jobs &amp; Download History</h2>
               {hasActiveJobs && (
@@ -387,7 +387,7 @@ export function InspectionCenterClient({
 
       {tab === 'requests' && (
         <div className="space-y-6">
-          <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] space-y-4">
             <h2 className="text-base font-semibold">Send Data Collection Request</h2>
             <form action={reqAction} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-3">
@@ -461,7 +461,7 @@ export function InspectionCenterClient({
             ))}
           </div>
 
-          <section className="rounded-2xl border border-border bg-card p-5 space-y-3">
+          <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] space-y-3">
             <h2 className="text-base font-semibold">Assigned Requests Tracking</h2>
             {remState.message && <p className="text-xs text-primary">{remState.message}</p>}
             {revState.message && <p className="text-xs text-primary">{revState.message}</p>}

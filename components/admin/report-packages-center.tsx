@@ -164,7 +164,7 @@ export function ReportPackagesCenter({
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Package Catalog */}
         <div className="space-y-4 lg:col-span-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-sm">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-500">
               Available Packages ({REPORT_PACKAGE_KEYS.length})
             </h2>
@@ -211,7 +211,7 @@ export function ReportPackagesCenter({
 
         {/* Right: Configuration & Preview */}
         <div className="space-y-6 lg:col-span-8">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-6 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
                 <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">

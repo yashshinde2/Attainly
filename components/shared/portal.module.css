@@ -1,0 +1,150 @@
+/* Shared Attainly Portal Layout & Form System (Student, Faculty, Admin/Coordinator). */
+.workspace {
+  --surface: #ffffff;
+  --canvas: #f5f6f9;
+  --ink: #172035;
+  --subtle: #5d687d;
+  --stroke: #dfe4ed;
+  --focus: #394edb;
+  --accent: #ff5b33;
+  --pale: #eef1ff;
+  color: var(--ink);
+  background: var(--canvas);
+  font-size: 1rem;
+  line-height: 1.5;
+  min-height: 100dvh;
+  overflow-x: clip;
+}
+
+:global(.dark) .workspace {
+  --surface: #1c2334;
+  --canvas: #101421;
+  --ink: #f3f5ff;
+  --subtle: #bac3d7;
+  --stroke: #323d54;
+  --focus: #a8baff;
+  --pale: #293458;
+}
+
+.content {
+  width: min(1176px, 92%);
+  margin-inline: auto;
+  min-width: 0;
+  padding-block: 30px 56px;
+}
+
+.contentWide {
+  width: min(1360px, 94%);
+  margin-inline: auto;
+  min-width: 0;
+  padding-block: 28px 56px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.68fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.panel {
+  min-width: 0;
+  border-radius: 20px;
+  padding: clamp(16px, 2vw, 25px);
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  box-shadow: 0 3px 6px rgba(19, 34, 73, 0.03);
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.heading h2 {
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+
+.fields {
+  display: grid;
+  gap: 18px 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+}
+
+.field {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+.full {
+  grid-column: 1 / -1;
+}
+
+.label {
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.control {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  font-size: 1rem;
+  line-height: 1.5;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--stroke);
+}
+
+.control:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.control[aria-invalid='true'] {
+  border-color: var(--destructive, #cf3434);
+}
+
+.control:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+textarea.control {
+  min-height: 112px;
+  resize: vertical;
+}
+
+@media (max-width: 870px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .content,
+  .contentWide {
+    padding-block: 20px calc(86px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 600px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

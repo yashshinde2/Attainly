@@ -42,7 +42,7 @@ export function FacultyExperienceTeachingSection({
   return (
     <div className="mt-6 flex flex-col gap-6">
       {/* Teaching Workload */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Teaching Workload"
           description="Record subjects taught, academic year, semester, weekly contact hours, and student count."
@@ -131,7 +131,7 @@ export function FacultyExperienceTeachingSection({
       </section>
 
       {/* Teaching & Industry Experience */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Teaching & Industry Experience"
           description="Maintain prior academic appointments and industry experience."

@@ -1,9 +1,9 @@
 import Link from 'next/link'
 import { getServerSession } from 'next-auth/next'
-import { Layers3 } from 'lucide-react'
 import { LoginForm } from '@/components/login-form'
 import { InstallPrompt } from '@/components/install-prompt'
 import { SessionSwitchPrompt } from '@/components/session-switch-prompt'
+import { AttainlyLogo } from '@/components/shared/attainly-logo'
 import { authOptions } from '@/lib/auth'
 
 const portalByRole: Record<string, string> = {
@@ -24,14 +24,11 @@ export default async function LoginPage({
   const hasActiveSession = Boolean(session?.user?.id && session?.user?.roleKey)
 
   return (
-    <main className="grid min-h-screen place-items-center bg-background px-5 py-12">
-      <div className="w-full max-w-md rounded-[1.75rem] border border-border bg-card p-7 shadow-sm sm:p-9">
+    <main className="grid min-h-screen place-items-center bg-[var(--canvas)] px-5 py-12 text-[var(--ink)]">
+      <div className="w-full max-w-md rounded-[22px] border border-[var(--stroke)] bg-[var(--surface)] p-7 shadow-sm sm:p-9">
         <div className="flex items-center justify-between gap-3">
-          <Link href="/" className="inline-flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <Layers3 aria-hidden="true" size={19} />
-            </span>
-            <span className="text-xl font-semibold tracking-tight">attainly</span>
+          <Link href="/" className="inline-flex items-center">
+            <AttainlyLogo size="md" showWordmark />
           </Link>
           <InstallPrompt />
         </div>

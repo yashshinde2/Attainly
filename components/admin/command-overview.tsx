@@ -66,14 +66,14 @@ export function AdminCommandOverviewClient({
             <Link
               href="/admin/verifications"
               prefetch={false}
-              className="rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
+              className="inline-flex min-h-[46px] items-center rounded-xl bg-primary px-4 text-[15px] font-semibold text-primary-foreground transition hover:bg-[#394edb] hover:text-white"
             >
               Verification Center ({overview.pendingVerificationsCount})
             </Link>
             <Link
               href="/admin/reports"
               prefetch={false}
-              className="rounded-lg border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
+              className="inline-flex min-h-[46px] items-center rounded-xl border border-border bg-card px-4 text-[15px] font-semibold text-foreground transition hover:bg-muted"
             >
               Report Studio &rarr;
             </Link>
@@ -82,17 +82,17 @@ export function AdminCommandOverviewClient({
       />
 
       {/* Command Filters */}
-      <section className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-[var(--shadow-card)]">
+      <section className="flex flex-wrap items-end justify-between gap-4 rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)]">
         <div className="flex w-full min-w-0 flex-wrap gap-4 sm:w-auto">
           <div className="w-full min-w-0 sm:w-auto">
-            <label htmlFor="cmd-dept" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <label htmlFor="cmd-dept" className="block text-[15px] font-semibold text-foreground">
               Department Scope
             </label>
             <select
               id="cmd-dept"
               value={selectedDepartmentId ?? ''}
               onChange={(e) => applyFilter(e.target.value, selectedAcademicYear ?? '')}
-              className="mt-1 block w-full min-w-0 max-w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 sm:w-auto"
+              className="mt-1.5 block min-h-[46px] w-full min-w-0 max-w-full rounded-[11px] border border-input bg-background px-3.5 text-base outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 sm:w-auto"
             >
               <option value="">All Departments</option>
               {departments.map((d) => (

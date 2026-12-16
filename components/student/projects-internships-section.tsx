@@ -50,7 +50,7 @@ export function StudentProjectsInternshipsSection({
         <StudentSectionHeader
           title="Academic & Personal Projects"
           description="Document team members, faculty guides, technologies used, outcomes, and supporting evidence."
-          badge={`${projects.length} Projects`}
+          badge={`${projects.length} ${projects.length === 1 ? 'Project' : 'Projects'}`}
         />
 
         <form action={projAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">

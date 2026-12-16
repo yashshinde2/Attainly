@@ -41,6 +41,16 @@ export function StudentOverviewDashboard({
   const nextRequirement = mandatory?.items.find((item) => !item.complete && item.href)
   const optional = completeness.optional
   const actionNotifications = notifications.filter((n) => n.severity === 'action_required')
+  const infoNotifications = notifications.filter((n) => n.severity !== 'action_required')
+  const attentionCount = actionNotifications.length + (nextRequirement ? 1 : 0)
+
+  const getActionLabel = (n: { title: string; href: string }) => {
+    const t = n.title.toLowerCase()
+    if (t.includes('change') || t.includes('reject') || t.includes('correct') || t.includes('revise')) return 'Correct record'
+    if (t.includes('request')) return 'Complete request'
+    if (t.includes('evidence') || t.includes('expir') || t.includes('certificate')) return 'Add evidence'
+    return 'View details'
+  }
   const firstName = studentName.trim().split(/\s+/)[0] || studentName
 
   const subtitleParts = [
@@ -115,9 +125,9 @@ export function StudentOverviewDashboard({
             <div className={`${styles.heading} pb-3`}>
               <div className="flex items-center gap-2.5">
                 <h2>Needs attention</h2>
-                {(actionNotifications.length > 0 || nextRequirement) && (
+                {attentionCount > 0 && (
                   <span className="rounded-lg bg-[var(--canvas)] px-2.5 py-0.5 text-sm font-semibold text-[var(--ink)]">
-                    {actionNotifications.length + (nextRequirement ? 1 : 0)}
+                    {attentionCount}
                   </span>
                 )}
               </div>
@@ -147,26 +157,16 @@ export function StudentOverviewDashboard({
                     prefetch={false}
                     className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] hover:border-[var(--focus)] hover:text-[var(--focus)]"
                   >
-                    Complete
+                    Complete request
                   </Link>
                 </div>
               )}
 
-              {notifications.slice(0, 4).map((n) => (
+              {actionNotifications.map((n) => (
                 <div key={n.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
                   <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                    <span
-                      className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${
-                        n.severity === 'action_required'
-                          ? 'bg-[#fff0e5] text-[#c34917] dark:bg-[#382315] dark:text-[#ff9c73]'
-                          : 'bg-[#e9edff] text-[#4252d0] dark:bg-[#222a4d] dark:text-[#a8baff]'
-                      }`}
-                    >
-                      {n.severity === 'action_required' ? (
-                        <AlertCircle size={20} aria-hidden="true" />
-                      ) : (
-                        <Bell size={20} aria-hidden="true" />
-                      )}
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#fff0e5] text-[#c34917] dark:bg-[#382315] dark:text-[#ff9c73]">
+                      <AlertCircle size={20} aria-hidden="true" />
                     </span>
                     <div className="min-w-0">
                       <p className="text-base font-semibold text-[var(--ink)]">{n.title}</p>
@@ -178,15 +178,15 @@ export function StudentOverviewDashboard({
                     prefetch={false}
                     className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] hover:border-[var(--focus)] hover:text-[var(--focus)]"
                   >
-                    Review
+                    {getActionLabel(n)}
                   </Link>
                 </div>
               ))}
 
-              {!nextRequirement && notifications.length === 0 && (
+              {attentionCount === 0 && (
                 <div className="flex items-center gap-2.5 py-5 text-[15px] text-[var(--subtle)]">
                   <CheckCircle2 size={18} className="text-[#118565]" aria-hidden="true" />
-                  <span>You are all caught up. No pending actions.</span>
+                  <span>You are all caught up. No actions required.</span>
                 </div>
               )}
             </div>
@@ -302,6 +302,40 @@ export function StudentOverviewDashboard({
               </div>
             )}
           </section>
+
+          {infoNotifications.length > 0 && (
+            <section className={styles.panel} aria-label="Recent updates">
+              <div className={`${styles.heading} pb-3`}>
+                <h2>Recent updates</h2>
+                <Link
+                  href="/student/notifications"
+                  prefetch={false}
+                  className="inline-flex min-h-[44px] items-center text-[15px] font-semibold text-[var(--focus)] hover:underline"
+                >
+                  View all
+                </Link>
+              </div>
+              <div className="divide-y divide-[var(--stroke)] border-t border-[var(--stroke)]">
+                {infoNotifications.slice(0, 3).map((n) => (
+                  <Link
+                    key={n.id}
+                    href={n.href}
+                    prefetch={false}
+                    className="flex items-center justify-between gap-3 py-3.5 hover:text-[var(--focus)]"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Bell size={17} className="shrink-0 text-[var(--focus)]" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="truncate text-[15px] font-semibold text-[var(--ink)]">{n.title}</p>
+                        <p className="truncate text-sm text-[var(--subtle)]">{n.message}</p>
+                      </div>
+                    </div>
+                    <ChevronRight size={16} className="shrink-0 text-[var(--subtle)]" aria-hidden="true" />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         {/* Right Column: Academic Progress + Portfolio & Campus */}
