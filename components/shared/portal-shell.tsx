@@ -117,6 +117,8 @@ export function PortalShell({
   const meta = PORTAL_META[portal]
 
   const [openMenu, setOpenMenu] = useState<string | null>(null)
+  const [isMobileViewport, setIsMobileViewport] = useState(false)
+  const headerRef = useRef<HTMLElement>(null)
   const [globalSearch, setGlobalSearch] = useState('')
   const [searchResults, setSearchResults] = useState<
     Array<{ id: string; category: string; title: string; subtitle: string; href: string }>
@@ -298,7 +300,32 @@ export function PortalShell({
             ]
           : topItems.find((t) => t.id === openMenu)?.menuItems ?? []
 
-  const isMobileSheetOpen = Boolean(openMenu && !['search', 'profile'].includes(openMenu) && activeSheetItems.length > 0)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 870px)')
+    const sync = () => setIsMobileViewport(mq.matches)
+    sync()
+    const onBreakpointChange = () => {
+      setIsMobileViewport(mq.matches)
+      setOpenMenu(null)
+    }
+    mq.addEventListener('change', onBreakpointChange)
+    return () => mq.removeEventListener('change', onBreakpointChange)
+  }, [])
+
+  useEffect(() => {
+    if (!openMenu || isMobileViewport) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [openMenu, isMobileViewport])
+
+  const isMobileSheetOpen = Boolean(
+    isMobileViewport && openMenu && !['search', 'profile'].includes(openMenu) && activeSheetItems.length > 0,
+  )
 
   useEffect(() => {
     if (openMenu && !prevMenuRef.current) {
@@ -358,7 +385,7 @@ export function PortalShell({
         </div>
       )}
 
-      <header className="sticky top-0 z-40 border-b border-[var(--stroke)] bg-[var(--surface)]">
+      <header ref={headerRef} className="sticky top-0 z-40 border-b border-[var(--stroke)] bg-[var(--surface)]">
         <div className="mx-auto flex h-[64px] w-[min(1360px,94%)] items-center gap-2 min-[871px]:h-[76px] min-[871px]:gap-6">
           <Link
             href={`/${portal}`}

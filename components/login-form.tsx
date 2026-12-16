@@ -2,7 +2,7 @@
 
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { resolvePostLoginDestination } from '@/lib/auth-redirect'
 
 const AUTH_TIMEOUT_MS = 20_000
@@ -16,6 +16,7 @@ export function LoginForm() {
   const abortRef = useRef<AbortController | null>(null)
   const navTimerRef = useRef<number | null>(null)
   const [pending, setPending] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
   const [activeRole, setActiveRole] = useState<'admin' | 'faculty' | 'student' | null>(null)
   const [error, setError] = useState('')
 
@@ -193,7 +194,7 @@ export function LoginForm() {
     <div className="flex flex-col gap-6">
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div>
-          <label htmlFor="email" className="text-sm font-medium">Email</label>
+          <label htmlFor="email" className="text-[15px] font-medium">Email</label>
           <input
             id="email"
             name="email"
@@ -205,14 +206,24 @@ export function LoginForm() {
         </div>
         <div>
           <label htmlFor="password" className="text-[15px] font-medium">Password</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            required
-            autoComplete="current-password"
-            className="mt-1.5 min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 text-base outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
-          />
+          <div className="relative mt-1.5">
+            <input
+              id="password"
+              name="password"
+              type={showPassword ? 'text' : 'password'}
+              required
+              autoComplete="current-password"
+              className="min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 pr-12 text-base outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-1.5 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <button

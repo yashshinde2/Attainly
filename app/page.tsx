@@ -123,11 +123,11 @@ export default function Home() {
                 </div>
                 <div className="rounded-xl bg-white/10 p-3">
                   <p className="text-xs text-white/80">Faculty</p>
-                  <p className="mt-0.5 text-sm font-semibold">Teaching &amp; DOI</p>
+                  <p className="mt-0.5 text-sm font-semibold">Teaching &amp; Research</p>
                 </div>
                 <div className="rounded-xl bg-white/10 p-3">
                   <p className="text-xs text-white/80">Reports</p>
-                  <p className="mt-0.5 text-sm font-semibold">NAAC / NBA</p>
+                  <p className="mt-0.5 text-sm font-semibold">Accreditation</p>
                 </div>
               </div>
             </div>
@@ -150,9 +150,9 @@ export default function Home() {
               <div className="flex items-center justify-between rounded-xl border border-border px-3.5 py-2.5 text-sm">
                 <span className="inline-flex items-center gap-2 font-medium text-foreground">
                   <ShieldCheck size={16} className="text-[#a93b14] dark:text-[#ff9c73]" aria-hidden="true" />
-                  Role-based institutional isolation
+                  Role-based institutional access
                 </span>
-                <span className="text-xs font-semibold text-muted-foreground">RBAC</span>
+                <span className="text-xs font-semibold text-muted-foreground">Scoped</span>
               </div>
             </div>
           </div>

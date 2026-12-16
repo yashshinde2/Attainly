@@ -46,16 +46,16 @@ export function FacultyExperienceTeachingSection({
         <StudentSectionHeader
           title="Teaching Workload"
           description="Record subjects taught, academic year, semester, weekly contact hours, and student count."
-          badge={`${teachingLoads.length} Courses`}
+          badge={`${teachingLoads.length} ${teachingLoads.length === 1 ? 'Teaching Assignment' : 'Teaching Assignments'}`}
         />
 
         <form action={loadAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
           <div>
-            <label htmlFor="tl-year" className={studentLabelClass}>Academic Year</label>
+            <label htmlFor="tl-year" className={studentLabelClass}>Academic Year *</label>
             <input id="tl-year" name="academicYear" required className={studentFieldClass} placeholder="2025-26" />
           </div>
           <div>
-            <label htmlFor="tl-sem" className={studentLabelClass}>Semester</label>
+            <label htmlFor="tl-sem" className={studentLabelClass}>Semester *</label>
             <input id="tl-sem" name="semester" type="number" min={1} max={12} required className={studentFieldClass} placeholder="5" />
           </div>
           <div>
@@ -67,11 +67,11 @@ export function FacultyExperienceTeachingSection({
             <input id="tl-div" name="divisionCode" className={studentFieldClass} placeholder="A" maxLength={20} />
           </div>
           <div>
-            <label htmlFor="tl-subj" className={studentLabelClass}>Subject Name</label>
+            <label htmlFor="tl-subj" className={studentLabelClass}>Subject Name *</label>
             <input id="tl-subj" name="subjectName" required className={studentFieldClass} placeholder="Operating Systems" />
           </div>
           <div>
-            <label htmlFor="tl-hours" className={studentLabelClass}>Hours / Week</label>
+            <label htmlFor="tl-hours" className={studentLabelClass}>Hours / Week *</label>
             <input id="tl-hours" name="hoursPerWeek" type="number" min={1} max={60} required className={studentFieldClass} placeholder="4" />
           </div>
           <div>
@@ -79,8 +79,8 @@ export function FacultyExperienceTeachingSection({
             <input id="tl-students" name="studentCount" type="number" min={0} className={studentFieldClass} placeholder="64" />
           </div>
           <div className="sm:col-span-3 flex items-center gap-3">
-            <button type="submit" disabled={loadAddPending} className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60">
-              <Plus size={14} /> {loadAddPending ? 'Saving…' : 'Add Teaching Load'}
+            <button type="submit" disabled={loadAddPending} className="inline-flex min-h-[46px] items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-[15px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60">
+              <Plus size={16} /> {loadAddPending ? 'Saving…' : 'Add Teaching Assignment'}
             </button>
             <ActionMessage state={loadAddState} />
             <ActionMessage state={loadDelState} />
@@ -90,7 +90,8 @@ export function FacultyExperienceTeachingSection({
         <div className="divide-y divide-border">
           {teachingLoads.map((tl) =>
             editingLoadId === tl.id ? (
-              <form key={tl.id} action={loadEditAction} className="grid gap-3 py-4 sm:grid-cols-3">
+              <form key={tl.id} action={loadEditAction} className="my-2 grid gap-3 rounded-xl border border-[var(--focus)]/40 bg-muted/20 p-4 sm:grid-cols-3">
+                <p className="sm:col-span-3 text-sm font-semibold text-foreground">Editing teaching assignment</p>
                 <input type="hidden" name="id" value={tl.id} />
                 <div>
                   <label htmlFor={`edit-tl-year-${tl.id}`} className={studentLabelClass}>Academic Year *</label>
@@ -117,8 +118,8 @@ export function FacultyExperienceTeachingSection({
                   <input id={`edit-tl-hours-${tl.id}`} name="hoursPerWeek" type="number" min={1} max={40} defaultValue={tl.hoursPerWeek} required className={studentFieldClass} />
                 </div>
                 <div>
-                  <label htmlFor={`edit-tl-students-${tl.id}`} className={studentLabelClass}>Students</label>
-                  <input id={`edit-tl-students-${tl.id}`} name="studentCount" type="number" min={0} defaultValue={tl.studentCount ?? ''} placeholder="Students" className={studentFieldClass} />
+                  <label htmlFor={`edit-tl-students-${tl.id}`} className={studentLabelClass}>Student Count</label>
+                  <input id={`edit-tl-students-${tl.id}`} name="studentCount" type="number" min={0} defaultValue={tl.studentCount ?? ''} placeholder="64" className={studentFieldClass} />
                 </div>
                 <div className="sm:col-span-3 flex gap-2">
                   <button type="submit" disabled={loadEditPending} className="min-h-[44px] rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Save</button>

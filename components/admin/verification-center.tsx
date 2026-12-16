@@ -139,8 +139,9 @@ function VerificationRow({
             <input type="hidden" name="itemType" value={item.itemType} />
             <select
               name="assignedToUserId"
+              aria-label={`Assign reviewer for ${item.title}`}
               defaultValue={item.assignedToUserId ?? ''}
-              className="rounded-lg border border-input bg-background px-2 py-1 text-xs outline-none"
+              className="min-h-[44px] rounded-[10px] border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="">Assign reviewer…</option>
               {reviewers.map((r) => (
@@ -150,7 +151,7 @@ function VerificationRow({
             <button
               type="submit"
               disabled={assignPending}
-              className="min-h-[40px] rounded-[10px] border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              className="min-h-[44px] rounded-[10px] border border-border px-3.5 py-2 text-sm font-medium hover:bg-muted"
             >
               Assign
             </button>
@@ -222,21 +223,30 @@ export function AdminVerificationCenterClient({
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkFeedback, setBulkFeedback] = useState<string | null>(null)
 
-  const filterKey = `${page}|${filters.itemType ?? ''}|${filters.departmentId ?? ''}|${filters.overdueOnly ?? ''}|${filters.assignedToMe ?? ''}`
+  const filterKey = `${page}|${filters.itemType ?? ''}|${filters.departmentId ?? ''}|${filters.academicYear ?? ''}|${filters.overdueOnly ?? ''}|${filters.assignedToMe ?? ''}`
   useEffect(() => {
     setSelectedKeys([])
   }, [filterKey])
 
+  useEffect(() => {
+    const validKeys = new Set(items.map((i) => `${i.itemType}::${i.id}`))
+    setSelectedKeys((prev) => {
+      const next = prev.filter((k) => validKeys.has(k))
+      return next.length === prev.length ? prev : next
+    })
+  }, [items])
+
   const keyOf = (i: VerificationCenterItem) => `${i.itemType}::${i.id}`
   const selectedItems = items.filter((i) => selectedKeys.includes(keyOf(i)))
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
-  const rangeStart = totalCount === 0 ? 0 : (page - 1) * pageSize + 1
-  const rangeEnd = totalCount === 0 ? 0 : (page - 1) * pageSize + items.length
+  const rangeStart = totalCount === 0 || items.length === 0 ? 0 : (page - 1) * pageSize + 1
+  const rangeEnd = totalCount === 0 || items.length === 0 ? 0 : (page - 1) * pageSize + items.length
 
   const buildPageHref = (targetPage: number) => {
     const sp = new URLSearchParams()
     if (filters.itemType) sp.set('itemType', filters.itemType)
     if (filters.departmentId) sp.set('departmentId', filters.departmentId)
+    if (filters.academicYear) sp.set('academicYear', filters.academicYear)
     if (filters.overdueOnly) sp.set('overdueOnly', filters.overdueOnly)
     if (filters.assignedToMe) sp.set('assignedToMe', filters.assignedToMe)
     if (targetPage > 1) sp.set('page', String(targetPage))
@@ -302,7 +312,9 @@ export function AdminVerificationCenterClient({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Auto-assign failed.')
-      setBulkFeedback(`Applied assignment rules to ${json.assignedCount} unassigned item(s).`)
+      setBulkFeedback(
+        `Applied assignment rules to ${json.assignedCount} unassigned item(s) across your authorized pending queue.`,
+      )
       router.refresh()
     } catch (err) {
       setBulkFeedback(err instanceof Error ? err.message : 'Auto-assign failed.')
@@ -336,11 +348,12 @@ export function AdminVerificationCenterClient({
 
         {items.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-xs">
-            <label className="inline-flex items-center gap-2 font-semibold">
+            <label className="inline-flex min-h-[44px] items-center gap-2.5 text-sm font-semibold">
               <input
                 type="checkbox"
                 checked={items.length > 0 && selectedKeys.length === items.length}
                 onChange={(e) => setSelectedKeys(e.target.checked ? items.map(keyOf) : [])}
+                className="size-4 accent-indigo-600"
               />
               <span>Select this page ({selectedKeys.length} selected)</span>
             </label>
@@ -380,6 +393,7 @@ export function AdminVerificationCenterClient({
 
         <form action="/admin/verifications" method="GET" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/20 p-3.5 text-sm">
           {filters.departmentId && <input type="hidden" name="departmentId" value={filters.departmentId} />}
+          {filters.academicYear && <input type="hidden" name="academicYear" value={filters.academicYear} />}
           <select
             name="itemType"
             aria-label="Filter by record type"

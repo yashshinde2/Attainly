@@ -24,7 +24,7 @@ import {
 } from '@/components/shared/smart-evidence-uploader'
 
 export const studentFieldClass =
-  'mt-1.5 box-border min-h-12 w-full rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-3 py-2.5 text-base leading-normal text-[var(--ink)] outline-none transition placeholder:text-[var(--subtle)] focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25 disabled:cursor-not-allowed disabled:opacity-70'
+  'mt-1.5 box-border min-h-12 w-full rounded-[11px] border border-[var(--input)] bg-[var(--surface)] px-3 py-2.5 text-base leading-normal text-[var(--ink)] outline-none transition placeholder:text-[var(--subtle)] focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25 disabled:cursor-not-allowed disabled:opacity-70'
 
 export const studentLabelClass =
   'block text-[15px] font-semibold leading-snug text-[var(--ink)]'

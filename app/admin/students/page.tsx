@@ -28,6 +28,7 @@ export default async function AdminStudentsPage({
       semester: parseBoundedIntParam(params.semester, 1, 12),
       academicStatus: parseStringParam(params.academicStatus),
       placementStatus: parseStringParam(params.placementStatus),
+      academicYear: parseStringParam(params.academicYear),
       completenessBand: parseStringParam(params.completenessBand),
       page,
       pageSize: 15,

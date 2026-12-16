@@ -110,6 +110,7 @@ export function AdminStudentDirectoryClient({
         </div>
 
         <form action="/admin/students" method="GET" className="rounded-[20px] border border-[var(--stroke)] bg-[var(--canvas)]/60 p-4 sm:p-5">
+          {filters.academicYear && <input type="hidden" name="academicYear" value={filters.academicYear} />}
           <div className="grid gap-3 md:grid-cols-[1.4fr_1fr_auto] md:items-end">
             <div className="min-w-0">
               <label htmlFor="stu-q" className="block text-[15px] font-medium text-foreground">
@@ -207,7 +208,8 @@ export function AdminStudentDirectoryClient({
               <label htmlFor="stu-place-status" className="block text-[15px] font-medium text-foreground">Placement Status</label>
               <select id="stu-place-status" name="placementStatus" defaultValue={filters.placementStatus ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
                 <option value="">All Placement Statuses</option>
-                <option value="PLACED">Placed</option>
+                <option value="GRADUATE_PLACED">Graduate Outcome: Placed</option>
+                <option value="PLACED">Placed (Outcome or Accepted Offer)</option>
                 <option value="HAS_OFFERS">Has Offers</option>
                 <option value="NO_OFFERS">No Offers Yet</option>
               </select>

@@ -54,13 +54,18 @@ export function AdminCommandOverviewClient({
     router.push(qs ? `/admin?${qs}` : '/admin')
   }
 
-  const verifHref = selectedDepartmentId
-    ? `/admin/verifications?departmentId=${encodeURIComponent(selectedDepartmentId)}`
-    : '/admin/verifications'
+  const scopeParams = new URLSearchParams()
+  if (selectedDepartmentId) scopeParams.set('departmentId', selectedDepartmentId)
+  if (selectedAcademicYear) scopeParams.set('academicYear', selectedAcademicYear)
+  const scopeQs = scopeParams.toString()
+
+  const verifHref = scopeQs ? `/admin/verifications?${scopeQs}` : '/admin/verifications'
   const deptQuery = selectedDepartmentId ? `departmentId=${encodeURIComponent(selectedDepartmentId)}` : ''
   const studentsHref = deptQuery ? `/admin/students?${deptQuery}` : '/admin/students'
   const facultyHref = deptQuery ? `/admin/faculty?${deptQuery}` : '/admin/faculty'
-  const placedHref = deptQuery ? `/admin/students?placementStatus=PLACED&${deptQuery}` : '/admin/students?placementStatus=PLACED'
+  const placedParams = new URLSearchParams(scopeParams)
+  placedParams.set('placementStatus', 'GRADUATE_PLACED')
+  const placedHref = `/admin/students?${placedParams.toString()}`
 
   return (
     <div className="space-y-6">

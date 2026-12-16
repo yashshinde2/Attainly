@@ -1,6 +1,7 @@
 import 'server-only'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
+import { ClientError, sanitizeActionError } from '../api-error'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { z } from 'zod'
@@ -641,8 +642,10 @@ export async function listVerificationCenterQueuePaged(input: {
   status?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
   itemType?: string
   departmentId?: string
+  academicYear?: string
   overdueOnly?: boolean
   assignedToMe?: boolean
+  unassignedOnly?: boolean
   limit?: number
   offset?: number
 }): Promise<VerificationCenterPageResult> {
@@ -659,8 +662,10 @@ export async function listVerificationCenterQueue(input: {
   status?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
   itemType?: string
   departmentId?: string
+  academicYear?: string
   overdueOnly?: boolean
   assignedToMe?: boolean
+  unassignedOnly?: boolean
   limit?: number
   offset?: number
 }): Promise<VerificationCenterItem[]> {
@@ -673,8 +678,10 @@ async function listVerificationCenterQueueInternal(input: {
   status?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
   itemType?: string
   departmentId?: string
+  academicYear?: string
   overdueOnly?: boolean
   assignedToMe?: boolean
+  unassignedOnly?: boolean
   limit?: number
   offset?: number
 }): Promise<{ rows: VerificationCenterItem[]; totalCount: number }> {
@@ -686,11 +693,23 @@ async function listVerificationCenterQueueInternal(input: {
   const effectiveDepts = input.departmentId ? [input.departmentId] : allowedDepts
   if (effectiveDepts && effectiveDepts.length === 0) return { rows: [], totalCount: 0 }
 
+  let ayDateCond = Prisma.empty
+  if (input.academicYear) {
+    const ay = await prisma.academicYear.findUnique({
+      where: { institutionId_label: { institutionId, label: input.academicYear } },
+      select: { startDate: true, endDate: true },
+    })
+    if (ay) {
+      ayDateCond = Prisma.sql`AND t."createdAt" >= ${ay.startDate} AND t."createdAt" <= ${ay.endDate}`
+    }
+  }
+
   const statusFilter = input.status ?? 'PENDING'
-  const statusCond =
+  const statusBaseCond =
     statusFilter === 'ALL'
       ? Prisma.empty
       : Prisma.sql`AND t."verificationStatus" = ${statusFilter}`
+  const statusCond = Prisma.sql`${statusBaseCond} ${ayDateCond}`
 
   const cutoff7 = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
   const overdueCond = input.overdueOnly ? Prisma.sql`AND t."createdAt" < ${cutoff7}` : Prisma.empty
@@ -967,7 +986,9 @@ async function listVerificationCenterQueueInternal(input: {
   const unionSql = Prisma.join(selectedBranches.map((b) => b.sql), ' UNION ALL ')
   const assignedCond = input.assignedToMe
     ? Prisma.sql`WHERE va."assignedToUserId" = ${input.principal.userId}`
-    : Prisma.empty
+    : input.unassignedOnly
+      ? Prisma.sql`WHERE va."assignedToUserId" IS NULL`
+      : Prisma.empty
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 500)
   const offset = Math.max(input.offset ?? 0, 0)
 
@@ -1203,13 +1224,13 @@ export async function bulkDecideVerifications(input: {
 }) {
   requirePermission(input.principal, 'record:verify')
   if (input.items.length === 0 || input.items.length > 50) {
-    throw Object.assign(new Error('Select between 1 and 50 items for bulk review.'), { statusCode: 400 })
+    throw new ClientError('Choose between 1 and 50 records for bulk review.', 400)
   }
   if (input.decision !== 'VERIFIED' && input.decision !== 'REJECTED') {
-    throw Object.assign(new Error('Invalid verification decision.'), { statusCode: 400 })
+    throw new ClientError('Invalid verification decision.', 400)
   }
   if (input.decision === 'REJECTED' && !input.rejectionReason?.trim()) {
-    throw Object.assign(new Error('A correction/rejection reason is required for bulk rejection.'), { statusCode: 400 })
+    throw new ClientError('A correction or rejection reason is required for bulk rejection.', 400)
   }
 
   let succeededCount = 0
@@ -1232,11 +1253,18 @@ export async function bulkDecideVerifications(input: {
       results.push({ itemType: item.itemType, itemId: item.itemId, status: 'SUCCEEDED' })
     } catch (err) {
       failedCount += 1
+      if (!(err instanceof ClientError) && !(err instanceof AuthorizationError)) {
+        console.error('[bulkDecideVerifications] item decision error', {
+          itemType: item.itemType,
+          itemId: item.itemId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
       results.push({
         itemType: item.itemType,
         itemId: item.itemId,
         status: 'FAILED',
-        error: err instanceof Error ? err.message : 'Decision failed.',
+        error: sanitizeActionError(err, 'Unable to process this record. Refresh and try again.'),
       })
     }
   }
@@ -1247,38 +1275,63 @@ export async function bulkDecideVerifications(input: {
 export async function applyReviewerAssignmentRules(principal: AuthenticatedPrincipal) {
   requirePermission(principal, 'record:verify')
   const { institutionId } = principal
-  const [rules, queueItems] = await Promise.all([
-    prisma.reviewerAssignmentRule.findMany({
-      where: { institutionId, isActive: true },
-      orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-    }),
-    listVerificationCenterQueue({ principal, limit: 100, offset: 0 }),
-  ])
+  const rules = await prisma.reviewerAssignmentRule.findMany({
+    where: { institutionId, isActive: true },
+    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+  })
 
-  if (rules.length === 0) return { assignedCount: 0 }
+  if (rules.length === 0) return { assignedCount: 0, scope: 'authorized_queue' as const }
 
   let assignedCount = 0
-  for (const item of queueItems) {
-    if (item.assignedToUserId) continue
-    const match =
-      rules.find((r) => r.departmentId === item.departmentId && r.itemType === item.itemType) ??
-      rules.find((r) => r.departmentId === item.departmentId && r.itemType === 'ALL') ??
-      rules.find((r) => r.departmentId === null && r.itemType === item.itemType) ??
-      rules.find((r) => r.departmentId === null && r.itemType === 'ALL')
-    if (!match) continue
+  let skippedOffset = 0
+  const BATCH_SIZE = 100
+  const MAX_BATCHES = 50
+  const seenKeys = new Set<string>()
 
-    try {
-      await assignVerificationReviewer({
-        principal,
-        itemType: item.itemType,
-        itemId: item.id,
-        assignedToUserId: match.reviewerUserId,
-      })
-      assignedCount += 1
-    } catch {
-      // Skip items outside reviewer scope or deleted concurrently
+  for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+    const queueItems = await listVerificationCenterQueue({
+      principal,
+      unassignedOnly: true,
+      limit: BATCH_SIZE,
+      offset: skippedOffset,
+    })
+    if (queueItems.length === 0) break
+
+    let assignedInBatch = 0
+    for (const item of queueItems) {
+      const key = `${item.itemType}:${item.id}`
+      if (seenKeys.has(key)) {
+        skippedOffset += 1
+        continue
+      }
+      seenKeys.add(key)
+
+      const match =
+        rules.find((r) => r.departmentId === item.departmentId && r.itemType === item.itemType) ??
+        rules.find((r) => r.departmentId === item.departmentId && r.itemType === 'ALL') ??
+        rules.find((r) => r.departmentId === null && r.itemType === item.itemType) ??
+        rules.find((r) => r.departmentId === null && r.itemType === 'ALL')
+      if (!match) {
+        skippedOffset += 1
+        continue
+      }
+
+      try {
+        await assignVerificationReviewer({
+          principal,
+          itemType: item.itemType,
+          itemId: item.id,
+          assignedToUserId: match.reviewerUserId,
+        })
+        assignedCount += 1
+        assignedInBatch += 1
+      } catch {
+        skippedOffset += 1
+      }
     }
+
+    if (queueItems.length < BATCH_SIZE && assignedInBatch === 0) break
   }
 
-  return { assignedCount }
+  return { assignedCount, scope: 'authorized_queue' as const }
 }

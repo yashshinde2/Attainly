@@ -14,9 +14,9 @@ export default async function AdminVerificationsPage({
 }) {
   const params = await searchParams
   const principal = await getCurrentPrincipal()
-  const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1)
-  const offset = (page - 1) * PAGE_SIZE
+  const requestedPage = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1)
   const departmentId = params.departmentId || undefined
+  const academicYear = params.academicYear || undefined
 
   const allowedDepts = await resolveDepartmentScope(principal)
   const effectiveDepts = departmentId ? [departmentId] : allowedDepts
@@ -35,15 +35,20 @@ export default async function AdminVerificationsPage({
     .map((d) => d.coordinatorUserId)
     .filter((id): id is string => Boolean(id))
 
-  const [queueResult, history, reviewerUsers] = await Promise.all([
+  const queueQuery = {
+    principal,
+    itemType: params.itemType || undefined,
+    departmentId,
+    academicYear,
+    overdueOnly: params.overdueOnly === '1',
+    assignedToMe: params.assignedToMe === '1',
+    limit: PAGE_SIZE,
+  }
+
+  let [queueResult, history, reviewerUsers] = await Promise.all([
     listVerificationCenterQueuePaged({
-      principal,
-      itemType: params.itemType || undefined,
-      departmentId,
-      overdueOnly: params.overdueOnly === '1',
-      assignedToMe: params.assignedToMe === '1',
-      limit: PAGE_SIZE,
-      offset,
+      ...queueQuery,
+      offset: (requestedPage - 1) * PAGE_SIZE,
     }),
     listVerificationHistory({ principal, limit: 20 }),
     prisma.user.findMany({
@@ -66,6 +71,14 @@ export default async function AdminVerificationsPage({
       orderBy: { firstName: 'asc' },
     }),
   ])
+
+  const totalPages = Math.max(1, Math.ceil(queueResult.totalCount / PAGE_SIZE))
+  if (requestedPage > totalPages) {
+    queueResult = await listVerificationCenterQueuePaged({
+      ...queueQuery,
+      offset: (totalPages - 1) * PAGE_SIZE,
+    })
+  }
 
   const reviewers = reviewerUsers.map((u) => ({
     id: u.id,
