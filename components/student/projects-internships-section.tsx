@@ -44,9 +44,9 @@ export function StudentProjectsInternshipsSection({
   const [editingIntId, setEditingIntId] = useState<string | null>(null)
 
   return (
-    <div className="mt-6 flex flex-col gap-6">
+    <div className="mt-2 flex flex-col gap-6">
       {/* Projects */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Academic & Personal Projects"
           description="Document team members, faculty guides, technologies used, outcomes, and supporting evidence."
@@ -173,7 +173,7 @@ export function StudentProjectsInternshipsSection({
       </section>
 
       {/* Internships */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Internships & Industry Training"
           description="Record company details, stipend, faculty mentor, tech stack, outcomes, and completion certificates."

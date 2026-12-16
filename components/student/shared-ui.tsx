@@ -24,10 +24,10 @@ import {
 } from '@/components/shared/smart-evidence-uploader'
 
 export const studentFieldClass =
-  'mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20'
+  'mt-1.5 box-border min-h-12 w-full rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-3 py-2.5 text-base leading-normal text-[var(--ink)] outline-none transition placeholder:text-[var(--subtle)] focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25 disabled:cursor-not-allowed disabled:opacity-70'
 
 export const studentLabelClass =
-  'text-[11px] font-semibold uppercase tracking-wider text-muted-foreground'
+  'block text-[15px] font-semibold leading-snug text-[var(--ink)]'
 
 export const ACCREDITATION_CRITERIA = [
   { code: 'NAAC-1.3.2', label: 'NAAC 1.3.2: Value-Added Courses & Experiential Learning' },
@@ -44,13 +44,13 @@ export function ActionMessage({ state }: { state: StudentActionState }) {
   return (
     <div
       role={isError ? 'alert' : 'status'}
-      className={`mt-2.5 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+      className={`mt-3 flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium ${
         isError
           ? 'bg-[var(--status-rejected-bg)] text-[var(--status-rejected)]'
           : 'bg-[var(--status-verified-bg)] text-[var(--status-verified)]'
       }`}
     >
-      {isError ? <AlertCircle size={14} className="shrink-0" /> : <CheckCircle2 size={14} className="shrink-0" />}
+      {isError ? <AlertCircle size={16} className="shrink-0" /> : <CheckCircle2 size={16} className="shrink-0" />}
       <span>{state.message}</span>
     </div>
   )
@@ -70,9 +70,9 @@ export function VerificationBadge({
     return (
       <span
         title={verifiedAt ? `Verified on ${new Date(verifiedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}` : 'Verified'}
-        className="inline-flex items-center gap-1 rounded-full bg-[var(--status-verified-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-verified)]"
+        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-verified-bg)] px-3 py-1 text-[13px] font-semibold text-[var(--status-verified)]"
       >
-        <CheckCircle2 size={11} aria-hidden="true" /> Verified
+        <CheckCircle2 size={13} aria-hidden="true" /> Verified
       </span>
     )
   }
@@ -80,15 +80,15 @@ export function VerificationBadge({
     return (
       <span
         title={rejectionReason ?? 'Needs changes'}
-        className="inline-flex items-center gap-1 rounded-full bg-[var(--status-rejected-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-rejected)]"
+        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-rejected-bg)] px-3 py-1 text-[13px] font-semibold text-[var(--status-rejected)]"
       >
-        <AlertCircle size={11} aria-hidden="true" /> Needs changes
+        <AlertCircle size={13} aria-hidden="true" /> Needs changes
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]">
-      <Clock size={11} aria-hidden="true" /> Pending review
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-pending-bg)] px-3 py-1 text-[13px] font-semibold text-[var(--status-pending)]">
+      <Clock size={13} aria-hidden="true" /> Pending review
     </span>
   )
 }
@@ -239,19 +239,19 @@ export function StudentSectionHeader({
   action?: ReactNode
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+    <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{title}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-[clamp(28px,3vw,36px)] font-bold leading-tight tracking-[-0.03em] text-[var(--ink)]">{title}</h1>
           {badge && (
-            <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+            <span className="rounded-full bg-[var(--pale)] px-3 py-1 text-[13px] font-semibold text-[var(--focus)]">
               {badge}
             </span>
           )}
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+        <p className="mt-1.5 text-[15px] text-[var(--subtle)]">{description}</p>
       </div>
-      {action && <div className="flex items-center gap-2">{action}</div>}
+      {action && <div className="flex items-center gap-2.5">{action}</div>}
     </div>
   )
 }
@@ -273,20 +273,20 @@ export function CollapsibleFormCard({
 }) {
   const [open, setOpen] = useState(defaultOpen)
   return (
-    <div className="mb-6 rounded-xl border border-border bg-card shadow-[var(--shadow-card)]">
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
-        <span className="text-sm font-semibold text-foreground">{title}</span>
+    <div className="mb-6 rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] shadow-[0_3px_6px_rgba(19,34,73,0.03)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
+        <span className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)]">{title}</span>
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-4 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
         >
-          {open ? <X size={13} /> : <Plus size={13} />}
+          {open ? <X size={16} /> : <Plus size={16} />}
           {open ? 'Close' : buttonLabel}
         </button>
       </div>
-      {open && <div className="border-t border-border p-4 sm:p-5">{children}</div>}
+      {open && <div className="border-t border-[var(--stroke)] p-5 sm:p-6">{children}</div>}
     </div>
   )
 }

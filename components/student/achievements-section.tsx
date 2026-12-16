@@ -98,7 +98,7 @@ export function StudentAchievementsSection({
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)] sm:p-6">
+    <div className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
       <StudentSectionHeader
         title="Achievements & Co-Curricular Claims"
         description="Log technical events, hackathons, sports, cultural, leadership, and social service milestones with supporting evidence."
@@ -108,9 +108,9 @@ export function StudentAchievementsSection({
             type="button"
             aria-expanded={showAddForm}
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
+            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-4 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white"
           >
-            {showAddForm ? <X size={14} /> : <Plus size={14} />}
+            {showAddForm ? <X size={16} /> : <Plus size={16} />}
             {showAddForm ? 'Close Form' : 'Log Achievement'}
           </button>
         }
@@ -269,29 +269,30 @@ export function StudentAchievementsSection({
             className="relative flex min-w-[200px] flex-1 max-w-sm items-center gap-1.5"
           >
             <div className="relative flex-1">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--subtle)]" />
               <input
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Filter achievements by title or organizer…"
                 aria-label="Filter achievements"
-                className="w-full rounded-lg border border-input bg-background py-1.5 pl-8 pr-3 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+                className="min-h-[46px] w-full rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] pl-10 pr-3 text-base text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/25"
               />
             </div>
-            <button type="submit" className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-muted">
+            <button type="submit" className="min-h-[46px] rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] hover:bg-[var(--canvas)]">
               Search
             </button>
           </form>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {(['ALL', 'VERIFIED', 'PENDING', 'REJECTED'] as const).map((st) => (
               <Link
                 key={st}
                 href={buildAchievementsHref({ category: activeCategoryCode, status: st, q: searchInput })}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                prefetch={false}
+                className={`inline-flex min-h-[40px] items-center rounded-full px-3.5 text-sm font-semibold transition ${
                   activeStatus === st
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-muted text-muted-foreground hover:text-foreground'
+                    ? 'bg-[var(--ink)] text-[var(--surface)]'
+                    : 'bg-[var(--canvas)] text-[var(--subtle)] hover:text-[var(--ink)]'
                 }`}
               >
                 {st === 'ALL' ? 'All Statuses' : st === 'REJECTED' ? 'Needs Changes' : st}
@@ -302,11 +303,12 @@ export function StudentAchievementsSection({
       </div>
 
       {/* Category Filter */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-2">
         <Link
           href={buildAchievementsHref({ status: activeStatus, q: searchInput })}
-          className={`rounded-full px-3 py-1 text-xs font-medium ${
-            !activeCategoryCode ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+          prefetch={false}
+          className={`inline-flex min-h-[40px] items-center rounded-full px-3.5 text-sm font-medium ${
+            !activeCategoryCode ? 'bg-[var(--ink)] text-[var(--surface)] font-semibold' : 'bg-[var(--canvas)] text-[var(--subtle)] hover:text-[var(--ink)]'
           }`}
         >
           All
@@ -315,10 +317,11 @@ export function StudentAchievementsSection({
           <Link
             key={c.code}
             href={buildAchievementsHref({ category: c.code, status: activeStatus, q: searchInput })}
-            className={`rounded-full px-3 py-1 text-xs font-medium ${
+            prefetch={false}
+            className={`inline-flex min-h-[40px] items-center rounded-full px-3.5 text-sm font-medium ${
               activeCategoryCode === c.code
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-muted text-muted-foreground hover:text-foreground'
+                ? 'bg-[var(--ink)] text-[var(--surface)] font-semibold'
+                : 'bg-[var(--canvas)] text-[var(--subtle)] hover:text-[var(--ink)]'
             }`}
           >
             {c.name}
@@ -327,8 +330,9 @@ export function StudentAchievementsSection({
         {(activeCategoryCode || activeStatus !== 'ALL' || activeQuery) && (
           <Link
             href="/student/achievements"
+            prefetch={false}
             onClick={() => setSearchInput('')}
-            className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+            className="inline-flex min-h-[40px] items-center rounded-full border border-[var(--stroke)] px-3.5 text-sm text-[var(--subtle)] hover:text-[var(--ink)]"
           >
             Reset
           </Link>

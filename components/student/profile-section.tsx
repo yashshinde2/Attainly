@@ -46,7 +46,7 @@ export function StudentProfileSection({
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)] sm:p-6">
+    <div className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
       <StudentSectionHeader
         title="My Profile"
         description="Manage your personal details, emergency contacts, and portfolio links."
@@ -54,43 +54,43 @@ export function StudentProfileSection({
       />
 
       {/* Read-only Institutional Identity */}
-      <div className="mb-6 rounded-xl border border-border bg-muted/30 p-4">
+      <div className="mb-7 rounded-2xl border border-[var(--stroke)] bg-[var(--canvas)] p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">Institutional Identity</h3>
-          <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <h3 className="text-base font-semibold text-[var(--ink)]">Institutional Identity</h3>
+          <span className="rounded-full bg-[var(--pale)] px-3 py-1 text-[13px] font-medium text-[var(--subtle)]">
             Institution-Controlled (Read-Only)
           </span>
         </div>
-        <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <p className="text-muted-foreground">Full Name &amp; Institutional Email</p>
-            <p className="mt-1 font-semibold text-foreground">{studentName} ({email})</p>
+            <p className="text-[var(--subtle)]">Full Name &amp; Institutional Email</p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">{studentName} ({email})</p>
           </div>
           <div>
-            <p className="text-muted-foreground">Enrollment / Roll Number</p>
-            <p className="mt-1 font-semibold text-foreground">{profile?.enrollmentNumber ?? 'Not assigned'}</p>
+            <p className="text-[var(--subtle)]">Enrollment / Roll Number</p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">{profile?.enrollmentNumber ?? 'Not assigned'}</p>
           </div>
           <div>
-            <p className="text-muted-foreground">Department &amp; Program</p>
-            <p className="mt-1 font-semibold text-foreground">
+            <p className="text-[var(--subtle)]">Department &amp; Program</p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">
               {profile?.department?.name ?? 'Unassigned'} {profile?.course ? `• ${profile.course.name}` : ''}
             </p>
           </div>
           <div>
-            <p className="text-muted-foreground">Batch / Admission Year</p>
-            <p className="mt-1 font-semibold text-foreground">
+            <p className="text-[var(--subtle)]">Batch / Admission Year</p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">
               {profile?.batchLabel ?? (profile?.admissionYear ? `Batch ${profile.admissionYear}` : 'Not assigned')}
             </p>
           </div>
           <div>
-            <p className="text-muted-foreground">Current Semester</p>
-            <p className="mt-1 font-semibold text-foreground">
+            <p className="text-[var(--subtle)]">Current Semester</p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">
               {profile?.currentSemester ? `Semester ${profile.currentSemester}` : 'Not assigned'}
             </p>
           </div>
           <div>
-            <p className="text-muted-foreground">Academic Status</p>
-            <p className="mt-1 font-semibold text-foreground">{profile?.academicStatus ?? 'ACTIVE'}</p>
+            <p className="text-[var(--subtle)]">Academic Status</p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">{profile?.academicStatus ?? 'ACTIVE'}</p>
           </div>
         </div>
       </div>
@@ -246,11 +246,11 @@ export function StudentProfileSection({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 pt-2">
           <button
             type="submit"
             disabled={pending}
-            className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-60"
+            className="inline-flex min-h-[46px] items-center rounded-xl bg-[var(--ink)] px-6 text-base font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white disabled:opacity-60"
           >
             {pending ? 'Saving…' : 'Save Profile'}
           </button>

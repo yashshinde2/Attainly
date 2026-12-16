@@ -209,7 +209,7 @@ export function StudentResumeSection({
   return (
     <div className="mt-6 grid gap-6 lg:grid-cols-12">
       {/* Controls Column */}
-      <aside className="space-y-5 rounded-2xl border border-border bg-card p-5 lg:col-span-5">
+      <aside className="space-y-5 rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] lg:col-span-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-foreground">Resume Builder</h2>

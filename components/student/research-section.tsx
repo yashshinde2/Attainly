@@ -45,9 +45,9 @@ export function StudentResearchSection({
   const [editingPatId, setEditingPatId] = useState<string | null>(null)
 
   return (
-    <div className="mt-6 flex flex-col gap-6">
+    <div className="mt-2 flex flex-col gap-6">
       {/* Research Papers */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Research Publications"
           description="Submit journal and conference publications with DOI, venue, and supporting manuscripts."
@@ -138,7 +138,7 @@ export function StudentResearchSection({
       </section>
 
       {/* Patents */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Patents & Intellectual Property"
           description="Track filed, published, and granted patent applications."

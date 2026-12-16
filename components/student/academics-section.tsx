@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useActionState, useState } from 'react'
-import { BookOpen, Edit3, Plus, TrendingUp } from 'lucide-react'
+import { BookOpen, Edit3, Plus } from 'lucide-react'
+import { AcademicProgress } from './academic-progress'
 import {
   addStudentEducation,
   addStudentSemesterRecord,
@@ -15,7 +16,6 @@ import {
 import type { StudentEducation, StudentSemesterRecord } from '@/generated/prisma/client'
 import {
   formatGradeWithScale,
-  normalizeGradeForChart,
   resolveGradingPolicy,
   type GradingPolicy,
 } from '@/lib/grading-policy'
@@ -58,9 +58,9 @@ export function StudentAcademicsSection({
   const sortedSemesters = [...semesters].sort((a, b) => a.semesterNumber - b.semesterNumber)
 
   return (
-    <div className="mt-6 flex flex-col gap-6">
+    <div className="mt-2 flex flex-col gap-6">
       {/* Semester Performance & Progression Chart */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <StudentSectionHeader
             title="Academic Performance & Progression"
@@ -69,37 +69,23 @@ export function StudentAcademicsSection({
           />
           <Link
             href="/student/courses"
-            prefetch={true}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
+            prefetch={false}
+            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] transition hover:border-[var(--focus)] hover:text-[var(--focus)]"
           >
-            <BookOpen size={14} /> View Department Courses
+            <BookOpen size={16} /> View Department Courses
           </Link>
         </div>
 
         {sortedSemesters.length > 0 && (
-          <div className="mb-6 rounded-xl border border-border bg-muted/20 p-4">
-            <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-foreground">
-              <TrendingUp size={15} className="text-indigo-600" /> SGPA &amp; CGPA Trend
-            </div>
-            <div className="flex items-end gap-3 overflow-x-auto pb-1">
-              {sortedSemesters.map((s) => (
-                <div key={s.id} className="flex min-w-[60px] flex-1 flex-col items-center gap-1">
-                  <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
-                    {formatGradeWithScale(s.sgpa, s.gradingScaleType, s.gradingScaleMax)}
-                  </span>
-                  <div className="flex h-24 w-full items-end justify-center rounded-lg bg-background p-1">
-                    <div
-                      className="w-full max-w-[26px] rounded bg-gradient-to-t from-indigo-600 to-teal-500"
-                      style={{ height: `${normalizeGradeForChart(s.sgpa, s.gradingScaleMax)}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] text-muted-foreground">Sem {s.semesterNumber}</span>
-                  <span className="text-[10px] text-teal-600 dark:text-teal-400">
-                    CGPA {formatGradeWithScale(s.cgpaAtSemester, s.gradingScaleType, s.gradingScaleMax)}
-                  </span>
-                </div>
-              ))}
-            </div>
+          <div className="mb-6">
+            <AcademicProgress
+              semesters={sortedSemesters.map((s) => ({
+                semesterNumber: s.semesterNumber,
+                cgpaAtSemester: s.cgpaAtSemester,
+                sgpa: s.sgpa,
+              }))}
+              link={<span className="text-sm text-[#dce4ff]">{sortedSemesters.length} recorded</span>}
+            />
           </div>
         )}
 
@@ -132,13 +118,13 @@ export function StudentAcademicsSection({
             <label htmlFor="sem-backlogs" className={studentLabelClass}>Backlogs</label>
             <input id="sem-backlogs" name="backlogCount" type="number" min={0} defaultValue={0} className={studentFieldClass} />
           </div>
-          <div className="sm:col-span-4 flex items-center gap-3">
+          <div className="sm:col-span-4 flex flex-wrap items-center gap-3 pt-1">
             <button
               type="submit"
               disabled={semAddPending}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-5 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white disabled:opacity-60"
             >
-              <Plus size={14} /> {semAddPending ? 'Saving…' : 'Add Semester'}
+              <Plus size={16} /> {semAddPending ? 'Saving…' : 'Add Semester'}
             </button>
             <ActionMessage state={semAddState} />
             <ActionMessage state={semDelState} />
@@ -197,7 +183,7 @@ export function StudentAcademicsSection({
       </section>
 
       {/* Educational History */}
-      <section className="rounded-2xl border border-border bg-card p-6">
+      <section className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
         <StudentSectionHeader
           title="Educational History"
           description="Record your 10th, 12th/Diploma, and current degree qualifications."
@@ -240,13 +226,13 @@ export function StudentAcademicsSection({
               <input id="edu-end" name="endYear" type="number" min={1950} max={2100} className={studentFieldClass} placeholder="2022" />
             </div>
           </div>
-          <div className="sm:col-span-3 flex items-center gap-3">
+          <div className="sm:col-span-3 flex flex-wrap items-center gap-3 pt-1">
             <button
               type="submit"
               disabled={eduAddPending}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-5 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white disabled:opacity-60"
             >
-              <Plus size={14} /> {eduAddPending ? 'Saving…' : 'Add Education'}
+              <Plus size={16} /> {eduAddPending ? 'Saving…' : 'Add Education'}
             </button>
             <ActionMessage state={eduAddState} />
             <ActionMessage state={eduDelState} />

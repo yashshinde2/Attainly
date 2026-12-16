@@ -1,0 +1,35 @@
+/* Apply only to student portal UI. Keep the PDF renderer and other portals independent. */
+.workspace {
+  --surface:#fff; --canvas:#f5f6f9; --ink:#172035; --subtle:#5d687d;
+  --stroke:#dfe4ed; --focus:#394edb; --accent:#ff5b33;
+  color:var(--ink); background:var(--canvas); font-size:1rem; line-height:1.5;
+}
+:global(.dark) .workspace {
+  --surface:#1c2334; --canvas:#101421; --ink:#f3f5ff; --subtle:#bac3d7;
+  --stroke:#414d64; --focus:#a8baff;
+}
+.content {width:min(1176px,92%);margin-inline:auto;min-width:0}
+.grid {display:grid;grid-template-columns:minmax(0,1.68fr) minmax(0,1fr);gap:24px;align-items:start}
+.panel,.progress {min-width:0;border-radius:20px;padding:clamp(16px,2vw,25px);overflow-wrap:anywhere}
+.panel {background:var(--surface);border:1px solid var(--stroke)}
+.heading {display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between}
+.heading h2 {font-size:1.25rem;line-height:1.3;font-weight:650;letter-spacing:-.025em;margin:0}
+.progress {background:radial-gradient(ellipse at top right,#424b9b,transparent 65%),#202750;color:white}
+.progress > svg {display:block;width:100%;max-height:142px}
+.progress a {color:white;display:inline-flex;align-items:center;min-height:44px}
+.progress strong {font-size:2.4rem;letter-spacing:-.04em}
+.progress summary {margin-top:12px;border-top:1px solid #ffffff40;padding:11px 0;cursor:pointer}
+.progress details .heading,.progress>.heading span {font-size:.9rem;color:#dce4ff}
+.fields {display:grid;gap:18px 20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));align-items:start}
+.field {min-width:0;display:grid;gap:6px;align-content:start;overflow-wrap:anywhere}
+.full {grid-column:1/-1}
+.label {font-size:.9375rem;line-height:1.4;font-weight:600;color:var(--ink)}
+.control {box-sizing:border-box;min-width:0;width:100%;font-size:1rem;line-height:1.5;min-height:48px;padding:10px 12px;border-radius:11px;background:var(--surface);color:var(--ink);border:1px solid var(--stroke)}
+.control:focus-visible {outline:3px solid var(--focus);outline-offset:2px}
+.control[aria-invalid=true] {border-color:var(--destructive,#cf3434)}
+.control:disabled {opacity:.7;cursor:not-allowed}
+textarea.control {min-height:112px;resize:vertical}
+.actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;align-items:center}
+.actions button {min-height:46px;padding-inline:16px;font-size:1rem}
+@media(max-width:870px){.grid{grid-template-columns:minmax(0,1fr);gap:16px}.content{padding-bottom:calc(86px + env(safe-area-inset-bottom))}}
+@media(max-width:600px){.fields{grid-template-columns:minmax(0,1fr)}.actions button{flex:1 1 auto}}
