@@ -38,6 +38,9 @@ import { createInstitutionUser, listInstitutionUsers, resetInstitutionUserPasswo
 import { PrismaCredentialAuthenticator } from '../lib/server/repositories/credential-authenticator'
 import { resolveActivePrincipalFromRecord } from '../lib/server/current-principal'
 import { resolvePostLoginDestination } from '../lib/auth-redirect'
+import { addOwnTeachingLoad, updateOwnTeachingLoad } from '../lib/server/services/faculty-portfolio'
+import { PrismaDepartmentRepository } from '../lib/server/repositories/department-repository'
+import { createInstitutionDepartment, createInstitutionCourse } from '../lib/server/services/department'
 
 const PG17_URL = process.env.ATTAINLY_PG17_TEST_URL
 
@@ -1423,6 +1426,107 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
         where: { institutionId_id: { institutionId: instA, id: ach.id } },
       })
       assert.ok(preservedAch, 'Deactivation/reactivation must preserve academic history')
+
+      // 8. Subject code & department/course code duplicate prevention across faculty & admin
+      const facPrincipal = {
+        userId: facCreated.user.id,
+        institutionId: instA,
+        roleId: facCreated.user.roleId,
+        roleKey: 'FACULTY',
+        permissions: ['faculty_teaching:edit_own', 'faculty_profile:edit_own'],
+      }
+      const tl1 = await addOwnTeachingLoad(facPrincipal as never, {
+        academicYear: '2025-26',
+        semester: 5,
+        subjectName: 'Algorithms',
+        subjectCode: '  cs301  ',
+        hoursPerWeek: 4,
+      })
+      assert.equal(tl1.subjectCode, 'CS301')
+      // Duplicate subjectCode with different case/whitespace in same AY+semester rejected
+      await assert.rejects(
+        () =>
+          addOwnTeachingLoad(facPrincipal as never, {
+            academicYear: '2025-26',
+            semester: 5,
+            subjectName: 'Design & Analysis of Algorithms',
+            subjectCode: 'cs301',
+            hoursPerWeek: 4,
+          }),
+        /subject code "CS301" already exists/i,
+      )
+      // Same subjectCode allowed in a different semester
+      const tlSem6 = await addOwnTeachingLoad(facPrincipal as never, {
+        academicYear: '2025-26',
+        semester: 6,
+        subjectName: 'Algorithms Lab',
+        subjectCode: 'CS301',
+        hoursPerWeek: 2,
+      })
+      assert.equal(tlSem6.subjectCode, 'CS301')
+      // Updating tlSem6 into semester 5 with CS301 must be rejected
+      await assert.rejects(
+        () =>
+          updateOwnTeachingLoad(facPrincipal as never, tlSem6.id, {
+            academicYear: '2025-26',
+            semester: 5,
+            subjectName: 'Algorithms Lab',
+            subjectCode: 'CS301',
+            hoursPerWeek: 2,
+          }),
+        /subject code "CS301" already exists/i,
+      )
+
+      // TEACHING_WORKLOAD CSV rejects duplicate subjectCode within file
+      await prisma.facultyProfile.update({
+        where: { institutionId_userId: { institutionId: instA, userId: facCreated.user.id } },
+        data: { employeeId: `FAC${ts}` },
+      })
+      const tlCsv = [
+        'employee_id,academic_year,semester,subject_name,subject_code,hours_per_week',
+        `FAC${ts},2025-26,3,Data Structures,cs201,4`,
+        `FAC${ts},2025-26,3,DS Lab,  CS201 ,2`,
+      ].join('\n')
+      const tlStaged = await stageImportJob({
+        principal: adminPrincipal as never,
+        importType: 'TEACHING_WORKLOAD',
+        conflictMode: 'CREATE_ONLY',
+        fileName: 'dup-subject.csv',
+        fileBuffer: Buffer.from(tlCsv, 'utf8'),
+      })
+      assert.equal(tlStaged.invalidRows, 1)
+      assert.match(tlStaged.previewRows[1]?.errorMessage ?? '', /Duplicate subject code within file/i)
+
+      // Admin department & course codes reject case/whitespace duplicates
+      const deptRepo = new PrismaDepartmentRepository()
+      const deptAdminPrincipal = {
+        ...adminPrincipal,
+        permissions: [...adminPrincipal.permissions, 'department:manage', 'course:manage'],
+      }
+      await assert.rejects(
+        () =>
+          createInstitutionDepartment({
+            principal: deptAdminPrincipal as never,
+            repository: deptRepo,
+            data: { name: 'Dup CSE', code: '  cse  ' },
+          }),
+        /already exists/i,
+      )
+      const cseDept = await prisma.department.findFirstOrThrow({ where: { institutionId: instA, code: 'CSE' } })
+      await createInstitutionCourse({
+        principal: deptAdminPrincipal as never,
+        repository: deptRepo,
+        data: { departmentId: cseDept.id, name: 'B.Tech CSE', code: '  btech-cs  ' },
+      })
+      await assert.rejects(
+        () =>
+          createInstitutionCourse({
+            principal: deptAdminPrincipal as never,
+            repository: deptRepo,
+            data: { departmentId: cseDept.id, name: 'B.Tech CSE 2', code: 'BTECH-CS' },
+          }),
+        /already exists/i,
+      )
     } finally {
       try {
         await prisma.institution.deleteMany({ where: { id: { in: [instA, instB] } } })

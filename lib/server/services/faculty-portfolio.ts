@@ -38,7 +38,13 @@ export const teachingLoadSchema = z.object({
   academicYear: z.string().trim().min(4).max(30),
   semester: z.coerce.number().int().min(1).max(12),
   subjectName: z.string().trim().min(1).max(180),
-  subjectCode: z.string().trim().max(40).nullable().optional(),
+  subjectCode: z
+    .string()
+    .trim()
+    .max(40)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().toUpperCase() : null)),
   hoursPerWeek: z.coerce.number().int().min(1).max(60),
   studentCount: z.coerce.number().int().min(0).max(2000).nullable().optional(),
 })

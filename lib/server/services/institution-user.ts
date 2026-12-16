@@ -103,7 +103,7 @@ export async function updateStudentInstitutionalIdentity(input: {
   requirePermission(input.principal, 'user:manage')
   const { institutionId } = input.principal
   const data = studentIdentitySchema.parse(input.data)
-  const enrollmentNumber = data.enrollmentNumber?.trim() || null
+  const enrollmentNumber = data.enrollmentNumber?.trim().toUpperCase() || null
   const departmentId = data.departmentId?.trim() || null
   const courseId = data.courseId?.trim() || null
 
@@ -180,7 +180,7 @@ export async function updateFacultyInstitutionalIdentity(input: {
   requirePermission(input.principal, 'user:manage')
   const { institutionId } = input.principal
   const data = facultyIdentitySchema.parse(input.data)
-  const employeeId = data.employeeId?.trim() || null
+  const employeeId = data.employeeId?.trim().toUpperCase() || null
   const departmentId = data.departmentId?.trim() || null
   const designation = data.designation?.trim() || null
 

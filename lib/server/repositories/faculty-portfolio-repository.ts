@@ -113,12 +113,68 @@ export class PrismaFacultyPortfolioRepository {
     })
   }
 
+  private async assertUniqueTeachingLoad(input: {
+    institutionId: string
+    facultyProfileId: string
+    academicYear: string
+    semester: number
+    subjectName: string
+    subjectCode?: string | null
+    excludeId?: string
+  }): Promise<void> {
+    const normalizedCode = input.subjectCode?.trim().toUpperCase() || null
+    const normalizedName = input.subjectName.trim()
+    const baseWhere: Prisma.FacultyTeachingLoadWhereInput = {
+      institutionId: input.institutionId,
+      facultyProfileId: input.facultyProfileId,
+      academicYear: input.academicYear.trim(),
+      semester: input.semester,
+      ...(input.excludeId ? { id: { not: input.excludeId } } : {}),
+    }
+
+    if (normalizedCode) {
+      const dupCode = await prisma.facultyTeachingLoad.findFirst({
+        where: {
+          ...baseWhere,
+          subjectCode: { equals: normalizedCode, mode: 'insensitive' },
+        },
+        select: { id: true },
+      })
+      if (dupCode) {
+        throw new Error(
+          `A teaching workload with subject code "${normalizedCode}" already exists for ${input.academicYear} Semester ${input.semester}.`,
+        )
+      }
+    }
+
+    const dupName = await prisma.facultyTeachingLoad.findFirst({
+      where: {
+        ...baseWhere,
+        subjectName: { equals: normalizedName, mode: 'insensitive' },
+      },
+      select: { id: true },
+    })
+    if (dupName) {
+      throw new Error(
+        `A teaching workload for "${normalizedName}" already exists for ${input.academicYear} Semester ${input.semester}.`,
+      )
+    }
+  }
+
   async createTeachingLoad(input: {
     institutionId: string
     userId: string
     data: Omit<Prisma.FacultyTeachingLoadUncheckedCreateInput, 'id' | 'institutionId' | 'facultyProfileId'>
   }): Promise<FacultyTeachingLoad> {
     const facultyProfileId = await ensureFacultyProfileId(input.institutionId, input.userId)
+    await this.assertUniqueTeachingLoad({
+      institutionId: input.institutionId,
+      facultyProfileId,
+      academicYear: input.data.academicYear,
+      semester: input.data.semester,
+      subjectName: input.data.subjectName,
+      subjectCode: input.data.subjectCode,
+    })
     return prisma.facultyTeachingLoad.create({
       data: { ...input.data, institutionId: input.institutionId, facultyProfileId },
     })
@@ -135,6 +191,16 @@ export class PrismaFacultyPortfolioRepository {
       where: { id: input.id, institutionId: input.institutionId, facultyProfileId },
     })
     if (!existing) throw new Error('Teaching workload record not found.')
+
+    await this.assertUniqueTeachingLoad({
+      institutionId: input.institutionId,
+      facultyProfileId,
+      academicYear: input.data.academicYear,
+      semester: input.data.semester,
+      subjectName: input.data.subjectName,
+      subjectCode: input.data.subjectCode,
+      excludeId: input.id,
+    })
 
     return prisma.facultyTeachingLoad.update({
       where: { institutionId_id: { institutionId: input.institutionId, id: input.id } },

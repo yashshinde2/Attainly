@@ -349,6 +349,7 @@ export async function stageImportJob(input: {
   // First pass: pure validation & duplicate detection within file
   const seenMatchKeys = new Map<string, number>()
   const seenEmails = new Map<string, number>()
+  const seenTeachingSubjectCodes = new Map<string, number>()
   const stagedRows: Array<{
     rowNumber: number
     rawPayload: Record<string, string>
@@ -379,6 +380,18 @@ export async function stageImportJob(input: {
           throw new Error(`Duplicate email within file (matches row ${priorEmailRow}).`)
         }
         seenEmails.set(normEmail, rowNumber)
+      }
+      if (
+        importType === 'TEACHING_WORKLOAD' &&
+        typeof validated.normalized.subjectCode === 'string' &&
+        validated.normalized.subjectCode.trim()
+      ) {
+        const subKey = `${String(validated.normalized.employeeId)}:${String(validated.normalized.academicYear)}:${String(validated.normalized.semester)}:${validated.normalized.subjectCode.trim().toUpperCase()}`
+        const priorSubRow = seenTeachingSubjectCodes.get(subKey)
+        if (priorSubRow !== undefined) {
+          throw new Error(`Duplicate subject code within file for same academic year and semester (matches row ${priorSubRow}).`)
+        }
+        seenTeachingSubjectCodes.set(subKey, rowNumber)
       }
       seenMatchKeys.set(validated.matchKey, rowNumber)
       validNorms.push(validated.normalized)
@@ -1737,13 +1750,18 @@ async function applySingleImportRow(input: {
 
     case 'TEACHING_WORKLOAD': {
       const faculty = resolveFacultyOrThrow(ctx, String(norm.employeeId))
+      const subjectCode = (norm.subjectCode as string | null)?.trim().toUpperCase() || null
+      const subjectName = String(norm.subjectName).trim()
       const existing = await prisma.facultyTeachingLoad.findFirst({
         where: {
           institutionId,
           facultyProfileId: faculty.id,
           academicYear: String(norm.academicYear),
           semester: Number(norm.semester),
-          subjectName: String(norm.subjectName),
+          OR: [
+            { subjectName: { equals: subjectName, mode: 'insensitive' } },
+            ...(subjectCode ? [{ subjectCode: { equals: subjectCode, mode: 'insensitive' as const } }] : []),
+          ],
         },
         select: { id: true },
       })
