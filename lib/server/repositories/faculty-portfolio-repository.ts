@@ -263,11 +263,11 @@ export class PrismaFacultyPortfolioRepository {
     }
   }): Promise<CanonicalPublication> {
     const facultyProfileId = await ensureFacultyProfileId(input.institutionId, input.userId)
-    const normalizedDoi = input.data.doi?.trim() || null
+    const normalizedDoi = input.data.doi?.trim().toLowerCase() || null
 
     if (normalizedDoi) {
-      const existingByDoi = await prisma.canonicalPublication.findUnique({
-        where: { institutionId_doi: { institutionId: input.institutionId, doi: normalizedDoi } },
+      const existingByDoi = await prisma.canonicalPublication.findFirst({
+        where: { institutionId: input.institutionId, doi: { equals: normalizedDoi, mode: 'insensitive' } },
       })
       if (existingByDoi) {
         await prisma.publicationContributor.upsert({

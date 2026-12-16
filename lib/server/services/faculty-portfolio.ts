@@ -52,7 +52,6 @@ function normalizeDoiValue(raw: string | null | undefined): string | null {
     .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
     .replace(/^doi:\s*/i, '')
     .trim()
-    .toLowerCase()
   return cleaned || null
 }
 
