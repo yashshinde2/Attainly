@@ -250,7 +250,7 @@ export function AppShell({
     return (
       <>
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
-          <Link href={`/${portal}`} className="flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring rounded-lg">
+          <Link href={`/${portal}`} prefetch={false} className="flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring rounded-lg">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
               <Command aria-hidden="true" size={16} />
             </span>
@@ -313,7 +313,7 @@ export function AppShell({
                     <Link
                       key={item.href}
                       href={item.href}
-                      prefetch={HEAVY_PREFETCH_DISABLED_HREFS.has(item.href) ? false : undefined}
+                      prefetch={false}
                       onMouseEnter={() => router.prefetch(item.href)}
                       onFocus={() => router.prefetch(item.href)}
                       onTouchStart={() => router.prefetch(item.href)}
@@ -355,6 +355,7 @@ export function AppShell({
         <div className="mt-auto border-t border-sidebar-border p-2.5 space-y-1">
           <Link
             href="/"
+            prefetch={false}
             title={isCompact ? 'Back to Attainly' : undefined}
             className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${isCompact ? 'justify-center px-2' : ''}`}
           >
@@ -498,6 +499,7 @@ export function AppShell({
 
               <Link
                 href={meta.notificationsHref}
+                prefetch={false}
                 aria-label="Notifications"
                 title="Notifications"
                 className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:min-w-0 sm:size-8"
@@ -541,6 +543,7 @@ export function AppShell({
                     <div className="mt-1 space-y-0.5">
                       <Link
                         href={`/${portal}`}
+                        prefetch={false}
                         role="menuitem"
                         onClick={() => setProfileMenuOpen(false)}
                         className="flex min-h-11 items-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted sm:min-h-0"

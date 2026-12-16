@@ -103,7 +103,7 @@ export function AdminStudentDirectoryClient({
                 {exporting ? 'Exporting…' : `Export Dossiers (${selectedIds.length})`}
               </button>
             )}
-            <Link href="/admin/people" prefetch={true} className="rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
+            <Link href="/admin/people" prefetch={false} className="rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
               Account Provisioning &rarr;
             </Link>
           </div>
@@ -255,7 +255,7 @@ export function AdminStudentDirectoryClient({
                     </span>
                     <Link
                       href={`/admin/students/${s.userId}`}
-                      prefetch={true}
+                      prefetch={false}
                       className="inline-flex min-h-[36px] shrink-0 items-center rounded-lg bg-indigo-500/10 px-3 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
                     >
                       View Dossier &rarr;
@@ -321,7 +321,7 @@ export function AdminStudentDirectoryClient({
                       <td className="py-3 text-right">
                         <Link
                           href={`/admin/students/${s.userId}`}
-                          prefetch={true}
+                          prefetch={false}
                           className="rounded-lg bg-indigo-500/10 px-3 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
                         >
                           View Dossier &rarr;
