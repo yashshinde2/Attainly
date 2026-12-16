@@ -24,8 +24,8 @@ export default async function LoginPage({
   const hasActiveSession = Boolean(session?.user?.id && session?.user?.roleKey)
 
   return (
-    <main className="grid min-h-screen place-items-center bg-[var(--canvas)] px-5 py-12 text-[var(--ink)]">
-      <div className="w-full max-w-md rounded-[22px] border border-[var(--stroke)] bg-[var(--surface)] p-7 shadow-sm sm:p-9">
+    <main className="grid min-h-screen place-items-center bg-background px-5 py-12 text-foreground">
+      <div className="w-full max-w-md rounded-[22px] border border-border bg-card p-7 shadow-sm sm:p-9">
         <div className="flex items-center justify-between gap-3">
           <Link href="/" className="inline-flex items-center">
             <AttainlyLogo size="md" showWordmark />

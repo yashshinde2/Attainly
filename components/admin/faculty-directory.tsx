@@ -134,65 +134,104 @@ export function AdminFacultyDirectoryClient({
           </p>
         )}
 
-        <form action="/admin/faculty" method="GET" className="rounded-xl border border-border bg-muted/20 p-3 sm:p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              name="q"
-              defaultValue={filters.q ?? ''}
-              placeholder="Search name, email, employee ID..."
-              className="min-h-[40px] w-full min-w-0 rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px] sm:w-auto sm:flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((v) => !v)}
-              aria-expanded={filtersOpen}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium hover:bg-muted sm:hidden"
-            >
-              Filters{activeFilterEntries.length > 0 ? ` (${activeFilterEntries.length})` : ''}
-            </button>
-            <button type="submit" className="min-h-[40px] rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90 sm:min-h-[38px]">
-              Apply Filters
-            </button>
-            <Link href="/admin/faculty" className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3 py-2 text-xs font-medium hover:bg-muted sm:min-h-[38px]">
-              Reset
-            </Link>
+        <form action="/admin/faculty" method="GET" className="rounded-[20px] border border-[var(--stroke)] bg-[var(--canvas)]/60 p-4 sm:p-5">
+          <div className="grid gap-3 md:grid-cols-[1.4fr_1fr_auto] md:items-end">
+            <div className="min-w-0">
+              <label htmlFor="fac-q" className="block text-[15px] font-medium text-foreground">
+                Search faculty
+              </label>
+              <input
+                id="fac-q"
+                name="q"
+                defaultValue={filters.q ?? ''}
+                placeholder="Name, email, or employee ID"
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              />
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="fac-dept" className="block text-[15px] font-medium text-foreground">
+                Department
+              </label>
+              <select
+                id="fac-dept"
+                name="departmentId"
+                defaultValue={filters.departmentId ?? ''}
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                <option value="">All Departments</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+                className="inline-flex min-h-[46px] items-center gap-1.5 rounded-[11px] border border-border bg-background px-4 py-2 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                More filters{activeFilterEntries.length > 0 ? ` (${activeFilterEntries.length})` : ''}
+              </button>
+              <button
+                type="submit"
+                className="min-h-[46px] rounded-[11px] bg-primary px-5 py-2 text-[15px] font-semibold text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                Apply Filters
+              </button>
+              <Link
+                href="/admin/faculty"
+                className="inline-flex min-h-[46px] items-center rounded-[11px] border border-border bg-background px-4 py-2 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                Reset
+              </Link>
+            </div>
           </div>
 
-          <div className={`${filtersOpen ? 'mt-3 grid' : 'hidden'} gap-3 sm:mt-3 sm:grid sm:grid-cols-2 lg:grid-cols-4`}>
-            <select name="departmentId" defaultValue={filters.departmentId ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
-              ))}
-            </select>
-            <input
-              name="designation"
-              defaultValue={filters.designation ?? ''}
-              placeholder="Designation (e.g. Professor)"
-              className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]"
-            />
-            <input
-              name="qualification"
-              defaultValue={filters.qualification ?? ''}
-              placeholder="Qualification (e.g. Ph.D)"
-              className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]"
-            />
-            <select name="employmentStatus" defaultValue={filters.employmentStatus ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Employment Statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="ON_LEAVE">On Leave</option>
-              <option value="VISITING">Visiting</option>
-              <option value="INACTIVE">Inactive</option>
-            </select>
-            <input
-              name="minExperience"
-              type="number"
-              min={0}
-              defaultValue={filters.minExperience ?? ''}
-              placeholder="Min experience records"
-              className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]"
-            />
-            <label className="inline-flex min-h-[40px] items-center gap-2 px-2 text-xs sm:min-h-[38px]">
+          <div className={`${filtersOpen ? 'mt-4 grid' : 'hidden'} gap-3 sm:grid-cols-2 lg:grid-cols-4`}>
+            <div>
+              <label htmlFor="fac-desig" className="block text-[15px] font-medium text-foreground">Designation</label>
+              <input
+                id="fac-desig"
+                name="designation"
+                defaultValue={filters.designation ?? ''}
+                placeholder="e.g. Professor"
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="fac-qual" className="block text-[15px] font-medium text-foreground">Qualification</label>
+              <input
+                id="fac-qual"
+                name="qualification"
+                defaultValue={filters.qualification ?? ''}
+                placeholder="e.g. Ph.D"
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="fac-status" className="block text-[15px] font-medium text-foreground">Employment Status</label>
+              <select id="fac-status" name="employmentStatus" defaultValue={filters.employmentStatus ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                <option value="">All Employment Statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="ON_LEAVE">On Leave</option>
+                <option value="VISITING">Visiting</option>
+                <option value="INACTIVE">Inactive</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="fac-exp" className="block text-[15px] font-medium text-foreground">Min Experience Records</label>
+              <input
+                id="fac-exp"
+                name="minExperience"
+                type="number"
+                min={0}
+                defaultValue={filters.minExperience ?? ''}
+                placeholder="0"
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              />
+            </div>
+            <label className="inline-flex min-h-[46px] items-center gap-2 px-1 text-[15px]">
               <input type="checkbox" name="hasContributions" value="1" defaultChecked={filters.hasContributions === '1'} className="accent-indigo-600" />
               Has contributions
             </label>

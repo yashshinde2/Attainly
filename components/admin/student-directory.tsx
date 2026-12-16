@@ -109,75 +109,118 @@ export function AdminStudentDirectoryClient({
           </div>
         </div>
 
-        <form action="/admin/students" method="GET" className="rounded-xl border border-border bg-muted/20 p-3 sm:p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              name="q"
-              defaultValue={filters.q ?? ''}
-              placeholder="Search name, email, enrollment #..."
-              className="min-h-[40px] w-full min-w-0 rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px] sm:w-auto sm:flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((v) => !v)}
-              aria-expanded={filtersOpen}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium hover:bg-muted sm:hidden"
-            >
-              Filters{activeFilterEntries.length > 0 ? ` (${activeFilterEntries.length})` : ''}
-            </button>
-            <button type="submit" className="min-h-[40px] rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90 sm:min-h-[38px]">
-              Apply Filters
-            </button>
-            <Link href="/admin/students" className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3 py-2 text-xs font-medium hover:bg-muted sm:min-h-[38px]">
-              Reset
-            </Link>
+        <form action="/admin/students" method="GET" className="rounded-[20px] border border-[var(--stroke)] bg-[var(--canvas)]/60 p-4 sm:p-5">
+          <div className="grid gap-3 md:grid-cols-[1.4fr_1fr_auto] md:items-end">
+            <div className="min-w-0">
+              <label htmlFor="stu-q" className="block text-[15px] font-medium text-foreground">
+                Search students
+              </label>
+              <input
+                id="stu-q"
+                name="q"
+                defaultValue={filters.q ?? ''}
+                placeholder="Name, email, or enrollment #"
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              />
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="stu-dept" className="block text-[15px] font-medium text-foreground">
+                Department
+              </label>
+              <select
+                id="stu-dept"
+                name="departmentId"
+                defaultValue={filters.departmentId ?? ''}
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                <option value="">All Departments</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+                className="inline-flex min-h-[46px] items-center gap-1.5 rounded-[11px] border border-border bg-background px-4 py-2 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                More filters{activeFilterEntries.length > 0 ? ` (${activeFilterEntries.length})` : ''}
+              </button>
+              <button
+                type="submit"
+                className="min-h-[46px] rounded-[11px] bg-primary px-5 py-2 text-[15px] font-semibold text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                Apply Filters
+              </button>
+              <Link
+                href="/admin/students"
+                className="inline-flex min-h-[46px] items-center rounded-[11px] border border-border bg-background px-4 py-2 text-[15px] font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              >
+                Reset
+              </Link>
+            </div>
           </div>
 
-          <div className={`${filtersOpen ? 'mt-3 grid' : 'hidden'} gap-3 sm:mt-3 sm:grid sm:grid-cols-2 lg:grid-cols-4`}>
-            <select name="departmentId" defaultValue={filters.departmentId ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
-              ))}
-            </select>
-            <select name="courseId" defaultValue={filters.courseId ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Programs / Courses</option>
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-            <input
-              name="batchYear"
-              type="number"
-              defaultValue={filters.batchYear ?? ''}
-              placeholder="Batch / Admission Year"
-              className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]"
-            />
-            <select name="semester" defaultValue={filters.semester ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Semesters</option>
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
-                <option key={s} value={s}>Semester {s}</option>
-              ))}
-            </select>
-            <select name="academicStatus" defaultValue={filters.academicStatus ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Academic Statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="ON_LEAVE">On Leave</option>
-              <option value="GRADUATED">Graduated</option>
-              <option value="ALUMNI">Alumni</option>
-            </select>
-            <select name="placementStatus" defaultValue={filters.placementStatus ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">All Placement Statuses</option>
-              <option value="PLACED">Placed</option>
-              <option value="HAS_OFFERS">Has Offers</option>
-              <option value="NO_OFFERS">No Offers Yet</option>
-            </select>
-            <select name="completenessBand" defaultValue={filters.completenessBand ?? ''} className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none sm:min-h-[38px]">
-              <option value="">Any Completeness</option>
-              <option value="below50">Below 50%</option>
-              <option value="50to80">50% – 80%</option>
-              <option value="above80">Above 80%</option>
-            </select>
+          <div className={`${filtersOpen ? 'mt-4 grid' : 'hidden'} gap-3 sm:grid-cols-2 lg:grid-cols-3`}>
+            <div>
+              <label htmlFor="stu-course" className="block text-[15px] font-medium text-foreground">Program / Course</label>
+              <select id="stu-course" name="courseId" defaultValue={filters.courseId ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                <option value="">All Programs / Courses</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="stu-batch" className="block text-[15px] font-medium text-foreground">Admission Year</label>
+              <input
+                id="stu-batch"
+                name="batchYear"
+                type="number"
+                defaultValue={filters.batchYear ?? ''}
+                placeholder="e.g. 2024"
+                className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="stu-sem" className="block text-[15px] font-medium text-foreground">Semester</label>
+              <select id="stu-sem" name="semester" defaultValue={filters.semester ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                <option value="">All Semesters</option>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
+                  <option key={s} value={s}>Semester {s}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="stu-acad-status" className="block text-[15px] font-medium text-foreground">Academic Status</label>
+              <select id="stu-acad-status" name="academicStatus" defaultValue={filters.academicStatus ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                <option value="">All Academic Statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="ON_LEAVE">On Leave</option>
+                <option value="GRADUATED">Graduated</option>
+                <option value="ALUMNI">Alumni</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="stu-place-status" className="block text-[15px] font-medium text-foreground">Placement Status</label>
+              <select id="stu-place-status" name="placementStatus" defaultValue={filters.placementStatus ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                <option value="">All Placement Statuses</option>
+                <option value="PLACED">Placed</option>
+                <option value="HAS_OFFERS">Has Offers</option>
+                <option value="NO_OFFERS">No Offers Yet</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="stu-completeness" className="block text-[15px] font-medium text-foreground">Completeness</label>
+              <select id="stu-completeness" name="completenessBand" defaultValue={filters.completenessBand ?? ''} className="mt-1.5 min-h-[46px] w-full min-w-0 rounded-[11px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                <option value="">Any Completeness</option>
+                <option value="below50">Below 50%</option>
+                <option value="50to80">50% – 80%</option>
+                <option value="above80">Above 80%</option>
+              </select>
+            </div>
           </div>
         </form>
 
@@ -250,8 +293,14 @@ export function AdminStudentDirectoryClient({
                     </div>
                   </dl>
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
-                    <span className="truncate text-[11px] text-muted-foreground">
-                      {s.graduateOutcomeType ? s.graduateOutcomeType.replace(/_/g, ' ') : `${s.placementOffersCount} offers`}
+                    <span className="truncate text-sm text-muted-foreground">
+                      {s.graduateOutcomeType
+                        ? `${s.graduateOutcomeType.replace(/_/g, ' ')}${
+                            s.placementOffersCount > 0
+                              ? ` · ${s.placementOffersCount} ${s.placementOffersCount === 1 ? 'offer' : 'offers'}`
+                              : ''
+                          }`
+                        : `${s.placementOffersCount} ${s.placementOffersCount === 1 ? 'offer' : 'offers'}`}
                     </span>
                     <Link
                       href={`/admin/students/${s.userId}`}
@@ -267,7 +316,7 @@ export function AdminStudentDirectoryClient({
 
             {/* Desktop / Tablet Data Table */}
             <div className="mt-5 hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-border font-semibold uppercase tracking-wider text-muted-foreground">
                     <th className="pb-3 pr-2">
@@ -315,8 +364,14 @@ export function AdminStudentDirectoryClient({
                         {s.admissionYear ?? '—'} {s.currentSemester ? `• Sem ${s.currentSemester}` : ''}
                       </td>
                       <td className="py-3 pr-3 font-semibold text-indigo-600">{s.completenessPercentage}%</td>
-                      <td className="py-3 pr-3">
-                        {s.graduateOutcomeType ? s.graduateOutcomeType.replace(/_/g, ' ') : `${s.placementOffersCount} offers`}
+                      <td className="py-3 pr-3 text-sm">
+                        {s.graduateOutcomeType
+                          ? `${s.graduateOutcomeType.replace(/_/g, ' ')}${
+                              s.placementOffersCount > 0
+                                ? ` · ${s.placementOffersCount} ${s.placementOffersCount === 1 ? 'offer' : 'offers'}`
+                                : ''
+                            }`
+                          : `${s.placementOffersCount} ${s.placementOffersCount === 1 ? 'offer' : 'offers'}`}
                       </td>
                       <td className="py-3 text-right">
                         <Link

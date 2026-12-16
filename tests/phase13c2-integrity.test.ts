@@ -17,6 +17,7 @@ function toCsvBuffer(headers: string[], rows: string[][]): Buffer {
 }
 
 const TEST_PG17_URL = process.env.ATTAINLY_PG17_TEST_URL ?? ''
+const ADMIN_PG17_URL = process.env.ATTAINLY_PG17_ADMIN_URL ?? TEST_PG17_URL
 
 function hasPg17(): boolean {
   return TEST_PG17_URL.startsWith('postgresql://') || TEST_PG17_URL.startsWith('postgres://')
@@ -26,26 +27,28 @@ describe('Phase 13C.2 — Minimal Database Integrity & Teaching Load Parity', { 
   it('enforces divisionCode separation, concurrent P2002 safety, import parity, normalized DB uniqueness, and RepeatableRead IST reports', async () => {
     const pool = new Pool({ connectionString: TEST_PG17_URL })
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
+    const adminPool = new Pool({ connectionString: ADMIN_PG17_URL })
+    const adminPrisma = new PrismaClient({ adapter: new PrismaPg(adminPool) })
     const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
 
     let instAId: string | null = null
     let instBId: string | null = null
 
     try {
-      const instA = await prisma.institution.create({
+      const instA = await adminPrisma.institution.create({
         data: { name: `Integrity Inst A ${suffix}`, slug: `int-a-${suffix}` },
       })
-      const instB = await prisma.institution.create({
+      const instB = await adminPrisma.institution.create({
         data: { name: `Integrity Inst B ${suffix}`, slug: `int-b-${suffix}` },
       })
       instAId = instA.id
       instBId = instB.id
 
       const [roleFacA, roleAdminA, roleStuA, roleStuB] = await Promise.all([
-        prisma.role.create({ data: { institutionId: instA.id, name: 'Faculty', key: 'FACULTY' } }),
-        prisma.role.create({ data: { institutionId: instA.id, name: 'Admin', key: 'INSTITUTION_ADMIN' } }),
-        prisma.role.create({ data: { institutionId: instA.id, name: 'Student', key: 'STUDENT' } }),
-        prisma.role.create({ data: { institutionId: instB.id, name: 'Student', key: 'STUDENT' } }),
+        adminPrisma.role.create({ data: { institutionId: instA.id, name: 'Faculty', key: 'FACULTY' } }),
+        adminPrisma.role.create({ data: { institutionId: instA.id, name: 'Admin', key: 'INSTITUTION_ADMIN' } }),
+        adminPrisma.role.create({ data: { institutionId: instA.id, name: 'Student', key: 'STUDENT' } }),
+        adminPrisma.role.create({ data: { institutionId: instB.id, name: 'Student', key: 'STUDENT' } }),
       ])
 
       const deptA = await prisma.department.create({
@@ -424,10 +427,12 @@ describe('Phase 13C.2 — Minimal Database Integrity & Teaching Load Parity', { 
       assert.equal(evtReport.rows[0]?.title, evtDec3Ist.title)
     } finally {
       if (instAId || instBId) {
-        await prisma.institution
+        await adminPrisma.institution
           .deleteMany({ where: { id: { in: [instAId, instBId].filter((x): x is string => Boolean(x)) } } })
           .catch(() => {})
       }
+      await adminPrisma.$disconnect()
+      await adminPool.end()
       await prisma.$disconnect()
       await pool.end()
     }

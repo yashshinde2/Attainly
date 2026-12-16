@@ -342,6 +342,7 @@ export function StudentOverviewDashboard({
         <div className="space-y-6 min-w-0">
           <AcademicProgress
             semesters={semesters}
+            scaleMax={data.gradingScaleMax}
             link={
               <Link href="/student/academics" prefetch={false}>
                 Full details

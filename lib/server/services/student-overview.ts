@@ -1,7 +1,9 @@
 import 'server-only'
 import { prisma } from '@/lib/server/db'
 import { calculateStudentCompleteness, type CompletenessResult } from '@/lib/completeness'
+import { resolveGradingPolicy } from '@/lib/grading-policy'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
+import { getInstitutionConfigOrDefault } from './institution-config'
 
 export interface StudentNotificationItem {
   id: string
@@ -42,7 +44,10 @@ export interface StudentOverviewData {
     sgpa: number
     cgpaAtSemester: number
     backlogCount: number | null
+    gradingScaleMax?: number | null
+    gradingScaleType?: string | null
   }>
+  gradingScaleMax: number
   recentActivity: Array<{
     id: string
     type: string
@@ -188,7 +193,7 @@ export async function getStudentOverviewData(input: {
   requirePermission(input.principal, 'student_profile:read_own')
   const { institutionId, userId } = input.principal
 
-  const [profile, eventCount, documentCount, verifiedAchievements, notifications] = await Promise.all([
+  const [profile, eventCount, documentCount, verifiedAchievements, notifications, instConfig] = await Promise.all([
     prisma.studentProfile.findUnique({
       where: { institutionId_userId: { institutionId, userId } },
       select: {
@@ -205,7 +210,14 @@ export async function getStudentOverviewData(input: {
         course: { select: { name: true } },
         semesterRecords: {
           orderBy: { semesterNumber: 'asc' },
-          select: { semesterNumber: true, sgpa: true, cgpaAtSemester: true, backlogCount: true },
+          select: {
+            semesterNumber: true,
+            sgpa: true,
+            cgpaAtSemester: true,
+            backlogCount: true,
+            gradingScaleMax: true,
+            gradingScaleType: true,
+          },
         },
         achievements: {
           orderBy: { createdAt: 'desc' },
@@ -240,6 +252,7 @@ export async function getStudentOverviewData(input: {
       where: { institutionId, studentProfile: { userId }, verificationStatus: 'VERIFIED' },
     }),
     getStudentNotifications({ principal: input.principal }),
+    getInstitutionConfigOrDefault(institutionId),
   ])
 
   const counts = {
@@ -308,6 +321,7 @@ export async function getStudentOverviewData(input: {
     completeness,
     counts,
     semesters: profile?.semesterRecords ?? [],
+    gradingScaleMax: resolveGradingPolicy(instConfig).scaleMax,
     recentActivity,
     notifications,
   }

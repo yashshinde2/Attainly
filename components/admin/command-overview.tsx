@@ -54,6 +54,14 @@ export function AdminCommandOverviewClient({
     router.push(qs ? `/admin?${qs}` : '/admin')
   }
 
+  const verifHref = selectedDepartmentId
+    ? `/admin/verifications?departmentId=${encodeURIComponent(selectedDepartmentId)}`
+    : '/admin/verifications'
+  const deptQuery = selectedDepartmentId ? `departmentId=${encodeURIComponent(selectedDepartmentId)}` : ''
+  const studentsHref = deptQuery ? `/admin/students?${deptQuery}` : '/admin/students'
+  const facultyHref = deptQuery ? `/admin/faculty?${deptQuery}` : '/admin/faculty'
+  const placedHref = deptQuery ? `/admin/students?placementStatus=PLACED&${deptQuery}` : '/admin/students?placementStatus=PLACED'
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -64,7 +72,7 @@ export function AdminCommandOverviewClient({
         actions={
           <>
             <Link
-              href="/admin/verifications"
+              href={verifHref}
               prefetch={false}
               className="inline-flex min-h-[46px] items-center rounded-xl bg-primary px-4 text-[15px] font-semibold text-primary-foreground transition hover:bg-[#394edb] hover:text-white"
             >
@@ -104,14 +112,14 @@ export function AdminCommandOverviewClient({
           </div>
 
           <div className="w-full min-w-0 sm:w-auto">
-            <label htmlFor="cmd-ay" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <label htmlFor="cmd-ay" className="block text-[15px] font-semibold text-foreground">
               Academic Year
             </label>
             <select
               id="cmd-ay"
               value={selectedAcademicYear ?? ''}
               onChange={(e) => applyFilter(selectedDepartmentId ?? '', e.target.value)}
-              className="mt-1 block w-full min-w-0 max-w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 sm:w-auto"
+              className="mt-1.5 block min-h-[46px] w-full min-w-0 max-w-full rounded-[11px] border border-input bg-background px-3.5 text-base outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 sm:w-auto"
             >
               <option value="">All Academic Years</option>
               {academicYears.map((ay) => (
@@ -141,21 +149,21 @@ export function AdminCommandOverviewClient({
           value={overview.studentCount}
           subtitle={`Engaged: ${overview.studentEngagementCount} · Directory`}
           icon={GraduationCap}
-          href="/admin/students"
+          href={studentsHref}
         />
         <KpiCard
           label="Faculty (Exact)"
           value={overview.facultyCount}
           subtitle={`${overview.departmentCount} depts · ${overview.courseCount} courses`}
           icon={UsersRound}
-          href="/admin/faculty"
+          href={facultyHref}
         />
         <KpiCard
           label="Pending Verifications"
           value={overview.pendingVerificationsCount}
           subtitle={`${overview.overdueVerificationsCount} overdue (>7d)`}
           icon={Clock}
-          href="/admin/verifications"
+          href={verifHref}
         />
         <KpiCard
           label="Verified Records"
@@ -172,11 +180,11 @@ export function AdminCommandOverviewClient({
           href="/admin/reports?type=CERT_RESEARCH_PATENT"
         />
         <KpiCard
-          label="Placement Outcomes"
+          label="Graduate Placements (Outcomes)"
           value={overview.placementOutcomes.placedOutcomeCount}
-          subtitle={`${overview.placementOutcomes.totalOffers} offers · ${overview.placementOutcomes.higherStudiesCount} higher studies`}
+          subtitle={`${overview.placementOutcomes.acceptedOffers} accepted · ${overview.placementOutcomes.totalOffers} offers · ${overview.placementOutcomes.higherStudiesCount} higher studies`}
           icon={Briefcase}
-          href="/admin/students?placementStatus=HAS_OFFERS"
+          href={placedHref}
         />
         <KpiCard
           label="Campus Events"

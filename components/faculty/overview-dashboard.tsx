@@ -238,6 +238,25 @@ export function FacultyOverviewDashboard({
               </Link>
 
               <Link
+                href="/faculty/research"
+                prefetch={false}
+                className="flex items-center justify-between gap-3 py-4 hover:text-[var(--focus)]"
+              >
+                <div className="flex items-center gap-3.5">
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#e9edff] text-[#4252d0] dark:bg-[#222a4d] dark:text-[#a8baff]">
+                    <Briefcase size={19} aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--ink)]">Research Grants</p>
+                    <p className="text-sm text-[var(--subtle)]">
+                      {counts.grants} {counts.grants === 1 ? 'grant' : 'grants'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight size={17} className="text-[var(--subtle)]" aria-hidden="true" />
+              </Link>
+
+              <Link
                 href="/faculty/consultancy"
                 prefetch={false}
                 className="flex items-center justify-between gap-3 py-4 hover:text-[var(--focus)]"
@@ -247,9 +266,9 @@ export function FacultyOverviewDashboard({
                     <Briefcase size={19} aria-hidden="true" />
                   </span>
                   <div>
-                    <p className="text-base font-semibold text-[var(--ink)]">Grants &amp; Consultancy</p>
+                    <p className="text-base font-semibold text-[var(--ink)]">Consultancy Projects</p>
                     <p className="text-sm text-[var(--subtle)]">
-                      {counts.grants} {counts.grants === 1 ? 'grant' : 'grants'} · {counts.consultancies} consultancy {counts.consultancies === 1 ? 'project' : 'projects'}
+                      {counts.consultancies} consultancy {counts.consultancies === 1 ? 'project' : 'projects'}
                     </p>
                   </div>
                 </div>
@@ -302,9 +321,6 @@ export function FacultyOverviewDashboard({
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-lg font-semibold">Portfolio snapshot</h2>
-              <Link href="/faculty/cv" prefetch={false} className="text-sm font-semibold text-white underline">
-                Open CV
-              </Link>
             </div>
             <p className="mt-3 text-4xl font-bold tracking-tight tabular-nums">
               {counts.publications + counts.patents + counts.grants}

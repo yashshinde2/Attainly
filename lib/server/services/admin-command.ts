@@ -111,6 +111,14 @@ export async function getAdminCommandOverview(input: {
   const deptCondFaculty = deptIdsParam
     ? Prisma.sql`AND fp."departmentId" = ANY(${deptIdsParam}::text[])`
     : Prisma.empty
+  const deptCondPub = deptIdsParam
+    ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM "PublicationContributor" pc
+        JOIN "FacultyProfile" fp2 ON fp2.institution_id = pc.institution_id AND fp2.id = pc."facultyProfileId"
+        WHERE pc.institution_id = t.institution_id AND pc."canonicalPublicationId" = t.id
+          AND fp2."departmentId" = ANY(${deptIdsParam}::text[])
+      )`
+    : Prisma.empty
   const deptCondDirect = deptIdsParam
     ? Prisma.sql`AND "departmentId" = ANY(${deptIdsParam}::text[])`
     : Prisma.empty
@@ -161,7 +169,7 @@ export async function getAdminCommandOverview(input: {
         (SELECT COUNT(*)::int FROM "StudentInternship" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondStudent} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "StudentPlacementOffer" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondStudent} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyDevelopmentProgram" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondFaculty} ${dateCondCreated}) +
-        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondPub} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyResearchGrant" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondFaculty} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyConsultancy" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondFaculty} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyPatent" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondFaculty} ${dateCondCreated})
@@ -172,21 +180,38 @@ export async function getAdminCommandOverview(input: {
         (SELECT COUNT(*)::int FROM "StudentResearchPaper" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondStudent} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "StudentPatent" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondStudent} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "StudentInternship" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondStudent} ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "StudentPlacementOffer" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondStudent} ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "StudentGraduateOutcome" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondStudent} ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "FacultyCertification" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "FacultyResearchPaper" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "FacultyPatent" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyDevelopmentProgram" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated}) +
-        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondPub} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyResearchGrant" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated}) +
-        (SELECT COUNT(*)::int FROM "FacultyConsultancy" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated})
+        (SELECT COUNT(*)::int FROM "FacultyConsultancy" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "FacultyContribution" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' ${deptCondFaculty} ${dateCondCreated})
       ) AS pending_count,
       (
         (SELECT COUNT(*)::int FROM "Achievement" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
         (SELECT COUNT(*)::int FROM "StudentCertification" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
+        (SELECT COUNT(*)::int FROM "StudentResearchPaper" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
+        (SELECT COUNT(*)::int FROM "StudentPatent" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
+        (SELECT COUNT(*)::int FROM "StudentInternship" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
+        (SELECT COUNT(*)::int FROM "StudentPlacementOffer" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
+        (SELECT COUNT(*)::int FROM "StudentGraduateOutcome" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondStudent}) +
+        (SELECT COUNT(*)::int FROM "FacultyCertification" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty}) +
+        (SELECT COUNT(*)::int FROM "FacultyResearchPaper" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty}) +
+        (SELECT COUNT(*)::int FROM "FacultyPatent" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty}) +
         (SELECT COUNT(*)::int FROM "FacultyDevelopmentProgram" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty}) +
-        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days})
+        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondPub}) +
+        (SELECT COUNT(*)::int FROM "FacultyResearchGrant" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty}) +
+        (SELECT COUNT(*)::int FROM "FacultyConsultancy" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty}) +
+        (SELECT COUNT(*)::int FROM "FacultyContribution" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'PENDING' AND t."createdAt" < ${cutoff7Days} ${deptCondFaculty})
       ) AS overdue_count,
       (
         (SELECT COUNT(*)::int FROM "StudentResearchPaper" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondStudent} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "StudentPatent" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondStudent} ${dateCondCreated}) +
-        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${dateCondCreated}) +
+        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondPub} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyResearchGrant" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondFaculty} ${dateCondCreated}) +
         (SELECT COUNT(*)::int FROM "FacultyPatent" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."verificationStatus" = 'VERIFIED' ${deptCondFaculty} ${dateCondCreated})
       ) AS research_verified_count,
@@ -198,13 +223,13 @@ export async function getAdminCommandOverview(input: {
       )) AS student_engagement_count,
       (SELECT COUNT(*)::int FROM "StudentPlacementOffer" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} ${deptCondStudent} ${dateCondCreated}) AS total_offers,
       (SELECT COUNT(*)::int FROM "StudentPlacementOffer" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t.status = 'ACCEPTED' ${deptCondStudent} ${dateCondCreated}) AS accepted_offers,
-      (SELECT COUNT(*)::int FROM "StudentGraduateOutcome" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."outcomeType" = 'PLACED' ${deptCondStudent}) AS placed_outcome_count,
-      (SELECT COUNT(*)::int FROM "StudentGraduateOutcome" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."outcomeType" = 'HIGHER_STUDIES' ${deptCondStudent}) AS higher_studies_count,
+      (SELECT COUNT(*)::int FROM "StudentGraduateOutcome" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."outcomeType" = 'PLACED' ${deptCondStudent} ${dateCondCreated}) AS placed_outcome_count,
+      (SELECT COUNT(*)::int FROM "StudentGraduateOutcome" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."outcomeType" = 'HIGHER_STUDIES' ${deptCondStudent} ${dateCondCreated}) AS higher_studies_count,
       (
         (SELECT COUNT(*)::int FROM "StudentCertification" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."fileUrl" IS NULL ${deptCondStudent}) +
         (SELECT COUNT(*)::int FROM "StudentResearchPaper" t JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId" WHERE t.institution_id = ${institutionId} AND t."fileUrl" IS NULL ${deptCondStudent}) +
         (SELECT COUNT(*)::int FROM "FacultyDevelopmentProgram" t JOIN "FacultyProfile" fp ON fp.institution_id = t.institution_id AND fp.id = t."facultyProfileId" WHERE t.institution_id = ${institutionId} AND t."documentUrl" IS NULL ${deptCondFaculty}) +
-        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."fileUrl" IS NULL)
+        (SELECT COUNT(*)::int FROM "CanonicalPublication" t WHERE t.institution_id = ${institutionId} AND t."fileUrl" IS NULL ${deptCondPub})
       ) AS missing_evidence_count
   `
 

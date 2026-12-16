@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useActionState, useState } from 'react'
+import { useActionState, useEffect, useState } from 'react'
 import { CheckSquare, Clock, ExternalLink, Eye, History, Sparkles, UserCheck } from 'lucide-react'
 import {
   assignVerificationReviewerAction,
@@ -192,11 +192,17 @@ function VerificationRow({
 
 export function AdminVerificationCenterClient({
   items,
+  totalCount,
+  page,
+  pageSize,
   reviewers,
   history,
   filters,
 }: {
   items: VerificationCenterItem[]
+  totalCount: number
+  page: number
+  pageSize: number
   reviewers: Array<{ id: string; name: string }>
   history: Array<{
     id: string
@@ -216,8 +222,27 @@ export function AdminVerificationCenterClient({
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkFeedback, setBulkFeedback] = useState<string | null>(null)
 
+  const filterKey = `${page}|${filters.itemType ?? ''}|${filters.departmentId ?? ''}|${filters.overdueOnly ?? ''}|${filters.assignedToMe ?? ''}`
+  useEffect(() => {
+    setSelectedKeys([])
+  }, [filterKey])
+
   const keyOf = (i: VerificationCenterItem) => `${i.itemType}::${i.id}`
   const selectedItems = items.filter((i) => selectedKeys.includes(keyOf(i)))
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
+  const rangeStart = totalCount === 0 ? 0 : (page - 1) * pageSize + 1
+  const rangeEnd = totalCount === 0 ? 0 : (page - 1) * pageSize + items.length
+
+  const buildPageHref = (targetPage: number) => {
+    const sp = new URLSearchParams()
+    if (filters.itemType) sp.set('itemType', filters.itemType)
+    if (filters.departmentId) sp.set('departmentId', filters.departmentId)
+    if (filters.overdueOnly) sp.set('overdueOnly', filters.overdueOnly)
+    if (filters.assignedToMe) sp.set('assignedToMe', filters.assignedToMe)
+    if (targetPage > 1) sp.set('page', String(targetPage))
+    const qs = sp.toString()
+    return qs ? `/admin/verifications?${qs}` : '/admin/verifications'
+  }
 
   const runBulkDecision = async (decision: 'VERIFIED' | 'REJECTED') => {
     if (selectedItems.length === 0) return
@@ -238,11 +263,26 @@ export function AdminVerificationCenterClient({
           })),
         }),
       })
-      const json = await res.json()
+      const json = (await res.json()) as {
+        error?: string
+        succeededCount?: number
+        failedCount?: number
+        results?: Array<{ itemType: string; itemId: string; status: 'SUCCEEDED' | 'FAILED'; error?: string }>
+      }
       if (!res.ok) throw new Error(json.error || 'Bulk action failed.')
-      setBulkFeedback(`Bulk ${decision}: ${json.succeededCount} succeeded, ${json.failedCount} failed.`)
-      setSelectedKeys([])
-      setBulkReason('')
+      const failedResults = (json.results ?? []).filter((r) => r.status === 'FAILED')
+      if (failedResults.length > 0) {
+        const failedSet = new Set(failedResults.map((r) => `${r.itemType}::${r.itemId}`))
+        setSelectedKeys((prev) => prev.filter((k) => failedSet.has(k)))
+        const firstErr = failedResults[0]?.error ? ` (${failedResults[0].error})` : ''
+        setBulkFeedback(
+          `Bulk ${decision}: ${json.succeededCount ?? 0} succeeded, ${failedResults.length} failed${firstErr}. Failed items remain selected for retry.`,
+        )
+      } else {
+        setBulkFeedback(`Bulk ${decision}: ${json.succeededCount ?? 0} succeeded, 0 failed.`)
+        setSelectedKeys([])
+        setBulkReason('')
+      }
       router.refresh()
     } catch (err) {
       setBulkFeedback(err instanceof Error ? err.message : 'Bulk action failed.')
@@ -277,8 +317,11 @@ export function AdminVerificationCenterClient({
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-lg font-semibold">Centralized Verification Center</h1>
-            <p className="text-xs text-muted-foreground">
-              {items.length} pending {items.length === 1 ? 'claim' : 'claims'} &bull; Self-verification is blocked
+            <p className="text-sm text-muted-foreground">
+              {totalCount === 0
+                ? '0 pending claims'
+                : `Showing ${rangeStart}–${rangeEnd} of ${totalCount} pending ${totalCount === 1 ? 'claim' : 'claims'}`}{' '}
+              &bull; Self-verification is blocked
             </p>
           </div>
           <button
@@ -299,7 +342,7 @@ export function AdminVerificationCenterClient({
                 checked={items.length > 0 && selectedKeys.length === items.length}
                 onChange={(e) => setSelectedKeys(e.target.checked ? items.map(keyOf) : [])}
               />
-              <span>Select all ({selectedKeys.length} selected)</span>
+              <span>Select this page ({selectedKeys.length} selected)</span>
             </label>
             {selectedKeys.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
@@ -335,8 +378,14 @@ export function AdminVerificationCenterClient({
           </p>
         )}
 
-        <form action="/admin/verifications" method="GET" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/20 p-3.5 text-xs">
-          <select name="itemType" defaultValue={filters.itemType ?? ''} className="rounded-xl border border-input bg-background px-3 py-2 outline-none">
+        <form action="/admin/verifications" method="GET" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/20 p-3.5 text-sm">
+          {filters.departmentId && <input type="hidden" name="departmentId" value={filters.departmentId} />}
+          <select
+            name="itemType"
+            aria-label="Filter by record type"
+            defaultValue={filters.itemType ?? ''}
+            className="min-h-[44px] rounded-xl border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+          >
             <option value="">All Record Types</option>
             <option value="ACHIEVEMENT">Student Achievements</option>
             <option value="CERTIFICATION">Student Certifications</option>
@@ -347,7 +396,9 @@ export function AdminVerificationCenterClient({
             <option value="GRADUATE_OUTCOME">Graduate Outcomes</option>
             <option value="FACULTY_FDP">Faculty FDPs</option>
             <option value="FACULTY_CERTIFICATION">Faculty Certifications</option>
-            <option value="CANONICAL_PUBLICATION">Faculty Publications</option>
+            <option value="FACULTY_RESEARCH_PAPER">Faculty Research Papers</option>
+            <option value="FACULTY_PATENT">Faculty Patents</option>
+            <option value="CANONICAL_PUBLICATION">Faculty Publications (Canonical)</option>
             <option value="FACULTY_GRANT">Faculty Grants</option>
             <option value="FACULTY_CONSULTANCY">Faculty Consultancy</option>
             <option value="FACULTY_CONTRIBUTION">Faculty Contributions</option>
@@ -386,6 +437,40 @@ export function AdminVerificationCenterClient({
             })}
           </div>
         )}
+
+        {totalPages > 1 && (
+          <nav aria-label="Verification pagination" className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm">
+            <span className="text-muted-foreground">
+              Page {page} of {totalPages} ({totalCount} total)
+            </span>
+            <div className="flex items-center gap-2">
+              {page > 1 ? (
+                <Link
+                  href={buildPageHref(page - 1)}
+                  className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3.5 font-medium hover:bg-muted"
+                >
+                  Previous
+                </Link>
+              ) : (
+                <span className="inline-flex min-h-[40px] items-center rounded-xl border border-border/50 px-3.5 text-muted-foreground/50">
+                  Previous
+                </span>
+              )}
+              {page < totalPages ? (
+                <Link
+                  href={buildPageHref(page + 1)}
+                  className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3.5 font-medium hover:bg-muted"
+                >
+                  Next
+                </Link>
+              ) : (
+                <span className="inline-flex min-h-[40px] items-center rounded-xl border border-border/50 px-3.5 text-muted-foreground/50">
+                  Next
+                </span>
+              )}
+            </div>
+          </nav>
+        )}
       </section>
 
       {/* Verification Audit History */}
@@ -411,6 +496,40 @@ export function AdminVerificationCenterClient({
               </div>
             ))}
           </div>
+        )}
+
+        {totalPages > 1 && (
+          <nav aria-label="Verification pagination" className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm">
+            <span className="text-muted-foreground">
+              Page {page} of {totalPages} ({totalCount} total)
+            </span>
+            <div className="flex items-center gap-2">
+              {page > 1 ? (
+                <Link
+                  href={buildPageHref(page - 1)}
+                  className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3.5 font-medium hover:bg-muted"
+                >
+                  Previous
+                </Link>
+              ) : (
+                <span className="inline-flex min-h-[40px] items-center rounded-xl border border-border/50 px-3.5 text-muted-foreground/50">
+                  Previous
+                </span>
+              )}
+              {page < totalPages ? (
+                <Link
+                  href={buildPageHref(page + 1)}
+                  className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3.5 font-medium hover:bg-muted"
+                >
+                  Next
+                </Link>
+              ) : (
+                <span className="inline-flex min-h-[40px] items-center rounded-xl border border-border/50 px-3.5 text-muted-foreground/50">
+                  Next
+                </span>
+              )}
+            </div>
+          </nav>
         )}
       </section>
     </div>

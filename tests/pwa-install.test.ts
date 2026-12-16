@@ -84,7 +84,7 @@ test('PWA manifest, layout metadata, global provider, and portal InstallPrompt w
   const installPrompt = readFileSync(join(ROOT, 'components/install-prompt.tsx'), 'utf8')
   assert.ok(installPrompt.includes('isStandalone || isInstalled'), 'InstallPrompt must only hide when installed/standalone')
 
-  for (const file of ['app/page.tsx', 'app/login/page.tsx', 'components/app-shell.tsx']) {
+  for (const file of ['app/page.tsx', 'app/login/page.tsx', 'components/shared/portal-shell.tsx']) {
     const src = readFileSync(join(ROOT, file), 'utf8')
     assert.ok(src.includes('InstallPrompt'), `${file} must render InstallPrompt`)
   }
@@ -128,9 +128,11 @@ test('Phase 13A.6: PwaInstallProvider exposes Install Now when prompt ready and 
   assert.match(manifestSrc, /maskable/)
 })
 
-test('Phase 13A.6: AppShell defers mobile drawer close until route commits and prefetches heavy tabs on intent', () => {
-  const shellSrc = readFileSync(join(ROOT, 'components/app-shell.tsx'), 'utf8')
-  assert.match(shellSrc, /useEffect\(\(\)\s*=>\s*\{\s*setPendingHref\(null\)\s*setMobileOpen\(false\)\s*\},\s*\[pathname\]\)/)
-  assert.ok(shellSrc.includes('onMouseEnter={() => router.prefetch(item.href)}'))
-  assert.ok(shellSrc.includes('onTouchStart={() => router.prefetch(item.href)}'))
+test('Phase 13A.6 / 13C.9: PortalShell closes menus on navigation and prefetches only on intent', () => {
+  const appShellSrc = readFileSync(join(ROOT, 'components/app-shell.tsx'), 'utf8')
+  const portalShellSrc = readFileSync(join(ROOT, 'components/shared/portal-shell.tsx'), 'utf8')
+  assert.ok(appShellSrc.includes('<PortalShell'))
+  assert.match(portalShellSrc, /useEffect\(\(\)\s*=>\s*\{\s*setOpenMenu\(null\)\s*\},\s*\[pathname\]\)/)
+  assert.ok(portalShellSrc.includes('prefetch={false}'))
+  assert.ok(portalShellSrc.includes('onMouseEnter={() => router.prefetch(sub.href)}'))
 })

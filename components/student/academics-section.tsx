@@ -83,7 +83,10 @@ export function StudentAcademicsSection({
                 semesterNumber: s.semesterNumber,
                 cgpaAtSemester: s.cgpaAtSemester,
                 sgpa: s.sgpa,
+                gradingScaleMax: s.gradingScaleMax,
+                gradingScaleType: s.gradingScaleType,
               }))}
+              scaleMax={policy.scaleMax}
               link={<span className="text-sm text-[#dce4ff]">{sortedSemesters.length} recorded</span>}
             />
           </div>
@@ -134,25 +137,38 @@ export function StudentAcademicsSection({
         <div className="mt-4 divide-y divide-border">
           {sortedSemesters.map((sem) =>
             editingSemId === sem.id ? (
-              <form key={sem.id} action={semEditAction} className="grid gap-3 py-3 sm:grid-cols-4">
+              <form key={sem.id} action={semEditAction} className="grid gap-3 py-4 sm:grid-cols-4">
                 <input type="hidden" name="id" value={sem.id} />
-                <input
-                  name="semesterNumber"
-                  type="number"
-                  min={1}
-                  max={maxCompletedSemester ?? 12}
-                  defaultValue={sem.semesterNumber}
-                  required
-                  className={studentFieldClass}
-                />
-                <input name="sgpa" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.sgpa} required className={studentFieldClass} />
-                <input name="cgpaAtSemester" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.cgpaAtSemester} required className={studentFieldClass} />
-                <input name="backlogCount" type="number" min={0} defaultValue={sem.backlogCount ?? 0} className={studentFieldClass} />
+                <div>
+                  <label htmlFor={`edit-sem-num-${sem.id}`} className={studentLabelClass}>Semester *</label>
+                  <input
+                    id={`edit-sem-num-${sem.id}`}
+                    name="semesterNumber"
+                    type="number"
+                    min={1}
+                    max={maxCompletedSemester ?? 12}
+                    defaultValue={sem.semesterNumber}
+                    required
+                    className={studentFieldClass}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`edit-sem-sgpa-${sem.id}`} className={studentLabelClass}>SGPA *</label>
+                  <input id={`edit-sem-sgpa-${sem.id}`} name="sgpa" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.sgpa} required className={studentFieldClass} />
+                </div>
+                <div>
+                  <label htmlFor={`edit-sem-cgpa-${sem.id}`} className={studentLabelClass}>CGPA *</label>
+                  <input id={`edit-sem-cgpa-${sem.id}`} name="cgpaAtSemester" type="number" step={policy.step} min={0} max={sem.gradingScaleMax ?? policy.scaleMax} defaultValue={sem.cgpaAtSemester} required className={studentFieldClass} />
+                </div>
+                <div>
+                  <label htmlFor={`edit-sem-backlogs-${sem.id}`} className={studentLabelClass}>Backlogs</label>
+                  <input id={`edit-sem-backlogs-${sem.id}`} name="backlogCount" type="number" min={0} defaultValue={sem.backlogCount ?? 0} className={studentFieldClass} />
+                </div>
                 <div className="sm:col-span-4 flex items-center gap-2">
-                  <button type="submit" disabled={semEditPending} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
+                  <button type="submit" disabled={semEditPending} className="min-h-[44px] rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
                     {semEditPending ? 'Updating…' : 'Save'}
                   </button>
-                  <button type="button" onClick={() => setEditingSemId(null)} className="rounded-lg border border-border px-3 py-1.5 text-xs">
+                  <button type="button" onClick={() => setEditingSemId(null)} className="min-h-[44px] rounded-xl border border-border px-4 py-2 text-sm font-medium">
                     Cancel
                   </button>
                   <ActionMessage state={semEditState} />

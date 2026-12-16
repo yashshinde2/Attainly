@@ -33,10 +33,12 @@ test('Phase 13A.3 DEF-004: App Router defines error.tsx, global-error.tsx, and n
 })
 
 test('Phase 13A.3: bulk verification route maps AuthenticationRequiredError to 401 and AuthorizationError to 403', () => {
-  const src = readFileSync(join(ROOT, 'app/api/admin/verifications/bulk/route.ts'), 'utf8')
-  assert.ok(src.includes('AuthenticationRequiredError'), 'Expected AuthenticationRequiredError handling')
-  assert.ok(src.includes('? 401'), 'Expected 401 status for unauthenticated requests')
-  assert.ok(src.includes('? 403'), 'Expected 403 status for unauthorized requests')
+  const routeSrc = readFileSync(join(ROOT, 'app/api/admin/verifications/bulk/route.ts'), 'utf8')
+  const apiErrSrc = readFileSync(join(ROOT, 'lib/server/api-error.ts'), 'utf8')
+  assert.ok(routeSrc.includes('apiErrorResponse'), 'Expected bulk verification route to use apiErrorResponse')
+  assert.ok(apiErrSrc.includes('AuthenticationRequiredError'), 'Expected AuthenticationRequiredError handling')
+  assert.ok(apiErrSrc.includes('status: 401'), 'Expected 401 status for unauthenticated requests')
+  assert.ok(apiErrSrc.includes('status: 403'), 'Expected 403 status for unauthorized requests')
 })
 
 test('Phase 13A.3: Attainly manifest & layout reference only Attainly icon assets', () => {

@@ -80,6 +80,16 @@
   --input: #dfe4ed;
   --ring: #394edb;
 
+  /* Shared Portal & Auth Aliases */
+  --canvas: #f5f6f9;
+  --surface: #ffffff;
+  --ink: #172035;
+  --muted-ink: #5d687d;
+  --subtle: #5d687d;
+  --stroke: #dfe4ed;
+  --focus: #394edb;
+  --pale: #eef1ff;
+
   /* Semantic Status Tokens (WCAG AA contrast) */
   --status-verified: oklch(0.39 0.11 162);
   --status-verified-bg: oklch(0.94 0.04 162);
@@ -133,6 +143,17 @@
   --destructive: #f87171;
 
   --border: #323d54;
+  --input: #323d54;
+  --ring: #a8baff;
+
+  --canvas: #101421;
+  --surface: #1c2334;
+  --ink: #f3f5ff;
+  --muted-ink: #bac3d7;
+  --subtle: #bac3d7;
+  --stroke: #323d54;
+  --focus: #a8baff;
+  --pale: #293458;
   --input: #414d64;
   --ring: #a8baff;
 

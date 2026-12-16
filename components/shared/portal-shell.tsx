@@ -66,7 +66,8 @@ const CREATE_TARGETS: Record<PortalType, Array<{ label: string; href: string; hi
     { label: 'Teaching workload', href: '/faculty/experience', hint: 'Courses, divisions & weekly hours' },
     { label: 'Research publication', href: '/faculty/research', hint: 'Papers, DOIs, patents & grants' },
     { label: 'FDP / Workshop', href: '/faculty/development', hint: 'Professional development programs' },
-    { label: 'Consultancy / Contribution', href: '/faculty/consultancy', hint: 'Industry projects & service' },
+    { label: 'Consultancy project', href: '/faculty/consultancy', hint: 'Industry projects & retainers' },
+    { label: 'Institutional contribution', href: '/faculty/contributions', hint: 'Committees, governance & service' },
     { label: 'Qualification', href: '/faculty/qualifications', hint: 'Academic degrees & specializations' },
     { label: 'Upload document', href: '/faculty/documents', hint: 'Faculty evidence vault' },
   ],
@@ -122,6 +123,10 @@ export function PortalShell({
   >([])
   const searchSeqRef = useRef(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const sheetPanelRef = useRef<HTMLDivElement>(null)
+  const sheetCloseRef = useRef<HTMLButtonElement>(null)
+  const lastFocusedRef = useRef<HTMLElement | null>(null)
+  const prevMenuRef = useRef<string | null>(null)
 
   const allItems: NavItemConfig[] = navGroups.flatMap((g) => g.items)
   const permittedHrefs = new Set(allItems.map((i) => i.href))
@@ -130,14 +135,6 @@ export function PortalShell({
   useEffect(() => {
     setOpenMenu(null)
   }, [pathname])
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
 
   useEffect(() => {
     const q = globalSearch.trim()
@@ -285,15 +282,69 @@ export function PortalShell({
 
   const isWideAdmin = portal === 'admin' && WIDE_ADMIN_PREFIXES.some((p) => pathname.startsWith(p))
   const showDemoBanner =
-    institutionName.includes('D. Y. Patil School of Engineering and Management') ||
-    process.env.NEXT_PUBLIC_ATTAINLY_DEMO_MODE === 'true'
+    process.env.NEXT_PUBLIC_ATTAINLY_DEMO_MODE === 'true' ||
+    userEmail.toLowerCase().endsWith('.attainly.demo') ||
+    institutionName.includes('(Synthetic Demo)')
 
   const activeSheetItems =
     openMenu === 'mobile-more'
       ? allItems.map((i) => ({ label: i.label, href: i.href }))
       : openMenu === 'add'
         ? createItems.map((c) => ({ label: c.label, href: c.href, hint: c.hint }))
-        : topItems.find((t) => t.id === openMenu)?.menuItems ?? []
+        : openMenu === 'portfolio' && portal === 'faculty' && permittedHrefs.has('/faculty/events')
+          ? [
+              ...(topItems.find((t) => t.id === openMenu)?.menuItems ?? []),
+              ...pickPermitted(['/faculty/events']),
+            ]
+          : topItems.find((t) => t.id === openMenu)?.menuItems ?? []
+
+  const isMobileSheetOpen = Boolean(openMenu && !['search', 'profile'].includes(openMenu) && activeSheetItems.length > 0)
+
+  useEffect(() => {
+    if (openMenu && !prevMenuRef.current) {
+      lastFocusedRef.current = document.activeElement as HTMLElement | null
+    }
+    if (!openMenu && prevMenuRef.current) {
+      const target = lastFocusedRef.current
+      lastFocusedRef.current = null
+      if (target && typeof target.focus === 'function') {
+        requestAnimationFrame(() => target.focus())
+      }
+    }
+    prevMenuRef.current = openMenu
+  }, [openMenu])
+
+  useEffect(() => {
+    if (isMobileSheetOpen) {
+      requestAnimationFrame(() => sheetCloseRef.current?.focus())
+    }
+  }, [isMobileSheetOpen])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null)
+        return
+      }
+      if (e.key === 'Tab' && isMobileSheetOpen && sheetPanelRef.current) {
+        const focusables = sheetPanelRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMobileSheetOpen])
 
   return (
     <div className={styles.workspace}>
@@ -580,10 +631,10 @@ export function PortalShell({
         )}
       </header>
 
-      <main className={isWideAdmin ? styles.contentWide : styles.content}>{children}</main>
+      <main inert={isMobileSheetOpen ? true : undefined} className={isWideAdmin ? styles.contentWide : styles.content}>{children}</main>
 
       {/* Mobile Bottom Sheet for Menus & Quick Actions */}
-      {openMenu && !['search', 'profile'].includes(openMenu) && activeSheetItems.length > 0 && (
+      {isMobileSheetOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end bg-black/40 min-[871px]:hidden"
           role="dialog"
@@ -593,16 +644,20 @@ export function PortalShell({
             if (e.target === e.currentTarget) setOpenMenu(null)
           }}
         >
-          <div className="max-h-[82dvh] w-full overflow-y-auto rounded-t-[22px] bg-[var(--surface)] p-5 pb-[calc(24px+env(safe-area-inset-bottom))] shadow-2xl">
+          <div
+            ref={sheetPanelRef}
+            className="max-h-[82dvh] w-full overflow-y-auto rounded-t-[22px] bg-[var(--surface)] p-5 pb-[calc(24px+env(safe-area-inset-bottom))] shadow-2xl"
+          >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg font-bold text-foreground">
                 {openMenu === 'add' ? (portal === 'admin' ? 'Quick actions' : 'Add record') : 'All destinations'}
               </h2>
               <button
+                ref={sheetCloseRef}
                 type="button"
                 aria-label="Close menu"
                 onClick={() => setOpenMenu(null)}
-                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-[var(--subtle)] hover:bg-[var(--canvas)]"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-[var(--subtle)] hover:bg-[var(--canvas)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
               >
                 <X size={20} />
               </button>
@@ -633,6 +688,7 @@ export function PortalShell({
 
       {/* Mobile Fixed Safe-Area Bottom Navigation */}
       <nav
+        inert={isMobileSheetOpen ? true : undefined}
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-[var(--stroke)] bg-[var(--surface)] py-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] min-[871px]:hidden"
       >

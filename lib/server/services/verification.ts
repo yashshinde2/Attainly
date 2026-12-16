@@ -629,6 +629,31 @@ export interface VerificationCenterItem extends PendingVerificationItem {
   rejectionReason: string | null
 }
 
+export interface VerificationCenterPageResult {
+  items: VerificationCenterItem[]
+  totalCount: number
+  page: number
+  pageSize: number
+}
+
+export async function listVerificationCenterQueuePaged(input: {
+  principal: AuthenticatedPrincipal
+  status?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
+  itemType?: string
+  departmentId?: string
+  overdueOnly?: boolean
+  assignedToMe?: boolean
+  limit?: number
+  offset?: number
+}): Promise<VerificationCenterPageResult> {
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 50)
+  const offset = Math.max(input.offset ?? 0, 0)
+  const page = Math.floor(offset / limit) + 1
+  const items = await listVerificationCenterQueueInternal({ ...input, limit, offset })
+  const totalCount = items.totalCount
+  return { items: items.rows, totalCount, page, pageSize: limit }
+}
+
 export async function listVerificationCenterQueue(input: {
   principal: AuthenticatedPrincipal
   status?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
@@ -639,13 +664,27 @@ export async function listVerificationCenterQueue(input: {
   limit?: number
   offset?: number
 }): Promise<VerificationCenterItem[]> {
+  const result = await listVerificationCenterQueueInternal(input)
+  return result.rows
+}
+
+async function listVerificationCenterQueueInternal(input: {
+  principal: AuthenticatedPrincipal
+  status?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
+  itemType?: string
+  departmentId?: string
+  overdueOnly?: boolean
+  assignedToMe?: boolean
+  limit?: number
+  offset?: number
+}): Promise<{ rows: VerificationCenterItem[]; totalCount: number }> {
   requirePermission(input.principal, 'record:verify')
   const { institutionId } = input.principal
   const allowedDepts = await resolveDepartmentScope(input.principal)
   if (input.departmentId) assertDepartmentAccess(allowedDepts, input.departmentId)
 
   const effectiveDepts = input.departmentId ? [input.departmentId] : allowedDepts
-  if (effectiveDepts && effectiveDepts.length === 0) return []
+  if (effectiveDepts && effectiveDepts.length === 0) return { rows: [], totalCount: 0 }
 
   const statusFilter = input.status ?? 'PENDING'
   const statusCond =
@@ -923,60 +962,75 @@ export async function listVerificationCenterQueue(input: {
   const selectedBranches = input.itemType
     ? branches.filter((b) => b.key === input.itemType)
     : branches
-  if (selectedBranches.length === 0) return []
+  if (selectedBranches.length === 0) return { rows: [], totalCount: 0 }
 
   const unionSql = Prisma.join(selectedBranches.map((b) => b.sql), ' UNION ALL ')
   const assignedCond = input.assignedToMe
     ? Prisma.sql`WHERE va."assignedToUserId" = ${input.principal.userId}`
     : Prisma.empty
-  const limit = Math.min(Math.max(input.limit ?? 100, 1), 500)
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 500)
   const offset = Math.max(input.offset ?? 0, 0)
 
-  const rows = await prisma.$queryRaw<
-    Array<{
-      id: string
-      item_type: PendingVerificationItem['itemType']
-      title: string
-      student_name: string
-      student_email: string
-      enrollment_number: string | null
-      submitted_at: Date
-      details: string | null
-      file_url: string | null
-      version: number
-      verification_status: string
-      department_id: string | null
-      rejection_reason: string | null
-      assigned_to_user_id: string | null
-      assigned_reviewer_name: string | null
-    }>
-  >`
-    WITH queue AS (
-      ${unionSql}
-    )
-    SELECT
-      q.*,
-      va."assignedToUserId" AS assigned_to_user_id,
-      CASE
-        WHEN rev.id IS NOT NULL THEN TRIM(CONCAT(rev."firstName", ' ', rev."lastName"))
-        ELSE NULL
-      END AS assigned_reviewer_name
-    FROM queue q
-    LEFT JOIN "VerificationAssignment" va
-      ON va.institution_id = ${institutionId}
-     AND va."itemType" = q.item_type
-     AND va."itemId" = q.id
-    LEFT JOIN "User" rev
-      ON rev.institution_id = va.institution_id
-     AND rev.id = va."assignedToUserId"
-    ${assignedCond}
-    ORDER BY q.submitted_at DESC
-    LIMIT ${limit}
-    OFFSET ${offset}
-  `
+  const [rows, countRows] = await Promise.all([
+    prisma.$queryRaw<
+      Array<{
+        id: string
+        item_type: PendingVerificationItem['itemType']
+        title: string
+        student_name: string
+        student_email: string
+        enrollment_number: string | null
+        submitted_at: Date
+        details: string | null
+        file_url: string | null
+        version: number
+        verification_status: string
+        department_id: string | null
+        rejection_reason: string | null
+        assigned_to_user_id: string | null
+        assigned_reviewer_name: string | null
+      }>
+    >`
+      WITH queue AS (
+        ${unionSql}
+      )
+      SELECT
+        q.*,
+        va."assignedToUserId" AS assigned_to_user_id,
+        CASE
+          WHEN rev.id IS NOT NULL THEN TRIM(CONCAT(rev."firstName", ' ', rev."lastName"))
+          ELSE NULL
+        END AS assigned_reviewer_name
+      FROM queue q
+      LEFT JOIN "VerificationAssignment" va
+        ON va.institution_id = ${institutionId}
+       AND va."itemType" = q.item_type
+       AND va."itemId" = q.id
+      LEFT JOIN "User" rev
+        ON rev.institution_id = va.institution_id
+       AND rev.id = va."assignedToUserId"
+      ${assignedCond}
+      ORDER BY q.submitted_at DESC, q.item_type ASC, q.id ASC
+      LIMIT ${limit}
+      OFFSET ${offset}
+    `,
+    prisma.$queryRaw<Array<{ total_count: number }>>`
+      WITH queue AS (
+        ${unionSql}
+      )
+      SELECT COUNT(*)::int AS total_count
+      FROM queue q
+      LEFT JOIN "VerificationAssignment" va
+        ON va.institution_id = ${institutionId}
+       AND va."itemType" = q.item_type
+       AND va."itemId" = q.id
+      ${assignedCond}
+    `,
+  ])
 
+  const totalCount = countRows[0]?.total_count ?? 0
   const cutoffMs = cutoff7.getTime()
-  return rows.map((row) => ({
+  const mappedRows = rows.map((row) => ({
     id: row.id,
     itemType: row.item_type,
     title: row.title,
@@ -994,6 +1048,7 @@ export async function listVerificationCenterQueue(input: {
     assignedReviewerName: row.assigned_reviewer_name,
     rejectionReason: row.rejection_reason,
   }))
+  return { rows: mappedRows, totalCount }
 }
 
 export async function assignVerificationReviewer(input: {
@@ -1148,10 +1203,13 @@ export async function bulkDecideVerifications(input: {
 }) {
   requirePermission(input.principal, 'record:verify')
   if (input.items.length === 0 || input.items.length > 50) {
-    throw new Error('Select between 1 and 50 items for bulk review.')
+    throw Object.assign(new Error('Select between 1 and 50 items for bulk review.'), { statusCode: 400 })
+  }
+  if (input.decision !== 'VERIFIED' && input.decision !== 'REJECTED') {
+    throw Object.assign(new Error('Invalid verification decision.'), { statusCode: 400 })
   }
   if (input.decision === 'REJECTED' && !input.rejectionReason?.trim()) {
-    throw new Error('A correction/rejection reason is required for bulk rejection.')
+    throw Object.assign(new Error('A correction/rejection reason is required for bulk rejection.'), { statusCode: 400 })
   }
 
   let succeededCount = 0

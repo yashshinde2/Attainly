@@ -110,20 +110,22 @@ export function DocumentVaultClient({
 
       <div className="flex flex-wrap items-center gap-3 rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-4">
         <div className="relative flex-1 min-w-[200px]">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             type="search"
+            aria-label="Search documents by filename or record type"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && applyFilters(1)}
             placeholder="Search filename or record type…"
-            className="w-full rounded-xl border border-input bg-background py-2 pl-9 pr-3 text-sm"
+            className="min-h-[46px] w-full rounded-[11px] border border-input bg-background py-2 pl-10 pr-3.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
           />
         </div>
         <select
+          aria-label="Filter documents by department"
           value={departmentId}
           onChange={(e) => setDepartmentId(e.target.value)}
-          className="rounded-xl border border-input bg-background px-3 py-2 text-xs font-medium"
+          className="min-h-[46px] rounded-[11px] border border-input bg-background px-3.5 py-2 text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
         >
           <option value="">All Departments</option>
           {departments.map((d) => (
@@ -131,9 +133,10 @@ export function DocumentVaultClient({
           ))}
         </select>
         <select
+          aria-label="Filter documents by owner role"
           value={ownerRole}
           onChange={(e) => setOwnerRole(e.target.value)}
-          className="rounded-xl border border-input bg-background px-3 py-2 text-xs font-medium"
+          className="min-h-[46px] rounded-[11px] border border-input bg-background px-3.5 py-2 text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
         >
           <option value="">All Roles</option>
           <option value="STUDENT">Students</option>
@@ -143,7 +146,7 @@ export function DocumentVaultClient({
           type="button"
           disabled={isPending}
           onClick={() => applyFilters(1)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-xs font-semibold text-secondary-foreground disabled:opacity-60"
+          className="inline-flex min-h-[46px] items-center gap-1.5 rounded-[11px] bg-secondary px-4 py-2 text-[15px] font-semibold text-secondary-foreground disabled:opacity-60"
         >
           {isPending && <Loader2 size={13} className="animate-spin" />}
           Apply Filters

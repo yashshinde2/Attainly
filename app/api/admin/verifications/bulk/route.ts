@@ -1,21 +1,39 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { AuthorizationError } from '@/lib/server/authorization'
-import { AuthenticationRequiredError } from '@/lib/server/action-guard'
+import { apiErrorResponse, ClientError } from '@/lib/server/api-error'
 import {
   applyReviewerAssignmentRules,
   bulkDecideVerifications,
   type BulkVerificationItemInput,
 } from '@/lib/server/services/verification'
 
+function isValidBulkItem(item: unknown): item is BulkVerificationItemInput {
+  if (!item || typeof item !== 'object') return false
+  const rec = item as Record<string, unknown>
+  return (
+    typeof rec.itemType === 'string' &&
+    rec.itemType.trim().length > 0 &&
+    typeof rec.itemId === 'string' &&
+    rec.itemId.trim().length > 0 &&
+    typeof rec.expectedVersion === 'number' &&
+    Number.isInteger(rec.expectedVersion) &&
+    rec.expectedVersion >= 0
+  )
+}
+
 export async function POST(request: NextRequest) {
   try {
     const principal = await getCurrentPrincipal()
-    const body = (await request.json()) as {
-      action?: 'decide' | 'auto_assign'
-      items?: BulkVerificationItemInput[]
-      decision?: 'VERIFIED' | 'REJECTED'
-      rejectionReason?: string | null
+    const raw = (await request.json()) as unknown
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new ClientError('Invalid bulk verification request body.', 400)
+    }
+
+    const body = raw as {
+      action?: unknown
+      items?: unknown
+      decision?: unknown
+      rejectionReason?: unknown
     }
 
     if (body.action === 'auto_assign') {
@@ -23,21 +41,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(result, { status: 200 })
     }
 
+    if (body.action !== 'decide') {
+      throw new ClientError('A recognized bulk verification action ("decide" or "auto_assign") is required.', 400)
+    }
+
+    if (body.decision !== 'VERIFIED' && body.decision !== 'REJECTED') {
+      throw new ClientError('A valid bulk verification decision ("VERIFIED" or "REJECTED") is required.', 400)
+    }
+
+    if (!Array.isArray(body.items) || body.items.length === 0 || !body.items.every(isValidBulkItem)) {
+      throw new ClientError('Bulk verification items must be a non-empty array of valid items.', 400)
+    }
+
+    if (body.rejectionReason !== undefined && body.rejectionReason !== null && typeof body.rejectionReason !== 'string') {
+      throw new ClientError('Rejection reason must be a string.', 400)
+    }
+
     const result = await bulkDecideVerifications({
       principal,
-      items: Array.isArray(body.items) ? body.items : [],
-      decision: body.decision === 'REJECTED' ? 'REJECTED' : 'VERIFIED',
+      items: body.items,
+      decision: body.decision,
       rejectionReason: body.rejectionReason ?? null,
     })
     return NextResponse.json(result, { status: 200 })
   } catch (error) {
-    const status =
-      error instanceof AuthenticationRequiredError
-        ? 401
-        : error instanceof AuthorizationError
-          ? 403
-          : 400
-    const message = error instanceof Error ? error.message : 'Bulk verification action failed.'
-    return NextResponse.json({ error: message }, { status })
+    return apiErrorResponse(error, 'Bulk verification action failed.')
   }
 }

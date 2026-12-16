@@ -45,10 +45,10 @@ const workflowSteps = [
 
 export default function Home() {
   return (
-    <main className="min-h-screen bg-[var(--canvas)] text-[var(--ink)]">
-      <header className="sticky top-0 z-20 border-b border-[var(--stroke)] bg-[var(--surface)]/95 backdrop-blur-sm">
+    <main className="min-h-screen bg-background text-foreground">
+      <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-[1220px] items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
-          <Link href="/" className="inline-flex items-center">
+          <Link href="/" className="inline-flex items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <AttainlyLogo size="md" showWordmark />
           </Link>
           <div className="flex items-center gap-2.5">
@@ -58,7 +58,7 @@ export default function Home() {
             <ThemeToggle />
             <Link
               href="/login"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-[11px] bg-[#172035] px-5 py-2.5 text-[15px] font-semibold text-white transition hover:bg-[#232f4d] dark:bg-[#394edb] dark:hover:bg-[#495de6]"
+              className="hidden min-h-[44px] items-center gap-2 rounded-[11px] bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
             >
               Sign in
               <ArrowRight size={16} aria-hidden="true" />
@@ -70,27 +70,27 @@ export default function Home() {
       <section className="mx-auto max-w-[1220px] px-5 pt-10 pb-12 sm:px-8 sm:pt-14 sm:pb-16">
         <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]">
           <div>
-            <p className="inline-flex items-center gap-2 rounded-full border border-[var(--stroke)] bg-[var(--surface)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--muted-ink)]">
+            <p className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] font-semibold text-muted-foreground">
               <span className="size-2 rounded-full bg-[#ff5b33]" aria-hidden="true" />
               Institutional Academic Portfolio &amp; Accreditation
             </p>
-            <h1 className="mt-5 max-w-2xl text-[clamp(2rem,4.2vw,3.35rem)] font-bold leading-[1.12] tracking-tight text-[var(--ink)]">
+            <h1 className="mt-5 max-w-2xl text-[clamp(2rem,4.2vw,3.35rem)] font-bold leading-[1.12] tracking-tight text-foreground">
               Every academic achievement. One connected institution.
             </h1>
-            <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-[var(--muted-ink)]">
+            <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">
               Attainly brings student progress, faculty research, department verification, and official reporting into a single structured workspace.
             </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+            <div className="mt-7 flex flex-wrap items-center gap-4">
               <Link
                 href="/login"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-[11px] bg-[#172035] px-6 py-3 text-base font-semibold text-white transition hover:bg-[#232f4d] dark:bg-[#394edb] dark:hover:bg-[#495de6]"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-[11px] bg-primary px-6 py-3 text-base font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Sign in to your portal
                 <ArrowRight size={18} aria-hidden="true" />
               </Link>
               <a
                 href="#workflow"
-                className="inline-flex min-h-[48px] items-center rounded-[11px] border border-[var(--stroke)] bg-[var(--surface)] px-5 py-3 text-base font-medium text-[var(--ink)] transition hover:bg-muted/60"
+                className="inline-flex min-h-[44px] items-center text-base font-semibold text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 How it works
               </a>
@@ -100,59 +100,59 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Authentic synthetic product preview */}
-          <div className="rounded-[22px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-sm sm:p-6">
-            <div className="flex items-center justify-between border-b border-[var(--stroke)] pb-3.5">
+          {/* Labelled synthetic product preview */}
+          <div className="rounded-[22px] border border-border bg-card p-5 shadow-sm sm:p-6">
+            <div className="flex items-center justify-between border-b border-border pb-3.5">
               <AttainlyLogo size="sm" showWordmark />
-              <span className="rounded-full bg-[#ff5b33]/12 px-2.5 py-1 text-xs font-semibold text-[#c63d1b] dark:text-[#ff8b6e]">
-                Academic Year 2025-26
+              <span className="rounded-full bg-[#ff5b33]/12 px-2.5 py-1 text-xs font-semibold text-[#a93b14] dark:text-[#ff9c73]">
+                Synthetic Example
               </span>
             </div>
 
             <div className="mt-4 rounded-[16px] bg-[#202750] p-5 text-white">
-              <p className="text-xs font-medium uppercase tracking-wider text-white/75">
-                Verification &amp; Portfolio Status
+              <p className="text-xs font-medium uppercase tracking-wider text-white/80">
+                Verification &amp; Portfolio Workspace
               </p>
               <p className="mt-1.5 text-xl font-bold tracking-tight">
-                Structured Evidence Workspace
+                Structured Evidence Workflow
               </p>
               <div className="mt-4 grid grid-cols-3 gap-2.5 text-left">
                 <div className="rounded-xl bg-white/10 p-3">
-                  <p className="text-xs text-white/75">Student</p>
+                  <p className="text-xs text-white/80">Student</p>
                   <p className="mt-0.5 text-sm font-semibold">Academics &amp; CV</p>
                 </div>
                 <div className="rounded-xl bg-white/10 p-3">
-                  <p className="text-xs text-white/75">Faculty</p>
+                  <p className="text-xs text-white/80">Faculty</p>
                   <p className="mt-0.5 text-sm font-semibold">Teaching &amp; DOI</p>
                 </div>
                 <div className="rounded-xl bg-white/10 p-3">
-                  <p className="text-xs text-white/75">Reports</p>
+                  <p className="text-xs text-white/80">Reports</p>
                   <p className="mt-0.5 text-sm font-semibold">NAAC / NBA</p>
                 </div>
               </div>
             </div>
 
             <div className="mt-4 space-y-2.5">
-              <div className="flex items-center justify-between rounded-xl border border-[var(--stroke)] px-3.5 py-2.5 text-sm">
-                <span className="inline-flex items-center gap-2 font-medium text-[var(--ink)]">
-                  <CheckCircle2 size={16} className="text-[#0e6b63]" aria-hidden="true" />
+              <div className="flex items-center justify-between rounded-xl border border-border px-3.5 py-2.5 text-sm">
+                <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                  <CheckCircle2 size={16} className="text-[#0e6b63] dark:text-[#4ade80]" aria-hidden="true" />
                   Department-scoped verification queue
                 </span>
-                <span className="text-xs font-semibold text-[#0e6b63]">Audited</span>
+                <span className="text-xs font-semibold text-[#0e6b63] dark:text-[#4ade80]">Role-scoped</span>
               </div>
-              <div className="flex items-center justify-between rounded-xl border border-[var(--stroke)] px-3.5 py-2.5 text-sm">
-                <span className="inline-flex items-center gap-2 font-medium text-[var(--ink)]">
-                  <FileCheck2 size={16} className="text-[#394edb]" aria-hidden="true" />
+              <div className="flex items-center justify-between rounded-xl border border-border px-3.5 py-2.5 text-sm">
+                <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                  <FileCheck2 size={16} className="text-[#394edb] dark:text-[#a8baff]" aria-hidden="true" />
                   PDF Resume, Faculty CV &amp; XLSX exports
                 </span>
-                <span className="text-xs font-semibold text-[#394edb]">Ready</span>
+                <span className="text-xs font-semibold text-[#394edb] dark:text-[#a8baff]">Structured</span>
               </div>
-              <div className="flex items-center justify-between rounded-xl border border-[var(--stroke)] px-3.5 py-2.5 text-sm">
-                <span className="inline-flex items-center gap-2 font-medium text-[var(--ink)]">
-                  <ShieldCheck size={16} className="text-[#ff5b33]" aria-hidden="true" />
+              <div className="flex items-center justify-between rounded-xl border border-border px-3.5 py-2.5 text-sm">
+                <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                  <ShieldCheck size={16} className="text-[#a93b14] dark:text-[#ff9c73]" aria-hidden="true" />
                   Role-based institutional isolation
                 </span>
-                <span className="text-xs font-semibold text-[var(--muted-ink)]">RBAC</span>
+                <span className="text-xs font-semibold text-muted-foreground">RBAC</span>
               </div>
             </div>
           </div>
@@ -164,13 +164,13 @@ export default function Home() {
           {capabilities.map((item) => (
             <div
               key={item.role}
-              className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-6"
+              className="rounded-[20px] border border-border bg-card p-6"
             >
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#ff5b33]">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#a93b14] dark:text-[#ff9c73]">
                 {item.role}
               </p>
-              <h2 className="mt-2 text-lg font-semibold text-[var(--ink)]">{item.title}</h2>
-              <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted-ink)]">
+              <h2 className="mt-2 text-lg font-semibold text-foreground">{item.title}</h2>
+              <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
                 {item.summary}
               </p>
             </div>
@@ -179,24 +179,24 @@ export default function Home() {
       </section>
 
       <section id="workflow" className="mx-auto max-w-[1220px] px-5 pb-14 sm:px-8">
-        <div className="rounded-[22px] border border-[var(--stroke)] bg-[var(--surface)] p-6 sm:p-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--stroke)] pb-5">
+        <div className="rounded-[22px] border border-border bg-card p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-5">
             <div>
-              <h2 className="text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">
+              <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                 Consistent institutional workflow
               </h2>
-              <p className="mt-1 text-[15px] text-[var(--muted-ink)]">
+              <p className="mt-1 text-[15px] text-muted-foreground">
                 Designed for daily campus operations and accreditation readiness.
               </p>
             </div>
-            <Sparkles size={20} className="text-[#ff5b33]" aria-hidden="true" />
+            <Sparkles size={20} className="text-[#a93b14] dark:text-[#ff9c73]" aria-hidden="true" />
           </div>
           <div className="mt-6 grid gap-6 md:grid-cols-3">
             {workflowSteps.map((item) => (
               <div key={item.step}>
-                <p className="font-mono text-xs font-semibold text-[#394edb]">STEP {item.step}</p>
-                <h3 className="mt-1.5 text-base font-semibold text-[var(--ink)]">{item.title}</h3>
-                <p className="mt-1.5 text-[15px] leading-relaxed text-[var(--muted-ink)]">
+                <p className="font-mono text-xs font-semibold text-[#394edb] dark:text-[#a8baff]">STEP {item.step}</p>
+                <h3 className="mt-1.5 text-base font-semibold text-foreground">{item.title}</h3>
+                <p className="mt-1.5 text-[15px] leading-relaxed text-muted-foreground">
                   {item.detail}
                 </p>
               </div>
@@ -205,13 +205,13 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="border-t border-[var(--stroke)] bg-[var(--surface)]">
-        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-[var(--muted-ink)] sm:px-8">
+      <footer className="border-t border-border bg-card">
+        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-muted-foreground sm:px-8">
           <div className="flex items-center gap-3">
             <AttainlyLogo size="sm" showWordmark />
             <span>Academic Achievement &amp; Accreditation Platform</span>
           </div>
-          <Link href="/login" className="font-medium text-[var(--ink)] hover:underline">
+          <Link href="/login" className="font-medium text-foreground hover:underline">
             Portal sign in
           </Link>
         </div>
