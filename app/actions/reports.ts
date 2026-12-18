@@ -10,6 +10,7 @@ import {
 } from '@/lib/server/services/reports'
 import {
   createReportSnapshot,
+  getReportSnapshotPayload,
   runStudioReport,
 } from '@/lib/server/services/report-studio'
 import type { ReportEntityType, ReportFilterValues, ReportTableResult } from '@/lib/report-types'
@@ -29,6 +30,20 @@ export async function runReportAction(input: {
   } catch (error) {
     const message = sanitizeActionError(error, 'Failed to run report.')
     return { status: 'error', message }
+  }
+}
+
+export async function loadReportSnapshotAction(
+  snapshotId: string,
+): Promise<{ status: 'success'; filters: unknown; payload: ReportTableResult } | { status: 'error'; message: string }> {
+  try {
+    const snap = await runAuthorized('report:view', (principal) =>
+      getReportSnapshotPayload(principal, snapshotId),
+    )
+    if (!snap) return { status: 'error', message: 'Report snapshot not found.' }
+    return { status: 'success', filters: snap.filters, payload: snap.payload as unknown as ReportTableResult }
+  } catch (error) {
+    return { status: 'error', message: sanitizeActionError(error, 'Failed to load snapshot.') }
   }
 }
 

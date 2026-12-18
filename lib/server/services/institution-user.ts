@@ -34,6 +34,35 @@ export async function listInstitutionUsers<TUser, TRole>(input: {
   return input.repository.listUsers({ institutionId: input.principal.institutionId })
 }
 
+export async function listInstitutionUsersPaged<TUser, TRole>(input: {
+  principal: AuthenticatedPrincipal
+  repository: InstitutionUserRepository<TUser, TRole> & {
+    listUsersPaged: (q: {
+      institutionId: string
+      q?: string
+      roleKey?: string
+      status?: 'active' | 'inactive' | 'all'
+      page?: number
+      pageSize?: number
+    }) => Promise<{ items: TUser[]; total: number; page: number; pageSize: number }>
+  }
+  q?: string
+  roleKey?: string
+  status?: 'active' | 'inactive' | 'all'
+  page?: number
+  pageSize?: number
+}): Promise<{ items: TUser[]; total: number; page: number; pageSize: number }> {
+  requirePermission(input.principal, resolveUserManagePermission(input.principal))
+  return input.repository.listUsersPaged({
+    institutionId: input.principal.institutionId,
+    q: input.q,
+    roleKey: input.roleKey,
+    status: input.status,
+    page: input.page,
+    pageSize: input.pageSize,
+  })
+}
+
 export async function listInstitutionRoles<TUser, TRole>(input: {
   principal: AuthenticatedPrincipal
   repository: InstitutionUserRepository<TUser, TRole>

@@ -34,6 +34,46 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
     })
   }
 
+  async listUsersPaged(input: {
+    institutionId: string
+    q?: string
+    roleKey?: string
+    status?: 'active' | 'inactive' | 'all'
+    page?: number
+    pageSize?: number
+  }): Promise<{ items: UserWithRole[]; total: number; page: number; pageSize: number }> {
+    const page = Math.max(1, input.page ?? 1)
+    const pageSize = Math.min(50, Math.max(1, input.pageSize ?? 25))
+    const q = input.q?.trim()
+    const where: Prisma.UserWhereInput = {
+      institutionId: input.institutionId,
+      ...(input.roleKey ? { role: { key: input.roleKey } } : {}),
+      ...(input.status === 'active' ? { isActive: true } : input.status === 'inactive' ? { isActive: false } : {}),
+      ...(q
+        ? {
+            OR: [
+              { firstName: { contains: q, mode: 'insensitive' } },
+              { lastName: { contains: q, mode: 'insensitive' } },
+              { email: { contains: q, mode: 'insensitive' } },
+              { student: { enrollmentNumber: { contains: q, mode: 'insensitive' } } },
+              { faculty: { employeeId: { contains: q, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    }
+    const [items, total] = await Promise.all([
+      prisma.user.findMany({
+        where,
+        select: SAFE_USER_SELECT,
+        orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      prisma.user.count({ where }),
+    ])
+    return { items, total, page, pageSize }
+  }
+
   async listRoles(input: { institutionId: string }): Promise<Role[]> {
     return prisma.role.findMany({
       where: { institutionId: input.institutionId },

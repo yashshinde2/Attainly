@@ -967,7 +967,10 @@ export async function listAuthorizedScopedDepartments(principal: AuthenticatedPr
   })
 }
 
-export async function listAuthorizedScopedUsersForWorkspace(principal: AuthenticatedPrincipal) {
+export async function listAuthorizedScopedUsersForWorkspace(
+  principal: AuthenticatedPrincipal,
+  options?: { nonStudentsOnly?: boolean },
+) {
   const hasFullListPerm =
     principal.permissions.includes('user:manage') ||
     principal.permissions.includes('department:manage') ||
@@ -986,6 +989,7 @@ export async function listAuthorizedScopedUsersForWorkspace(principal: Authentic
   return prisma.user.findMany({
     where: {
       institutionId: principal.institutionId,
+      ...(options?.nonStudentsOnly ? { isActive: true, role: { key: { not: 'STUDENT' } } } : {}),
       ...(allowedDepts !== null
         ? {
             isActive: true,

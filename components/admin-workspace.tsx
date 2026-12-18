@@ -708,15 +708,25 @@ export function BulkImportForm() {
 
 export function UserManagement({
   users,
+  totalUsers,
+  page = 1,
+  pageSize = 25,
+  initialFilters,
   roles,
   departments = [],
   courses = [],
 }: {
   users: UserWithRole[]
+  totalUsers?: number
+  page?: number
+  pageSize?: number
+  initialFilters?: { q: string; roleKey: string; status: string }
   roles: Role[]
   departments?: DepartmentWithCourseCount[]
   courses?: CourseWithDepartment[]
 }) {
+  const effectiveTotal = totalUsers ?? users.length
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize))
   const [userTab, setUserTab] = useState<'single' | 'bulk'>('single')
   const [resetModal, setResetModal] = useState<{
     open: boolean
@@ -1028,6 +1038,43 @@ export function UserManagement({
       )}
 
       <div className="mt-6">
+        <form method="GET" action="/admin/people" className="mb-4 flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            name="q"
+            defaultValue={initialFilters?.q ?? ''}
+            placeholder="Search name, email, enrollment or employee ID..."
+            aria-label="Search users"
+            className="min-h-[44px] w-full min-w-[220px] flex-1 rounded-xl border border-input bg-background px-3.5 text-sm text-foreground"
+          />
+          <select
+            name="roleKey"
+            defaultValue={initialFilters?.roleKey ?? ''}
+            aria-label="Filter by role"
+            className="min-h-[44px] rounded-xl border border-input bg-background px-3 text-sm text-foreground"
+          >
+            <option value="">All Roles</option>
+            {roles.map((r) => (
+              <option key={r.id} value={r.key}>{r.name}</option>
+            ))}
+          </select>
+          <select
+            name="status"
+            defaultValue={initialFilters?.status ?? 'all'}
+            aria-label="Filter by status"
+            className="min-h-[44px] rounded-xl border border-input bg-background px-3 text-sm text-foreground"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Disabled</option>
+          </select>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground"
+          >
+            Filter
+          </button>
+        </form>
         {users.length ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -1108,6 +1155,31 @@ export function UserManagement({
           <p className="rounded-xl border border-dashed border-border px-4 py-7 text-center text-sm text-muted-foreground">
             No users found. Add a user above or import users via CSV.
           </p>
+        )}
+        {effectiveTotal > pageSize && (
+          <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, effectiveTotal)} of {effectiveTotal} users
+            </span>
+            <div className="flex items-center gap-2">
+              {page > 1 && (
+                <a
+                  href={`/admin/people?page=${page - 1}${initialFilters?.q ? `&q=${encodeURIComponent(initialFilters.q)}` : ''}${initialFilters?.roleKey ? `&roleKey=${encodeURIComponent(initialFilters.roleKey)}` : ''}${initialFilters?.status ? `&status=${encodeURIComponent(initialFilters.status)}` : ''}`}
+                  className="rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-muted"
+                >
+                  Previous
+                </a>
+              )}
+              {page < totalPages && (
+                <a
+                  href={`/admin/people?page=${page + 1}${initialFilters?.q ? `&q=${encodeURIComponent(initialFilters.q)}` : ''}${initialFilters?.roleKey ? `&roleKey=${encodeURIComponent(initialFilters.roleKey)}` : ''}${initialFilters?.status ? `&status=${encodeURIComponent(initialFilters.status)}` : ''}`}
+                  className="rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-muted"
+                >
+                  Next
+                </a>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </section>

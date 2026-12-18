@@ -17,6 +17,7 @@ import {
 import {
   createReportSnapshotAction,
   deleteSavedReportAction,
+  loadReportSnapshotAction,
   runReportAction,
   saveReportAction,
 } from '@/app/actions/reports'
@@ -30,6 +31,12 @@ import { REPORT_PRESETS_LIST, REPORT_REGISTRY } from '@/lib/reporting-registry'
 import type { ReportSnapshot, SavedReport } from '@/generated/prisma/client'
 import type { DepartmentWithCourseCount } from '@/lib/server/repositories/department-repository'
 
+type ReportSnapshotSummary = Omit<ReportSnapshot, 'payload' | 'savedReportId' | 'metricDefinition'> & {
+  savedReportId?: string | null
+  metricDefinition?: string
+  payload?: unknown
+}
+
 export function AdminReportsWorkspace({
   departments,
   academicYears,
@@ -40,7 +47,7 @@ export function AdminReportsWorkspace({
   departments: DepartmentWithCourseCount[]
   academicYears: Array<{ id: string; label: string }>
   initialSavedReports: SavedReport[]
-  initialSnapshots: ReportSnapshot[]
+  initialSnapshots: ReportSnapshotSummary[]
   initialReport: ReportTableResult | null
 }) {
   const [selectedType, setSelectedType] = useState<ReportEntityType>(
@@ -55,7 +62,7 @@ export function AdminReportsWorkspace({
   const [result, setResult] = useState<ReportTableResult | null>(initialReport)
   const [previewFilters, setPreviewFilters] = useState<ReportFilterValues>({})
   const [savedReports, setSavedReports] = useState<SavedReport[]>(initialSavedReports)
-  const [snapshots, setSnapshots] = useState<ReportSnapshot[]>(initialSnapshots)
+  const [snapshots, setSnapshots] = useState<ReportSnapshotSummary[]>(initialSnapshots)
   const [saveName, setSaveName] = useState('')
   const [snapshotName, setSnapshotName] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
@@ -666,8 +673,20 @@ export function AdminReportsWorkspace({
                   <button
                     type="button"
                     onClick={() => {
-                      setPreviewFilters(snap.filters as ReportFilterValues ?? {})
-                      setResult(snap.payload as unknown as ReportTableResult)
+                      if (snap.payload) {
+                        setPreviewFilters((snap.filters as ReportFilterValues) ?? {})
+                        setResult(snap.payload as unknown as ReportTableResult)
+                        return
+                      }
+                      startTransition(async () => {
+                        const res = await loadReportSnapshotAction(snap.id)
+                        if (res.status === 'success') {
+                          setPreviewFilters((res.filters as ReportFilterValues) ?? {})
+                          setResult(res.payload)
+                        } else {
+                          setErrorMsg(res.message)
+                        }
+                      })
                     }}
                     className="rounded-lg bg-secondary px-2.5 py-1 font-semibold text-secondary-foreground"
                   >

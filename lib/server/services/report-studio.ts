@@ -1756,7 +1756,35 @@ export async function listReportSnapshots(principal: AuthenticatedPrincipal) {
       institutionId: principal.institutionId,
       ...(allowedDepts ? { createdByUserId: principal.userId } : {}),
     },
+    select: {
+      id: true,
+      institutionId: true,
+      name: true,
+      entityType: true,
+      rowCount: true,
+      verificationScope: true,
+      filters: true,
+      createdAt: true,
+      createdByUserId: true,
+    },
     orderBy: { createdAt: 'desc' },
-    take: 50,
+    take: 20,
+  })
+}
+
+export async function getReportSnapshotPayload(principal: AuthenticatedPrincipal, snapshotId: string) {
+  requirePermission(principal, 'report:view')
+  const allowedDepts = await resolveDepartmentScope(principal)
+  return prisma.reportSnapshot.findFirst({
+    where: {
+      id: snapshotId,
+      institutionId: principal.institutionId,
+      ...(allowedDepts ? { createdByUserId: principal.userId } : {}),
+    },
+    select: {
+      id: true,
+      filters: true,
+      payload: true,
+    },
   })
 }
