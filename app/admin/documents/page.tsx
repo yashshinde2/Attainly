@@ -1,11 +1,8 @@
 import { PortalDashboard } from '@/components/portal-dashboard'
 import { DocumentVaultClient } from '@/components/admin/document-vault'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
-import { listInstitutionDepartments } from '@/lib/server/services/department'
+import { listAuthorizedScopedDepartments } from '@/lib/server/services/admin-command'
 import { listDocumentVault } from '@/lib/server/services/document-vault'
-
-const departmentRepository = new PrismaDepartmentRepository()
 
 export default async function AdminDocumentsPage({
   searchParams,
@@ -22,7 +19,7 @@ export default async function AdminDocumentsPage({
       entityType: params.entityType,
       page: params.page ? Number(params.page) : 1,
     }),
-    listInstitutionDepartments({ principal, repository: departmentRepository }),
+    listAuthorizedScopedDepartments(principal),
   ])
 
   return (

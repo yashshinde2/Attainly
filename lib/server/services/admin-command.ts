@@ -943,3 +943,75 @@ export async function assignDepartmentCoordinator(
     data: { coordinatorUserId },
   })
 }
+
+const SCOPED_WORKSPACE_READ_PERMISSIONS = [
+  'department:manage',
+  'report:view',
+  'record:verify',
+  'event:create',
+  'event:enter_results',
+] as const
+
+export async function listAuthorizedScopedDepartments(principal: AuthenticatedPrincipal) {
+  const hasReadScope = SCOPED_WORKSPACE_READ_PERMISSIONS.some((p) => principal.permissions.includes(p))
+  if (!hasReadScope) {
+    throw new AuthorizationError('Missing permission to list departments.')
+  }
+  const allowedDepts = await resolveDepartmentScope(principal)
+  return prisma.department.findMany({
+    where: {
+      institutionId: principal.institutionId,
+      ...(allowedDepts !== null ? { id: { in: allowedDepts } } : {}),
+    },
+    orderBy: { code: 'asc' },
+  })
+}
+
+export async function listAuthorizedScopedUsersForWorkspace(principal: AuthenticatedPrincipal) {
+  const hasFullListPerm =
+    principal.permissions.includes('user:manage') ||
+    principal.permissions.includes('department:manage') ||
+    principal.permissions.includes('user:import')
+  const hasScopedWorkspacePerm =
+    principal.permissions.includes('event:create') ||
+    principal.permissions.includes('event:enter_results') ||
+    principal.permissions.includes('report:view') ||
+    principal.permissions.includes('record:verify')
+
+  if (!hasFullListPerm && !hasScopedWorkspacePerm) {
+    throw new AuthorizationError('Missing permission to list workspace users.')
+  }
+
+  const allowedDepts = hasFullListPerm ? null : await resolveDepartmentScope(principal)
+  return prisma.user.findMany({
+    where: {
+      institutionId: principal.institutionId,
+      ...(allowedDepts !== null
+        ? {
+            isActive: true,
+            OR: [
+              { id: principal.userId },
+              { student: { departmentId: { in: allowedDepts } } },
+              { faculty: { departmentId: { in: allowedDepts } } },
+            ],
+          }
+        : {}),
+    },
+    select: {
+      id: true,
+      institutionId: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      roleId: true,
+      isActive: true,
+      mustChangePassword: true,
+      createdAt: true,
+      updatedAt: true,
+      role: true,
+      student: { include: { department: true, course: true } },
+      faculty: { include: { department: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+}

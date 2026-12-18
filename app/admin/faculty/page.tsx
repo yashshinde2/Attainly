@@ -1,12 +1,8 @@
 import { PortalDashboard } from '@/components/portal-dashboard'
 import { AdminFacultyDirectoryClient } from '@/components/admin/faculty-directory'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
-import { listInstitutionDepartments } from '@/lib/server/services/department'
-import { listAdminFacultyDirectory } from '@/lib/server/services/admin-command'
+import { listAdminFacultyDirectory, listAuthorizedScopedDepartments } from '@/lib/server/services/admin-command'
 import { parseBoundedIntParam, parseBoundedPage, parseStringParam } from '@/lib/url-params'
-
-const departmentRepository = new PrismaDepartmentRepository()
 
 export default async function AdminFacultyPage({
   searchParams,
@@ -30,7 +26,7 @@ export default async function AdminFacultyPage({
       page,
       pageSize: 15,
     }),
-    listInstitutionDepartments({ principal, repository: departmentRepository }),
+    listAuthorizedScopedDepartments(principal),
   ])
 
   const cleanFilters: Record<string, string> = {}

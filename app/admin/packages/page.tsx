@@ -3,11 +3,7 @@ import { ReportPackagesCenter } from '@/components/admin/report-packages-center'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { requirePermission } from '@/lib/server/authorization'
 import { prisma } from '@/lib/server/db'
-import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
-import { listInstitutionDepartments } from '@/lib/server/services/department'
-import { listAcademicYears, resolveDepartmentScope } from '@/lib/server/services/admin-command'
-
-const departmentRepository = new PrismaDepartmentRepository()
+import { listAcademicYears, listAuthorizedScopedDepartments, resolveDepartmentScope } from '@/lib/server/services/admin-command'
 
 export default async function AdminReportPackagesPage() {
   const principal = await getCurrentPrincipal()
@@ -16,7 +12,7 @@ export default async function AdminReportPackagesPage() {
   const scope = await resolveDepartmentScope(principal)
 
   const [departments, academicYears, studentUsers, facultyUsers] = await Promise.all([
-    listInstitutionDepartments({ principal, repository: departmentRepository }),
+    listAuthorizedScopedDepartments(principal),
     listAcademicYears(principal),
     prisma.user.findMany({
       where: {

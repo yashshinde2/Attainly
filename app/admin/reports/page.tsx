@@ -1,14 +1,10 @@
 import { PortalDashboard } from '@/components/portal-dashboard'
 import { AdminReportsWorkspace } from '@/components/admin-reports-workspace'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
-import { listInstitutionDepartments } from '@/lib/server/services/department'
 import { listSavedReports } from '@/lib/server/services/reports'
 import { listReportSnapshots, runStudioReport } from '@/lib/server/services/report-studio'
-import { listAcademicYears } from '@/lib/server/services/admin-command'
+import { listAcademicYears, listAuthorizedScopedDepartments } from '@/lib/server/services/admin-command'
 import { REPORT_REGISTRY, type ReportEntityType } from '@/lib/reporting-registry'
-
-const departmentRepository = new PrismaDepartmentRepository()
 
 export default async function AdminReportsPage({
   searchParams,
@@ -22,7 +18,7 @@ export default async function AdminReportsPage({
     params.type && params.type in REPORT_REGISTRY ? (params.type as ReportEntityType) : null
 
   const [departments, academicYears, savedReports, snapshots, initialReport] = await Promise.all([
-    listInstitutionDepartments({ principal, repository: departmentRepository }),
+    listAuthorizedScopedDepartments(principal),
     listAcademicYears(principal),
     listSavedReports({ principal }),
     listReportSnapshots(principal),

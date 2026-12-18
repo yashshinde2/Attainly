@@ -7,7 +7,12 @@ import { bulkDecideVerifications, assignVerificationReviewer, setVerificationSta
 import { assertCanAccessImportCenter } from '../lib/server/services/import-center'
 import { addOwnTeachingLoad } from '../lib/server/services/faculty-portfolio'
 import { PrismaStudentAchievementRepository } from '../lib/server/repositories/student-achievement-repository'
-import { addOwnAchievement } from '../lib/server/services/student-achievements'
+import { addOwnAchievement, updateOwnAchievement } from '../lib/server/services/student-achievements'
+import { listAuthorizedScopedDepartments, listAuthorizedScopedUsersForWorkspace } from '../lib/server/services/admin-command'
+import { listInstitutionDepartments } from '../lib/server/services/department'
+import { listInstitutionUsers } from '../lib/server/services/institution-user'
+import { PrismaDepartmentRepository } from '../lib/server/repositories/department-repository'
+import { PrismaInstitutionUserRepository } from '../lib/server/repositories/institution-user-repository'
 
 describe('Phase 13D.1–13D.3 — D1.2 & Integrity Regressions', () => {
   it('D1.2.2: sanitizeExplicitClientError hides unexpected ordinary Error messages', () => {
@@ -148,6 +153,26 @@ describe('Phase 13D.1–13D.3 — D1.2 & Integrity Regressions', () => {
       },
     })
 
+    const rejected = await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: inst.id, id: created.id } } })
+    assert.equal(rejected.verificationStatus, 'REJECTED')
+    assert.equal(rejected.rejectionReason, 'Attach certificate PDF')
+
+    // Student actually corrects and resubmits the record
+    const resubmitted = await updateOwnAchievement({
+      principal: stuPrincipal,
+      repository: repo,
+      id: created.id,
+      data: {
+        title: `${created.title} (Corrected)`,
+        category: 'HACKATHON',
+        level: 'NATIONAL',
+        awardedAt: '2026-10-10',
+        organizer: 'DYPSEM Kolhapur',
+      },
+    })
+    assert.equal(resubmitted.verificationStatus, 'PENDING')
+    assert.equal(resubmitted.rejectionReason, null)
+
     // Stale expectedVersion (old version) must fail
     await assert.rejects(() =>
       setVerificationStatus({
@@ -161,15 +186,14 @@ describe('Phase 13D.1–13D.3 — D1.2 & Integrity Regressions', () => {
       }),
     )
 
-    // Approve with current version
-    const current = await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: inst.id, id: created.id } } })
+    // Approve with current resubmitted version
     await setVerificationStatus({
       principal: coordPrincipal,
       data: {
         itemType: 'ACHIEVEMENT',
         itemId: created.id,
         status: 'VERIFIED',
-        expectedVersion: current.version,
+        expectedVersion: resubmitted.version,
       },
     })
 
@@ -236,5 +260,34 @@ describe('Phase 13D.1–13D.3 — D1.2 & Integrity Regressions', () => {
     })
     assert.equal(loadB.semester, 12)
     assert.equal(loadB.divisionCode, 'B')
+  })
+
+  it('A06: Coordinator can read scoped departments/users for Events & Inspections while institution-wide management stays blocked', async () => {
+    const inst = await prisma.institution.findFirst({ where: { slug: 'dypsem-kolhapur' } })
+    if (!inst) return
+    const coord = await prisma.user.findUnique({
+      where: { institutionId_email: { institutionId: inst.id, email: 'coordinator.cse@dypsem.attainly.demo' } },
+      include: { role: { include: { rolePermissions: { include: { permission: true } } } } },
+    })
+    if (!coord) return
+
+    const coordPrincipal = {
+      userId: coord.id,
+      institutionId: inst.id,
+      roleId: coord.roleId,
+      permissions: coord.role.rolePermissions.map((rp) => rp.permission.key),
+    }
+
+    const scopedDepts = await listAuthorizedScopedDepartments(coordPrincipal)
+    assert.ok(scopedDepts.length >= 1, 'Coordinator should receive their assigned department(s)')
+    assert.ok(scopedDepts.every((d) => d.coordinatorUserId === coord.id))
+
+    const scopedUsers = await listAuthorizedScopedUsersForWorkspace(coordPrincipal)
+    assert.ok(scopedUsers.length >= 1)
+
+    const deptRepo = new PrismaDepartmentRepository()
+    const userRepo = new PrismaInstitutionUserRepository()
+    await assert.rejects(() => listInstitutionDepartments({ principal: coordPrincipal, repository: deptRepo }), AuthorizationError)
+    await assert.rejects(() => listInstitutionUsers({ principal: coordPrincipal, repository: userRepo }), AuthorizationError)
   })
 })

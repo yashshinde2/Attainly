@@ -11,6 +11,15 @@ async function main() {
   const resolved = resolvePgConnectionConfig(connectionString)
   const pool = new Pool({ ...resolved, max: 1 })
   try {
+    const colCheck = await pool.query<{ exists: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'FacultyTeachingLoad' AND column_name = 'divisionCode'
+      ) AS exists
+    `)
+    const hasDivisionCode = colCheck.rows[0]?.exists === true
+    const divExpr = hasDivisionCode ? `UPPER(BTRIM("divisionCode"))` : `''`
+
     const checks = [
       {
         name: 'User(institution_id, LOWER(BTRIM(email)))',
@@ -35,20 +44,20 @@ async function main() {
         ) t`,
       },
       {
-        name: 'FacultyTeachingLoad(subjectCode)',
+        name: 'FacultyTeachingLoad(subjectCode + divisionCode)',
         sql: `SELECT COUNT(*)::int AS groups FROM (
-          SELECT institution_id, "facultyProfileId", "academicYear", semester, UPPER(BTRIM("subjectCode")) AS k
+          SELECT institution_id, "facultyProfileId", "academicYear", semester, ${divExpr} AS div_k, UPPER(BTRIM("subjectCode")) AS k
           FROM "FacultyTeachingLoad"
           WHERE "subjectCode" IS NOT NULL AND BTRIM("subjectCode") <> ''
-          GROUP BY 1, 2, 3, 4, 5 HAVING COUNT(*) > 1
+          GROUP BY 1, 2, 3, 4, 5, 6 HAVING COUNT(*) > 1
         ) t`,
       },
       {
-        name: 'FacultyTeachingLoad(subjectName)',
+        name: 'FacultyTeachingLoad(subjectName + divisionCode)',
         sql: `SELECT COUNT(*)::int AS groups FROM (
-          SELECT institution_id, "facultyProfileId", "academicYear", semester, LOWER(BTRIM("subjectName")) AS k
+          SELECT institution_id, "facultyProfileId", "academicYear", semester, ${divExpr} AS div_k, LOWER(BTRIM("subjectName")) AS k
           FROM "FacultyTeachingLoad"
-          GROUP BY 1, 2, 3, 4, 5 HAVING COUNT(*) > 1
+          GROUP BY 1, 2, 3, 4, 5, 6 HAVING COUNT(*) > 1
         ) t`,
       },
     ]
