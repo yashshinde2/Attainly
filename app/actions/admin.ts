@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { sanitizeActionError } from '@/lib/server/api-error'
+import { parseOptionalStrictInt, sanitizeActionError } from '@/lib/server/api-error'
 import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
 import { PrismaInstitutionUserRepository } from '@/lib/server/repositories/institution-user-repository'
 import { PrismaUserImportRepository } from '@/lib/server/repositories/user-import-repository'
@@ -306,8 +306,8 @@ export async function updateStudentIdentityAction(
           enrollmentNumber: emptyToNull(formData.get('enrollmentNumber')),
           departmentId: emptyToNull(formData.get('departmentId')),
           courseId: emptyToNull(formData.get('courseId')),
-          admissionYear: admissionYearRaw ? parseInt(admissionYearRaw, 10) : null,
-          currentSemester: currentSemesterRaw ? parseInt(currentSemesterRaw, 10) : null,
+          admissionYear: parseOptionalStrictInt(admissionYearRaw, 'Admission year'),
+          currentSemester: parseOptionalStrictInt(currentSemesterRaw, 'Current semester'),
         },
       }),
     )

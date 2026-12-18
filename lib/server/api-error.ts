@@ -102,3 +102,44 @@ export function sanitizeActionError(error: unknown, fallbackMessage: string): st
   }
   return fallbackMessage
 }
+
+/**
+ * Strict sanitizer for bulk/per-item responses: only exposes explicit ClientError,
+ * AuthorizationError, AuthenticationRequiredError, or safe ZodError messages.
+ * Unexpected internal errors always return `fallbackMessage`.
+ */
+export function sanitizeExplicitClientError(error: unknown, fallbackMessage: string): string {
+  if (error instanceof AuthenticationRequiredError) return 'Authentication is required.'
+  if (error instanceof AuthorizationError) return error.message
+  if (error instanceof ClientError && isSafeClientMessage(error.message)) return error.message
+  if (
+    error instanceof Error &&
+    error.name === 'ZodError' &&
+    'issues' in error &&
+    Array.isArray((error as { issues?: unknown[] }).issues)
+  ) {
+    const first = (error as unknown as { issues: Array<{ message?: string }> }).issues[0]?.message
+    if (first && isSafeClientMessage(first)) return first
+    return fallbackMessage
+  }
+  if (error instanceof Error && (error as { expose?: unknown }).expose === true && isSafeClientMessage(error.message)) {
+    return error.message
+  }
+  return fallbackMessage
+}
+
+/**
+ * Parses an optional integer string strictly without silent truncation (e.g. "12abc" or "12.5" is rejected).
+ */
+export function parseOptionalStrictInt(raw: string | null | undefined, fieldLabel: string): number | null {
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  if (!trimmed) return null
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new ClientError(`${fieldLabel} must be a whole number.`, 400)
+  }
+  const num = Number(trimmed)
+  if (!Number.isSafeInteger(num)) {
+    throw new ClientError(`${fieldLabel} is out of valid integer range.`, 400)
+  }
+  return num
+}

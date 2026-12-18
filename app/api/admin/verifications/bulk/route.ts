@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { revalidatePath } from 'next/cache'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { apiErrorResponse, ClientError } from '@/lib/server/api-error'
+import { invalidateInstitutionOverviewCache } from '@/lib/server/overview-cache'
 import {
   applyReviewerAssignmentRules,
   bulkDecideVerifications,
@@ -63,6 +65,13 @@ export async function POST(request: NextRequest) {
       decision: body.decision,
       rejectionReason: body.rejectionReason ?? null,
     })
+    if (result.succeededCount > 0) {
+      invalidateInstitutionOverviewCache(principal.institutionId)
+      revalidatePath('/admin')
+      revalidatePath('/admin/verifications')
+      revalidatePath('/faculty')
+      revalidatePath('/student')
+    }
     return NextResponse.json(result, { status: 200 })
   } catch (error) {
     return apiErrorResponse(error, 'Bulk verification action failed.')

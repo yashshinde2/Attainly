@@ -55,17 +55,17 @@ export default async function AdminVerificationsPage({
       where: {
         institutionId: principal.institutionId,
         isActive: true,
+        role: {
+          rolePermissions: { some: { permission: { key: 'record:verify' } } },
+        },
         ...(effectiveDepts
           ? {
               OR: [
                 { role: { key: 'INSTITUTION_ADMIN' } },
                 ...(coordUserIds.length > 0 ? [{ id: { in: coordUserIds } }] : []),
-                { role: { key: 'FACULTY' }, faculty: { departmentId: { in: effectiveDepts } } },
               ],
             }
-          : {
-              role: { key: { in: ['INSTITUTION_ADMIN', 'DEPARTMENT_COORDINATOR', 'FACULTY'] } },
-            }),
+          : {}),
       },
       select: { id: true, firstName: true, lastName: true },
       orderBy: { firstName: 'asc' },

@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { sanitizeActionError } from '@/lib/server/api-error'
+import { parseOptionalStrictInt, sanitizeActionError } from '@/lib/server/api-error'
 import { PrismaStudentProfileRepository } from '@/lib/server/repositories/student-profile-repository'
 import { PrismaStudentAchievementRepository } from '@/lib/server/repositories/student-achievement-repository'
 import { PrismaStudentEducationRepository } from '@/lib/server/repositories/student-education-repository'
@@ -255,8 +255,8 @@ export async function addStudentEducation(_previous: StudentActionState, formDat
         boardOrUniversity: emptyToNull(formData.get('boardOrUniversity')),
         courseOrStream: emptyToNull(formData.get('courseOrStream')),
         score: emptyToNull(formData.get('score')),
-        startYear: startYearRaw ? parseInt(startYearRaw, 10) : null,
-        endYear: endYearRaw ? parseInt(endYearRaw, 10) : null,
+        startYear: parseOptionalStrictInt(startYearRaw, 'Start year'),
+        endYear: parseOptionalStrictInt(endYearRaw, 'End year'),
       },
     }))
     revalidatePath('/student')
@@ -284,8 +284,8 @@ export async function updateStudentEducation(_previous: StudentActionState, form
         boardOrUniversity: emptyToNull(formData.get('boardOrUniversity')),
         courseOrStream: emptyToNull(formData.get('courseOrStream')),
         score: emptyToNull(formData.get('score')),
-        startYear: startYearRaw ? parseInt(startYearRaw, 10) : null,
-        endYear: endYearRaw ? parseInt(endYearRaw, 10) : null,
+        startYear: parseOptionalStrictInt(startYearRaw, 'Start year'),
+        endYear: parseOptionalStrictInt(endYearRaw, 'End year'),
       },
     }))
     revalidatePath('/student')
@@ -820,7 +820,7 @@ export async function addStudentSemesterRecord(_previous: StudentActionState, fo
         semesterNumber: formData.get('semesterNumber'),
         sgpa: formData.get('sgpa'),
         cgpaAtSemester: formData.get('cgpaAtSemester'),
-        backlogCount: backlogsRaw ? parseInt(backlogsRaw, 10) : 0,
+        backlogCount: parseOptionalStrictInt(backlogsRaw, 'Backlog count') ?? 0,
       },
     }))
     revalidateStudentRoutes('/student/academics')
@@ -844,7 +844,7 @@ export async function updateStudentSemesterRecord(_previous: StudentActionState,
         semesterNumber: formData.get('semesterNumber'),
         sgpa: formData.get('sgpa'),
         cgpaAtSemester: formData.get('cgpaAtSemester'),
-        backlogCount: backlogsRaw ? parseInt(backlogsRaw, 10) : 0,
+        backlogCount: parseOptionalStrictInt(backlogsRaw, 'Backlog count') ?? 0,
       },
     }))
     revalidateStudentRoutes('/student/academics')

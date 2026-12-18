@@ -1,7 +1,7 @@
 import 'server-only'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
-import { ClientError, sanitizeActionError } from '../api-error'
+import { ClientError, sanitizeExplicitClientError } from '../api-error'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { z } from 'zod'
@@ -1121,6 +1121,10 @@ export async function assignVerificationReviewer(input: {
     throw new AuthorizationError('Selected reviewer is invalid, inactive, or lacks verification permission.')
   }
 
+  if (ownerUserId === reviewer.id) {
+    throw new AuthorizationError('Cannot assign a record to its own submitter.')
+  }
+
   if (reviewer.role.key === 'DEPARTMENT_COORDINATOR' && itemDeptId) {
     const coordDepts = await prisma.department.findMany({
       where: { institutionId, coordinatorUserId: reviewer.id },
@@ -1264,7 +1268,7 @@ export async function bulkDecideVerifications(input: {
         itemType: item.itemType,
         itemId: item.itemId,
         status: 'FAILED',
-        error: sanitizeActionError(err, 'Unable to process this record. Refresh and try again.'),
+        error: sanitizeExplicitClientError(err, 'Unable to process this record. Refresh and try again.'),
       })
     }
   }

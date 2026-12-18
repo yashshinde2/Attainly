@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createActionGuard } from '@/lib/server/action-guard'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
-import { sanitizeActionError } from '@/lib/server/api-error'
+import { parseOptionalStrictInt, sanitizeActionError } from '@/lib/server/api-error'
 import { PrismaFacultyProfileRepository } from '@/lib/server/repositories/faculty-profile-repository'
 import { PrismaFacultyEducationRepository } from '@/lib/server/repositories/faculty-education-repository'
 import { PrismaFacultyExperienceRepository } from '@/lib/server/repositories/faculty-experience-repository'
@@ -115,7 +115,7 @@ export async function addFacultyEducation(_previous: FacultyActionState, formDat
           qualification: formData.get('qualification'),
           institutionName: formData.get('institutionName'),
           fieldOfStudy: emptyToNull(formData.get('fieldOfStudy')),
-          yearCompleted: yearRaw ? parseInt(yearRaw, 10) : null,
+          yearCompleted: parseOptionalStrictInt(yearRaw, 'Year completed'),
         },
       }),
     )
@@ -142,7 +142,7 @@ export async function updateFacultyEducation(_previous: FacultyActionState, form
           qualification: formData.get('qualification'),
           institutionName: formData.get('institutionName'),
           fieldOfStudy: emptyToNull(formData.get('fieldOfStudy')),
-          yearCompleted: yearRaw ? parseInt(yearRaw, 10) : null,
+          yearCompleted: parseOptionalStrictInt(yearRaw, 'Year completed'),
         },
       }),
     )
@@ -537,7 +537,7 @@ export async function addFacultyFdpAction(_previous: FacultyActionState, formDat
         title: formData.get('title'),
         organizer: formData.get('organizer'),
         mode: emptyToNull(formData.get('mode')) ?? 'ONLINE',
-        durationDays: durationRaw ? parseInt(durationRaw, 10) : null,
+        durationDays: parseOptionalStrictInt(durationRaw, 'Duration (days)'),
         startDate: new Date(`${formData.get('startDate')}T12:00:00`),
         endDate: new Date(`${formData.get('endDate')}T12:00:00`),
         documentUrl: emptyToNull(formData.get('documentUrl')),
@@ -569,7 +569,7 @@ export async function updateFacultyFdpAction(_previous: FacultyActionState, form
         title: formData.get('title'),
         organizer: formData.get('organizer'),
         mode: emptyToNull(formData.get('mode')) ?? 'ONLINE',
-        durationDays: durationRaw ? parseInt(durationRaw, 10) : null,
+        durationDays: parseOptionalStrictInt(durationRaw, 'Duration (days)'),
         startDate: new Date(`${formData.get('startDate')}T12:00:00`),
         endDate: new Date(`${formData.get('endDate')}T12:00:00`),
         documentUrl: emptyToNull(formData.get('documentUrl')),
@@ -606,7 +606,7 @@ export async function addTeachingLoadAction(_previous: FacultyActionState, formD
         subjectCode: emptyToNull(formData.get('subjectCode')),
         divisionCode: emptyToNull(formData.get('divisionCode')) ?? '',
         hoursPerWeek: formData.get('hoursPerWeek'),
-        studentCount: studentCountRaw ? parseInt(studentCountRaw, 10) : null,
+        studentCount: parseOptionalStrictInt(studentCountRaw, 'Student count'),
       }),
     )
     revalidateFacultyRoutes('/faculty/experience')
@@ -629,7 +629,7 @@ export async function updateTeachingLoadAction(_previous: FacultyActionState, fo
         subjectCode: emptyToNull(formData.get('subjectCode')),
         divisionCode: emptyToNull(formData.get('divisionCode')) ?? '',
         hoursPerWeek: formData.get('hoursPerWeek'),
-        studentCount: studentCountRaw ? parseInt(studentCountRaw, 10) : null,
+        studentCount: parseOptionalStrictInt(studentCountRaw, 'Student count'),
       }),
     )
     revalidateFacultyRoutes('/faculty/experience')
@@ -669,7 +669,7 @@ export async function addCanonicalPublicationAction(_previous: FacultyActionStat
         authorsText: emptyToNull(formData.get('authorsText')),
         publishedAt: publishedAtRaw ? new Date(`${publishedAtRaw}T12:00:00`) : null,
         fileUrl: emptyToNull(formData.get('fileUrl')),
-        authorOrder: authorOrderRaw ? parseInt(authorOrderRaw, 10) : 1,
+        authorOrder: parseOptionalStrictInt(authorOrderRaw, 'Author order') ?? 1,
         authorRole: emptyToNull(formData.get('authorRole')),
       })
       if (criterionCode) {
