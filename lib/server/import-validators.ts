@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IMPORT_CATALOG, type ImportTypeKey } from '@/lib/import-types'
+import { parseCanonicalAcademicYear } from '@/lib/academic-year'
 import { resolveGradingPolicy, type GradingPolicy } from '@/lib/grading-policy'
 
 export function parseStrictDate(raw: string | undefined | null): Date | null {
@@ -578,14 +579,7 @@ export function validateImportRow(
     case 'TEACHING_WORKLOAD': {
       const employeeId = requireStr(mapped.employeeId, 'Employee ID', 80).toUpperCase()
       const rawAy = requireStr(mapped.academicYear, 'Academic Year', 20)
-      if (!/^\d{4}-\d{2,4}$/.test(rawAy)) {
-        throw new Error(`Invalid Academic Year "${rawAy}". Expected format like 2025-26.`)
-      }
-      const ayMatch = rawAy.match(/^(\d{4})-(\d{4})$/)
-      const academicYear =
-        ayMatch && Number(ayMatch[2]) === Number(ayMatch[1]) + 1
-          ? `${ayMatch[1]}-${ayMatch[2].slice(-2)}`
-          : rawAy
+      const academicYear = parseCanonicalAcademicYear(rawAy)
       const semester = parseStrictInt(mapped.semester, 'Semester', 1, 12)
       if (semester === null) throw new Error('Semester is required.')
       const subjectName = requireStr(mapped.subjectName, 'Subject Name', 200)

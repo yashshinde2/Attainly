@@ -10,6 +10,7 @@ const NAV_FALLBACK_MS = 12_000
 
 export function LoginForm() {
   const searchParams = useSearchParams()
+  const formRef = useRef<HTMLFormElement | null>(null)
   const submittingRef = useRef(false)
   const attemptIdRef = useRef(0)
   const csrfTokenRef = useRef<string | null>(null)
@@ -18,9 +19,26 @@ export function LoginForm() {
   const [pending, setPending] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [activeRole, setActiveRole] = useState<'admin' | 'faculty' | 'student' | null>(null)
-  const [error, setError] = useState('')
+  const reasonParam = searchParams.get('reason')
+  const [error, setError] = useState(
+    reasonParam === 'idle'
+      ? 'You were signed out after 15 minutes of inactivity.'
+      : reasonParam === 'expired'
+        ? 'Your session expired. Please sign in again.'
+        : '',
+  )
 
   useEffect(() => {
+    const clearCredentials = () => {
+      formRef.current?.reset()
+      setShowPassword(false)
+    }
+    clearCredentials()
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) clearCredentials()
+    }
+    window.addEventListener('pageshow', onPageShow)
+
     // Warm CSRF token in background while user reads/types so submit skips 2 sequential Auth.js GETs
     void fetch('/api/auth/csrf', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
@@ -30,6 +48,7 @@ export function LoginForm() {
       .catch(() => {})
 
     return () => {
+      window.removeEventListener('pageshow', onPageShow)
       abortRef.current?.abort('UNMOUNT')
       if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current)
     }
@@ -144,7 +163,7 @@ export function LoginForm() {
       if (attemptId !== attemptIdRef.current) return
 
       const session = (await sessionRes.json().catch(() => null)) as {
-        user?: { id?: string; roleKey?: string; mustChangePassword?: boolean }
+        user?: { id?: string; email?: string; roleKey?: string; mustChangePassword?: boolean }
       } | null
 
       if (!sessionRes.ok || !session?.user?.id) {
@@ -164,6 +183,14 @@ export function LoginForm() {
       navTimerRef.current = window.setTimeout(() => {
         if (attemptId === attemptIdRef.current) resetPending()
       }, NAV_FALLBACK_MS)
+      try {
+        localStorage.setItem(
+          'attainly-auth-event',
+          JSON.stringify({ type: 'LOGIN', userId: session.user.id, userEmail: session.user.email ?? email, ts: Date.now() }),
+        )
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
       window.location.assign(destination)
     } catch (err) {
       if (attemptId !== attemptIdRef.current) return
@@ -192,7 +219,7 @@ export function LoginForm() {
 
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form ref={formRef} onSubmit={handleSubmit} autoComplete="off" className="flex flex-col gap-4">
         <div>
           <label htmlFor="email" className="text-[15px] font-medium">Email</label>
           <input
@@ -200,7 +227,7 @@ export function LoginForm() {
             name="email"
             type="email"
             required
-            autoComplete="username"
+            autoComplete="off"
             className="mt-1.5 min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 text-base outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
@@ -212,7 +239,7 @@ export function LoginForm() {
               name="password"
               type={showPassword ? 'text' : 'password'}
               required
-              autoComplete="current-password"
+              autoComplete="off"
               className="min-h-[48px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 pr-12 text-base outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
             />
             <button

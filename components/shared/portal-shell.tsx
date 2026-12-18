@@ -24,26 +24,12 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { clearAllAttainlyDrafts } from '@/components/shared/smart-evidence-uploader'
+import { SessionGuard, broadcastAuthEvent, purgeSensitiveRuntimeCaches } from '@/components/shared/session-guard'
 import { InstallPrompt } from '@/components/install-prompt'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { AttainlyLogo } from '@/components/shared/attainly-logo'
 import { PORTAL_META, type NavGroupConfig, type NavItemConfig, type PortalType } from '@/lib/portal-navigation'
 import styles from './portal.module.css'
-
-async function purgeSensitiveRuntimeCaches() {
-  try {
-    if (typeof window !== 'undefined' && 'caches' in window) {
-      const names = await window.caches.keys()
-      await Promise.all(
-        names
-          .filter((name) => !name.includes('static') && !name.includes('image') && !name.includes('font'))
-          .map((name) => window.caches.delete(name)),
-      )
-    }
-  } catch {
-    // Non-fatal
-  }
-}
 
 interface PortalTopItem {
   id: string
@@ -560,6 +546,7 @@ export function PortalShell({
                       onClick={async () => {
                         clearAllAttainlyDrafts()
                         await purgeSensitiveRuntimeCaches()
+                        broadcastAuthEvent('LOGOUT', userEmail)
                         void signOut({ callbackUrl: '/login' })
                       }}
                       className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[15px] font-medium text-destructive hover:bg-destructive/10"
@@ -789,6 +776,7 @@ export function PortalShell({
           </>
         )}
       </nav>
+      <SessionGuard userEmail={userEmail} />
     </div>
   )
 }

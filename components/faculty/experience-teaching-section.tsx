@@ -52,7 +52,7 @@ export function FacultyExperienceTeachingSection({
         <form action={loadAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
           <div>
             <label htmlFor="tl-year" className={studentLabelClass}>Academic Year *</label>
-            <input id="tl-year" name="academicYear" minLength={4} maxLength={30} required className={studentFieldClass} placeholder="2025-26" />
+            <input id="tl-year" name="academicYear" minLength={7} maxLength={9} pattern="\d{4}-(\d{2}|\d{4})" title="Use YYYY-YY format (e.g. 2025-26)" required className={studentFieldClass} placeholder="2025-26" />
           </div>
           <div>
             <label htmlFor="tl-sem" className={studentLabelClass}>Semester *</label>
@@ -95,7 +95,7 @@ export function FacultyExperienceTeachingSection({
                 <input type="hidden" name="id" value={tl.id} />
                 <div>
                   <label htmlFor={`edit-tl-year-${tl.id}`} className={studentLabelClass}>Academic Year *</label>
-                  <input id={`edit-tl-year-${tl.id}`} name="academicYear" minLength={4} maxLength={30} defaultValue={tl.academicYear} required className={studentFieldClass} />
+                  <input id={`edit-tl-year-${tl.id}`} name="academicYear" minLength={7} maxLength={9} pattern="\d{4}-(\d{2}|\d{4})" title="Use YYYY-YY format (e.g. 2025-26)" defaultValue={tl.academicYear} required className={studentFieldClass} />
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-sem-${tl.id}`} className={studentLabelClass}>Semester *</label>

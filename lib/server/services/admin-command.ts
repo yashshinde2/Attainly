@@ -1,5 +1,10 @@
 import 'server-only'
 import { z } from 'zod'
+import {
+  ACADEMIC_YEAR_FORMAT_MESSAGE,
+  isCanonicalAcademicYear,
+  normalizeAcademicYear,
+} from '@/lib/academic-year'
 import { prisma } from '@/lib/server/db'
 import { calculateFacultyCompleteness, calculateStudentCompleteness } from '@/lib/completeness'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
@@ -867,7 +872,13 @@ export async function getAdminFacultyPortfolio(input: {
 // ---------------- Academic Years, Batches & Department Coordinators ----------------
 const academicYearSchema = z
   .object({
-    label: z.string().trim().min(4).max(30),
+    label: z
+      .string()
+      .trim()
+      .min(4)
+      .max(30)
+      .transform(normalizeAcademicYear)
+      .refine(isCanonicalAcademicYear, { message: ACADEMIC_YEAR_FORMAT_MESSAGE }),
     startDate: z.coerce.date(),
     endDate: z.coerce.date(),
     isCurrent: z.boolean().default(false),

@@ -1,5 +1,13 @@
 import { getToken } from 'next-auth/jwt'
 import { NextResponse, type NextRequest } from 'next/server'
+import { clearSessionAuthCookiesOnResponse, evaluateSessionTimeouts } from '@/lib/session-policy'
+
+function withNoStoreHeaders(response: NextResponse): NextResponse {
+  response.headers.set('Cache-Control', 'private, no-store, no-cache, must-revalidate')
+  response.headers.set('Pragma', 'no-cache')
+  response.headers.set('Expires', '0')
+  return response
+}
 
 const portalByRole: Record<string, string> = {
   STUDENT: '/student',
@@ -32,28 +40,36 @@ export async function middleware(request: NextRequest) {
   }
 
   const token = await getToken({ req: request, secret })
-  if (!token?.sub || typeof token.roleKey !== 'string') {
+  const timeoutCheck = evaluateSessionTimeouts(token, Date.now())
+  if (!token?.sub || typeof token.roleKey !== 'string' || !timeoutCheck.valid) {
     const loginUrl = new URL('/login', request.url)
     loginUrl.searchParams.set('callbackUrl', `${pathname}${request.nextUrl.search}`)
-    return NextResponse.redirect(loginUrl)
+    if (token?.sub && !timeoutCheck.valid) {
+      loginUrl.searchParams.set('reason', timeoutCheck.reason === 'INACTIVITY_TIMEOUT' ? 'idle' : 'expired')
+    }
+    const redirectRes = NextResponse.redirect(loginUrl)
+    if (token && !timeoutCheck.valid) {
+      clearSessionAuthCookiesOnResponse(redirectRes)
+    }
+    return withNoStoreHeaders(redirectRes)
   }
 
   // Forced password change gate
   if (token.mustChangePassword === true) {
     if (!isChangePasswordRoute) {
-      return NextResponse.redirect(new URL('/change-password', request.url))
+      return withNoStoreHeaders(NextResponse.redirect(new URL('/change-password', request.url)))
     }
-    return NextResponse.next()
+    return withNoStoreHeaders(NextResponse.next())
   }
 
   // If user has already changed password and visits /change-password, redirect to their portal
   if (isChangePasswordRoute) {
-    return NextResponse.redirect(new URL(portalByRole[token.roleKey] ?? '/', request.url))
+    return withNoStoreHeaders(NextResponse.redirect(new URL(portalByRole[token.roleKey] ?? '/', request.url)))
   }
 
   // Role portal matching
   if (portal && !allowedRolesByPortal[portal].includes(token.roleKey)) {
-    return NextResponse.redirect(new URL(portalByRole[token.roleKey] ?? '/', request.url))
+    return withNoStoreHeaders(NextResponse.redirect(new URL(portalByRole[token.roleKey] ?? '/', request.url)))
   }
 
   // Prevent DEPARTMENT_COORDINATOR from accessing institution-wide admin-only routes
@@ -61,10 +77,10 @@ export async function middleware(request: NextRequest) {
     token.roleKey === 'DEPARTMENT_COORDINATOR' &&
     adminOnlyPaths.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   ) {
-    return NextResponse.redirect(new URL('/admin/verifications', request.url))
+    return withNoStoreHeaders(NextResponse.redirect(new URL('/admin/verifications', request.url)))
   }
 
-  return NextResponse.next()
+  return withNoStoreHeaders(NextResponse.next())
 }
 
 export const config = {

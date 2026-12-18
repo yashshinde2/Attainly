@@ -2,6 +2,8 @@ import type { DefaultSession } from 'next-auth'
 
 declare module 'next-auth' {
   interface Session {
+    issuedAt?: number
+    lastActivityAt?: number
     user: {
       id: string
       institutionId: string
@@ -20,5 +22,8 @@ declare module 'next-auth/jwt' {
     roleKey?: string
     permissions?: string[]
     mustChangePassword?: boolean
+    issuedAt?: number
+    lastActivityAt?: number
+    sessionExpired?: boolean
   }
 }

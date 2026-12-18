@@ -2,6 +2,7 @@ import 'server-only'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import type { NextAuthOptions } from 'next-auth'
 import { z } from 'zod'
+import { SESSION_ABSOLUTE_LIMIT_MS, evaluateSessionTimeouts } from '@/lib/session-policy'
 
 export interface AuthenticatedAccount {
   userId: string
@@ -26,7 +27,8 @@ const credentialsSchema = z.object({
 export function createAuthOptions(authenticator: CredentialAuthenticator, secret?: string): NextAuthOptions {
   return {
     ...(secret ? { secret } : {}),
-    session: { strategy: 'jwt', maxAge: 60 * 60 },
+    session: { strategy: 'jwt', maxAge: Math.floor(SESSION_ABSOLUTE_LIMIT_MS / 1000) },
+    useSecureCookies: process.env.NODE_ENV === 'production' && (process.env.NEXTAUTH_URL?.startsWith('https://') ?? true),
     providers: [
       CredentialsProvider({
         name: 'Email and password',
@@ -53,7 +55,8 @@ export function createAuthOptions(authenticator: CredentialAuthenticator, secret
       }),
     ],
     callbacks: {
-      async jwt({ token, user }) {
+      async jwt({ token, user, trigger }) {
+        const now = Date.now()
         if (user) {
           const account = user as typeof user & Partial<AuthenticatedAccount>
           token.sub = account.userId ?? account.id
@@ -62,10 +65,39 @@ export function createAuthOptions(authenticator: CredentialAuthenticator, secret
           token.roleKey = account.roleKey
           token.permissions = account.permissions ?? []
           token.mustChangePassword = Boolean(account.mustChangePassword)
+          token.issuedAt = now
+          token.lastActivityAt = now
+          token.sessionExpired = false
+          return token
+        }
+
+        const timeoutCheck = evaluateSessionTimeouts(token, now)
+        if (!timeoutCheck.valid) {
+          token.sessionExpired = true
+          token.sub = ''
+          token.institutionId = ''
+          token.roleId = ''
+          token.roleKey = ''
+          token.permissions = []
+          return token
+        }
+
+        if (trigger === 'update') {
+          token.lastActivityAt = now
         }
         return token
       },
       async session({ session, token }) {
+        const timeoutCheck = evaluateSessionTimeouts(token, Date.now())
+        if (!timeoutCheck.valid || !token.sub) {
+          return {
+            ...session,
+            expires: new Date(0).toISOString(),
+            user: undefined as never,
+          }
+        }
+        session.issuedAt = typeof token.issuedAt === 'number' ? token.issuedAt : undefined
+        session.lastActivityAt = typeof token.lastActivityAt === 'number' ? token.lastActivityAt : undefined
         if (session.user) {
           session.user.id = token.sub ?? ''
           session.user.institutionId = typeof token.institutionId === 'string' ? token.institutionId : ''

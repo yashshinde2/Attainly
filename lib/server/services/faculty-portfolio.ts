@@ -1,4 +1,9 @@
 import 'server-only'
+import {
+  ACADEMIC_YEAR_FORMAT_MESSAGE,
+  isCanonicalAcademicYear,
+  normalizeAcademicYear,
+} from '@/lib/academic-year'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
 import { calculateFacultyCompleteness, type CompletenessResult } from '@/lib/completeness'
@@ -35,14 +40,7 @@ export const fdpSchema = z
   })
 
 export function normalizeAcademicYearLabel(raw: string): string {
-  const trimmed = raw.trim()
-  const m = trimmed.match(/^(\d{4})-(\d{4})$/)
-  if (m) {
-    const start = Number(m[1])
-    const end = Number(m[2])
-    if (end === start + 1) return `${m[1]}-${m[2].slice(-2)}`
-  }
-  return trimmed
+  return normalizeAcademicYear(raw)
 }
 
 export function normalizeDivisionCode(raw: string | null | undefined): string {
@@ -61,7 +59,13 @@ function normalizeDoiValue(raw: string | null | undefined): string | null {
 }
 
 export const teachingLoadSchema = z.object({
-  academicYear: z.string().trim().min(4).max(30).transform(normalizeAcademicYearLabel),
+  academicYear: z
+    .string()
+    .trim()
+    .min(4)
+    .max(30)
+    .transform(normalizeAcademicYear)
+    .refine(isCanonicalAcademicYear, { message: ACADEMIC_YEAR_FORMAT_MESSAGE }),
   semester: z.coerce.number().int().min(1).max(12),
   subjectName: z.string().trim().min(1).max(180),
   subjectCode: z
