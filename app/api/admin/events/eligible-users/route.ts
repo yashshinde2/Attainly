@@ -79,15 +79,9 @@ export async function GET(request: NextRequest) {
       })
     }
     if (mode === 'results' && eventId) {
-      const partRows = await prisma.eventParticipation.findMany({
-        where: { institutionId: principal.institutionId, eventId },
-        select: { userId: true },
-        take: 200,
+      roleConditions.push({
+        eventEntries: { some: { institutionId: principal.institutionId, eventId } },
       })
-      const partUserIds = partRows.map((p) => p.userId)
-      if (partUserIds.length > 0) {
-        roleConditions.push({ id: { in: partUserIds } })
-      }
     }
 
     const where: Prisma.UserWhereInput = {

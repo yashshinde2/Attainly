@@ -189,6 +189,13 @@ export function SingleEventResultUserPicker({
   const [selectedLabel, setSelectedLabel] = useState('')
   const { items, loading } = useDebouncedEligibleUsers(eventId, 'results', query)
 
+  useEffect(() => {
+    if (!value) {
+      setSelectedLabel('')
+      setQuery('')
+    }
+  }, [value])
+
   return (
     <div className="relative">
       {value ? (

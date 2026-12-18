@@ -679,7 +679,10 @@ export function AdminReportsWorkspace({
                     type="button"
                     disabled={loadingSnapshotId === snap.id}
                     onClick={async () => {
+                      const seq = ++snapshotSeqRef.current
                       if (snap.payload) {
+                        setLoadingSnapshotId(null)
+                        setErrorMsg('')
                         const filters = (snap.filters as ReportFilterValues) ?? {}
                         setPreviewFilters(filters)
                         setResult(snap.payload as unknown as ReportTableResult)
@@ -687,12 +690,12 @@ export function AdminReportsWorkspace({
                       }
                       const cached = snapshotCacheRef.current.get(snap.id)
                       if (cached) {
+                        setLoadingSnapshotId(null)
                         setErrorMsg('')
                         setPreviewFilters(cached.filters)
                         setResult(cached.payload)
                         return
                       }
-                      const seq = ++snapshotSeqRef.current
                       setLoadingSnapshotId(snap.id)
                       setErrorMsg('')
                       try {

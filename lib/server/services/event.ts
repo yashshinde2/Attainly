@@ -1,7 +1,7 @@
 import 'server-only'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
-import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
+import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import {
   DEFAULT_EVENT_CATEGORIES,
@@ -63,7 +63,7 @@ export interface EventRepository<TEvent, TParticipation> {
   create(input: { institutionId: string; actorUserId: string; data: EventInput }): Promise<TEvent>
   update(input: { institutionId: string; eventId: string; data: Partial<EventInput> }): Promise<TEvent>
   archive(input: { institutionId: string; eventId: string }): Promise<void>
-  list(input: { institutionId: string; departmentId?: string }): Promise<TEvent[]>
+  list(input: { institutionId: string; departmentId?: string; includeParticipants?: boolean }): Promise<TEvent[]>
   getById(input: { institutionId: string; eventId: string }): Promise<TEvent | null>
   addParticipant(input: { institutionId: string; eventId: string; userId: string }): Promise<unknown>
   enterResults(input: { institutionId: string; eventId: string; results: EventResultInput }): Promise<void>
@@ -143,10 +143,35 @@ export async function listInstitutionEvents<TEvent, TParticipation>(input: {
   principal: AuthenticatedPrincipal
   repository: EventRepository<TEvent, TParticipation>
   departmentId?: string
+  includeParticipants?: boolean
 }): Promise<TEvent[]> {
   return input.repository.list({
     institutionId: input.principal.institutionId,
     departmentId: input.departmentId,
+    includeParticipants: input.includeParticipants,
+  })
+}
+
+export async function getEventParticipantsForManagement(principal: AuthenticatedPrincipal, eventId: string) {
+  const hasPerm =
+    principal.permissions.includes('event:create') ||
+    principal.permissions.includes('event:enter_results')
+  if (!hasPerm) {
+    throw new AuthorizationError('Missing permission to view event participants.')
+  }
+  const allowedDepts = await resolveDepartmentScope(principal)
+  const event = await prisma.event.findUnique({
+    where: { institutionId_id: { institutionId: principal.institutionId, id: eventId } },
+    select: { id: true, departmentId: true },
+  })
+  if (!event) return []
+  assertDepartmentAccess(allowedDepts, event.departmentId)
+  return prisma.eventParticipation.findMany({
+    where: { institutionId: principal.institutionId, eventId },
+    include: {
+      user: { select: { id: true, firstName: true, lastName: true, email: true } },
+    },
+    orderBy: { createdAt: 'asc' },
   })
 }
 

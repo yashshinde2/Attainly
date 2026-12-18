@@ -1,12 +1,13 @@
 'use client'
 
-import { useActionState, useMemo, useState } from 'react'
+import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   archiveEventAction,
   bulkEnterEventResultsAction,
   bulkImportParticipantsAction,
   createEventAction,
+  loadEventParticipantsAction,
   saveEventCompletionAction,
   syncEventToProfilesAction,
   updateAttendanceAction,
@@ -451,10 +452,34 @@ export function AdminEventsWorkspace({
     () => users.filter((u) => u.isActive && u.role.key !== 'STUDENT'),
     [users],
   )
-  const selectedEvent = useMemo(
-    () => events.find((e) => e.id === selectedEventId) ?? events[0] ?? null,
-    [events, selectedEventId],
-  )
+  const [loadedParticipantsMap, setLoadedParticipantsMap] = useState<
+    Record<string, NonNullable<EventWithDetails['participation']>>
+  >({})
+  const participantSeqRef = useRef(0)
+
+  const selectedEvent = useMemo(() => {
+    const base = events.find((e) => e.id === selectedEventId) ?? events[0] ?? null
+    if (!base) return null
+    return {
+      ...base,
+      participation: loadedParticipantsMap[base.id] ?? base.participation ?? [],
+    }
+  }, [events, selectedEventId, loadedParticipantsMap])
+
+  useEffect(() => {
+    if (activeTab !== 'manage' || !selectedEvent?.id) return
+    if (selectedEvent.participation && selectedEvent.participation.length > 0) return
+    const seq = ++participantSeqRef.current
+    void loadEventParticipantsAction(selectedEvent.id).then((res) => {
+      if (seq !== participantSeqRef.current) return
+      if (res.status === 'success') {
+        setLoadedParticipantsMap((prev) => ({
+          ...prev,
+          [selectedEvent.id]: res.items as NonNullable<EventWithDetails['participation']>,
+        }))
+      }
+    })
+  }, [activeTab, selectedEvent?.id])
 
   const filteredEvents = useMemo(
     () => events.filter((e) => statusFilter === 'ALL' || e.status === statusFilter),
@@ -470,9 +495,27 @@ export function AdminEventsWorkspace({
   const [catState, catAction, catPending] = useActionState(upsertEventCategoryAction, initialState)
 
   const [attendanceDraft, setAttendanceDraft] = useState<Record<string, { attendanceStatus: string; confirmParticipation: boolean }>>({})
-  const [resultRows, setResultRows] = useState<Array<{ userId: string; role: string; position: string; certificateUrl: string }>>([
-    { userId: '', role: 'PARTICIPANT', position: '', certificateUrl: '' },
+  const makeEmptyResultRow = () => ({
+    rowId: `row-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
+    userId: '',
+    role: 'PARTICIPANT',
+    position: '',
+    certificateUrl: '',
+  })
+  const [resultRows, setResultRows] = useState<Array<{ rowId: string; userId: string; role: string; position: string; certificateUrl: string }>>(() => [
+    makeEmptyResultRow(),
   ])
+
+  const handleSelectEvent = (nextEventId: string) => {
+    if (nextEventId === selectedEventId) return
+    const hasUnsavedResults = resultRows.some((r) => r.userId || r.position.trim() || r.certificateUrl.trim())
+    if (hasUnsavedResults && typeof window !== 'undefined') {
+      const ok = window.confirm('Switch active event? Unsaved result entries for the current event will be cleared.')
+      if (!ok) return
+    }
+    setSelectedEventId(nextEventId)
+    setResultRows([makeEmptyResultRow()])
+  }
 
   const exportReportsCsv = () => {
     const header = ['Title', 'Department', 'Category', 'Level', 'Mode', 'Status', 'Registered', 'Attended', 'Absent', 'Winners', 'Certificates']
@@ -647,7 +690,7 @@ export function AdminEventsWorkspace({
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedEventId(evt.id)
+                              handleSelectEvent(evt.id)
                               setActiveTab('manage')
                             }}
                             className="rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary"
@@ -693,7 +736,7 @@ export function AdminEventsWorkspace({
               <select
                 id="manage-evt-select"
                 value={selectedEvent?.id ?? ''}
-                onChange={(e) => setSelectedEventId(e.target.value)}
+                onChange={(e) => handleSelectEvent(e.target.value)}
                 className="rounded-xl border border-input bg-background px-3 py-2 text-sm font-medium text-foreground"
               >
                 {events.map((e) => (
@@ -844,6 +887,7 @@ export function AdminEventsWorkspace({
                   <div className="grid gap-4 sm:grid-cols-3">
                     <div className="sm:col-span-2">
                       <MultiEventUserPicker
+                        key={selectedEvent.id}
                         eventId={selectedEvent.id}
                         inputName="userIds"
                         label="Search & Select Eligible Students or Faculty"
@@ -902,21 +946,22 @@ export function AdminEventsWorkspace({
                         })),
                     )}
                   />
-                  {resultRows.map((row, idx) => (
-                    <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
+                  {resultRows.map((row) => (
+                    <div key={row.rowId} className="grid gap-2 sm:grid-cols-12 items-center">
                       <div className="sm:col-span-4">
                         <SingleEventResultUserPicker
+                          key={`${selectedEvent.id}-${row.rowId}`}
                           eventId={selectedEvent.id}
                           value={row.userId}
                           onChange={(u) =>
-                            setResultRows((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: u?.id ?? '' } : r)))
+                            setResultRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, userId: u?.id ?? '' } : r)))
                           }
                         />
                       </div>
                       <select
                         value={row.role}
                         onChange={(e) =>
-                          setResultRows((prev) => prev.map((r, i) => (i === idx ? { ...r, role: e.target.value } : r)))
+                          setResultRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, role: e.target.value } : r)))
                         }
                         className="sm:col-span-2 rounded-xl border border-input bg-background px-3 py-2 text-xs"
                       >
@@ -927,7 +972,7 @@ export function AdminEventsWorkspace({
                       <input
                         value={row.position}
                         onChange={(e) =>
-                          setResultRows((prev) => prev.map((r, i) => (i === idx ? { ...r, position: e.target.value } : r)))
+                          setResultRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, position: e.target.value } : r)))
                         }
                         placeholder="Position / Award (e.g. 1st Place)"
                         className="sm:col-span-3 rounded-xl border border-input bg-background px-3 py-2 text-xs"
@@ -935,14 +980,14 @@ export function AdminEventsWorkspace({
                       <input
                         value={row.certificateUrl}
                         onChange={(e) =>
-                          setResultRows((prev) => prev.map((r, i) => (i === idx ? { ...r, certificateUrl: e.target.value } : r)))
+                          setResultRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, certificateUrl: e.target.value } : r)))
                         }
                         placeholder="Certificate URL (optional)"
                         className="sm:col-span-2 rounded-xl border border-input bg-background px-3 py-2 text-xs"
                       />
                       <button
                         type="button"
-                        onClick={() => setResultRows((prev) => prev.filter((_, i) => i !== idx))}
+                        onClick={() => setResultRows((prev) => prev.filter((r) => r.rowId !== row.rowId))}
                         disabled={resultRows.length <= 1}
                         className="sm:col-span-1 text-xs text-muted-foreground hover:text-destructive disabled:opacity-30"
                       >
@@ -954,7 +999,7 @@ export function AdminEventsWorkspace({
                     <button
                       type="button"
                       onClick={() =>
-                        setResultRows((prev) => [...prev, { userId: '', role: 'PARTICIPANT', position: '', certificateUrl: '' }])
+                        setResultRows((prev) => [...prev, makeEmptyResultRow()])
                       }
                       className="rounded-xl bg-secondary px-3 py-2 text-xs font-medium text-secondary-foreground"
                     >

@@ -146,7 +146,7 @@ async function main() {
     const p1Emails = await adminPage.locator('table tbody tr td:nth-child(2)').allTextContents()
     await Promise.all([
       adminPage.waitForURL((u) => u.pathname === '/admin/people' && u.searchParams.get('page') === '2'),
-      adminPage.locator('a:has-text("Next")').click(),
+      adminPage.locator('a:has-text("Next")').first().click(),
     ])
     const p2Emails = await adminPage.locator('table tbody tr td:nth-child(2)').allTextContents()
     const overlap = p1Emails.filter((e) => p2Emails.includes(e))
@@ -166,7 +166,7 @@ async function main() {
 
     await Promise.all([
       adminPage.waitForURL((u) => u.pathname === '/admin/people' && u.searchParams.get('page') === '1'),
-      adminPage.locator('a:has-text("Previous")').click(),
+      adminPage.locator('a:has-text("Previous")').first().click(),
     ])
 
     await adminPage.fill('input[name="q"]', 'faculty.cse.rich')
@@ -188,7 +188,7 @@ async function main() {
     })
     if (!peopleSearchOk) throw new Error('Admin People search failed')
 
-    // 3. Admin Events participant search (A01: includes students AND faculty!)
+    // 3. Admin Events participant search + event switching reset + middle-row deletion (13D.6A.1)
     await assertRouteRender(adminPage, 'INSTITUTION_ADMIN', '/admin/events', 'Event')
     await adminPage.locator('button:has-text("Attendance & Results")').click()
     const pickerInput = adminPage.locator('input[placeholder*="Search name, email, enrollment"]').first()
@@ -209,6 +209,54 @@ async function main() {
       dbAssertion: 'Eligible student fetched from PG17',
     })
     if (!chipVisible) throw new Error('Admin Events MultiEventUserPicker failed to select student')
+
+    // Switch active event -> selected participant chip must clear
+    const eventSelect = adminPage.locator('select').filter({ has: adminPage.locator('option') }).first()
+    const eventOptCount = await eventSelect.locator('option').count()
+    if (eventOptCount >= 2) {
+      const secondVal = await eventSelect.locator('option').nth(1).getAttribute('value')
+      if (secondVal) {
+        await eventSelect.selectOption(secondVal)
+        await adminPage.waitForTimeout(200)
+        const chipsAfterSwitch = await adminPage.locator('[aria-label="Selected participants"] span').count()
+        record({
+          role: 'INSTITUTION_ADMIN',
+          route: '/admin/events',
+          controlIdentity: 'EventSwitcher',
+          actionPerformed: 'Switch active event after selecting participant chip',
+          expectedResult: 'Selected participant chips reset to 0 on event switch',
+          observedResult: `chipsAfterSwitch=${chipsAfterSwitch}`,
+          classification: chipsAfterSwitch === 0 ? 'INTERACTION PASSED' : 'FAILED',
+          evidenceReference: 'scripts/verify-13d3c-strict.mjs',
+          dbAssertion: 'N/A',
+        })
+        if (chipsAfterSwitch !== 0) throw new Error('Participant chips leaked across event switch')
+      }
+    }
+
+    // Middle-row deletion on Declare Results & Awards (stable rowId keys)
+    await adminPage.locator('button:has-text("+ Add Row")').click()
+    await adminPage.locator('button:has-text("+ Add Row")').click()
+    const posInputs = adminPage.locator('input[placeholder*="Position / Award"]')
+    await posInputs.nth(0).fill('RowOne-1st')
+    await posInputs.nth(1).fill('RowTwo-2nd')
+    await posInputs.nth(2).fill('RowThree-3rd')
+    await adminPage.locator('button:has-text("Remove")').nth(1).click()
+    const remaining0 = await posInputs.nth(0).inputValue()
+    const remaining1 = await posInputs.nth(1).inputValue()
+    const midDelOk = remaining0 === 'RowOne-1st' && remaining1 === 'RowThree-3rd'
+    record({
+      role: 'INSTITUTION_ADMIN',
+      route: '/admin/events',
+      controlIdentity: 'DeclareResultsRows',
+      actionPerformed: 'Add 3 result rows, fill positions, delete middle row',
+      expectedResult: 'Row 1 and Row 3 preserve exact values (stable rowId keys)',
+      observedResult: `row0=${remaining0}, row1=${remaining1}`,
+      classification: midDelOk ? 'INTERACTION PASSED' : 'FAILED',
+      evidenceReference: 'scripts/verify-13d3c-strict.mjs',
+      dbAssertion: 'N/A',
+    })
+    if (!midDelOk) throw new Error('Middle-row deletion leaked state')
 
     // 4. Faculty Teaching full UI walkthrough (sem 11 div A -> reload persist)
     await assertRouteRender(facPage, 'FACULTY', '/faculty/experience', 'Teaching Workload')
@@ -272,6 +320,37 @@ async function main() {
       dbAssertion: 'Achievement row persisted in PG17',
     })
     if (!achPersisted) throw new Error('Student achievement did not persist')
+
+    // 6. 13D.6E 15-width responsive geometry check (zero overflow & zero element clipping)
+    const widths15 = [320, 360, 375, 390, 412, 430, 768, 820, 870, 871, 1024, 1280, 1366, 1440, 1920]
+    await adminPage.goto(`${BASE_URL}/admin`, { waitUntil: 'load' })
+    for (const w of widths15) {
+      await adminPage.setViewportSize({ width: w, height: 844 })
+      await adminPage.waitForTimeout(80)
+      const geom = await adminPage.evaluate(() => {
+        const vw = window.innerWidth
+        const overflow = document.documentElement.scrollWidth > vw
+        const headerBtns = Array.from(document.querySelectorAll('header a, header button')).filter((el) => {
+          const cs = getComputedStyle(el)
+          return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getBoundingClientRect().width > 0
+        })
+        const clipped = headerBtns.filter((el) => el.getBoundingClientRect().right > vw + 1).length
+        return { overflow, clipped }
+      })
+      const ok = !geom.overflow && geom.clipped === 0
+      record({
+        role: 'INSTITUTION_ADMIN',
+        route: '/admin',
+        controlIdentity: `viewport:${w}px`,
+        actionPerformed: `Check horizontal overflow and header clipping at ${w}px`,
+        expectedResult: 'overflow=false, clipped=0',
+        observedResult: `overflow=${geom.overflow}, clipped=${geom.clipped}`,
+        classification: ok ? 'RENDERED' : 'FAILED',
+        evidenceReference: 'scripts/verify-13d3c-strict.mjs',
+        dbAssertion: 'N/A',
+      })
+      if (!ok) throw new Error(`13D.6E geometry failed at ${w}px: ${JSON.stringify(geom)}`)
+    }
 
     console.log(JSON.stringify({ totalCases: rows.length, failed: rows.filter((r) => r.classification === 'FAILED').length }, null, 2))
   } finally {

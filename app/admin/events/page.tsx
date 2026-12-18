@@ -24,7 +24,7 @@ export default async function AdminEventsPage({
   const principal = await getCurrentPrincipal()
   const [departments, events, users, categories, academicYears, reports] = await Promise.all([
     listAuthorizedScopedDepartments(principal),
-    listInstitutionEvents({ principal, repository: eventRepository }),
+    listInstitutionEvents({ principal, repository: eventRepository, includeParticipants: false }),
     listAuthorizedScopedUsersForWorkspace(principal, { nonStudentsOnly: true }),
     listEventCategories(principal),
     listAcademicYears(principal),

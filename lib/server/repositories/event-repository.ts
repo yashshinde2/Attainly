@@ -66,7 +66,8 @@ export class PrismaEventRepository implements EventRepository<EventWithDetails, 
     })
   }
 
-  async list(input: { institutionId: string; departmentId?: string }): Promise<EventWithDetails[]> {
+  async list(input: { institutionId: string; departmentId?: string; includeParticipants?: boolean }): Promise<EventWithDetails[]> {
+    const withParticipants = input.includeParticipants !== false
     return prisma.event.findMany({
       where: {
         institutionId: input.institutionId,
@@ -74,15 +75,19 @@ export class PrismaEventRepository implements EventRepository<EventWithDetails, 
       },
       include: {
         department: { select: { id: true, name: true, code: true } },
-        participation: {
-          include: {
-            user: { select: { id: true, firstName: true, lastName: true, email: true } },
-          },
-        },
+        ...(withParticipants
+          ? {
+              participation: {
+                include: {
+                  user: { select: { id: true, firstName: true, lastName: true, email: true } },
+                },
+              },
+            }
+          : {}),
         _count: { select: { participation: true } },
       },
       orderBy: { startsAt: 'desc' },
-    })
+    }) as Promise<EventWithDetails[]>
   }
 
   async getById(input: { institutionId: string; eventId: string }): Promise<EventWithDetails | null> {

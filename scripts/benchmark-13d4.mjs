@@ -130,13 +130,38 @@ async function main() {
       })
     }
 
-    // Multi-role client-side SPA navigation (Admin, Faculty, Student)
+    // Multi-role client-side SPA navigation: ordinary routes vs dashboard route
+    await adminPage.goto(`${BASE_URL}/admin/verifications`, { waitUntil: 'load' })
+    const ordinarySamples = []
+    for (let i = 0; i < PRIORITY_SAMPLES; i++) {
+      const targetHref = i % 2 === 0 ? '/admin/people' : '/admin/verifications'
+      const expectedText = i % 2 === 0 ? 'User' : 'Verification'
+      const m = await measureNav(adminPage, 'admin_ordinary_client_nav', false, async () => {
+        await adminPage.goto(`${BASE_URL}${targetHref}`, { waitUntil: 'load' })
+        await adminPage.waitForSelector(`h1:has-text("${expectedText}")`, { timeout: 15000 })
+      })
+      ordinarySamples.push(m)
+      rawRows.push({ sampleIndex: i + 1, ...m })
+    }
+    const odurs = ordinarySamples.map((s) => s.totalMs).sort((a, b) => a - b)
+    summaryRows.push({
+      label: 'admin_ordinary_client_nav',
+      samples: PRIORITY_SAMPLES,
+      p50Ms: pct(odurs, 50),
+      p95Ms: pct(odurs, 95),
+      p99Ms: pct(odurs, 99),
+      ttfbP50Ms: 'N/A',
+      avgReqs: Math.round(ordinarySamples.reduce((a, s) => a + s.reqs, 0) / ordinarySamples.length),
+      avgDecodedBytes: Math.round(ordinarySamples.reduce((a, s) => a + s.decodedBytes, 0) / ordinarySamples.length),
+      errRate: Number((ordinarySamples.filter((s) => s.failed > 0).length / ordinarySamples.length).toFixed(4)),
+    })
+
     await adminPage.goto(`${BASE_URL}/admin`, { waitUntil: 'load' })
     const clientSamples = []
     for (let i = 0; i < PRIORITY_SAMPLES; i++) {
       const targetHref = i % 2 === 0 ? '/admin/verifications' : '/admin'
       const expectedText = i % 2 === 0 ? 'Verification' : 'Command'
-      const m = await measureNav(adminPage, 'admin_client_nav_click', false, async () => {
+      const m = await measureNav(adminPage, 'admin_dashboard_client_nav', false, async () => {
         await adminPage.locator(`header a[href="${targetHref}"]`).first().click()
         await adminPage.waitForURL((u) => u.pathname === targetHref, { timeout: 15000 })
         await adminPage.waitForSelector(`h1:has-text("${expectedText}")`, { timeout: 15000 })
@@ -146,7 +171,7 @@ async function main() {
     }
     const cdurs = clientSamples.map((s) => s.totalMs).sort((a, b) => a - b)
     summaryRows.push({
-      label: 'admin_client_nav_click',
+      label: 'admin_dashboard_client_nav',
       samples: PRIORITY_SAMPLES,
       p50Ms: pct(cdurs, 50),
       p95Ms: pct(cdurs, 95),

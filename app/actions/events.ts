@@ -14,6 +14,7 @@ import {
   confirmAndSyncEventParticipations,
   createEvent,
   enterEventResults,
+  getEventParticipantsForManagement,
   registerForEvent,
   registerForEventWithEligibility,
   saveEventCompletionSummary,
@@ -24,6 +25,16 @@ import {
 } from '@/lib/server/services/event'
 
 export type EventActionState = { status: 'idle' | 'success' | 'error'; message: string }
+
+export async function loadEventParticipantsAction(eventId: string) {
+  try {
+    const principal = await getCurrentPrincipal()
+    const items = await getEventParticipantsForManagement(principal, eventId)
+    return { status: 'success' as const, items }
+  } catch (error) {
+    return { status: 'error' as const, message: sanitizeActionError(error, 'Failed to load event participants.') }
+  }
+}
 
 const eventRepository = new PrismaEventRepository()
 const runAuthorized = createActionGuard(getCurrentPrincipal)
