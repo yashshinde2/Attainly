@@ -168,16 +168,17 @@ function VerificationRow({
           <input
             type="text"
             name="rejectionReason"
+            aria-label="Correction feedback or rejection reason"
             required
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Correction feedback / rejection reason (required)"
-            className="min-w-[260px] flex-1 rounded-lg border border-input bg-background px-3 py-1.5 text-xs outline-none"
+            className="min-h-[44px] w-full min-w-0 rounded-[10px] border border-input bg-background px-3.5 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[240px] sm:flex-1"
           />
           <button
             type="submit"
             disabled={rejectPending || !reason.trim()}
-            className="rounded-lg bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground disabled:opacity-60"
+            className="min-h-[44px] w-full rounded-[10px] bg-destructive px-4 py-2 text-sm font-semibold text-destructive-foreground disabled:opacity-60 sm:w-auto"
           >
             {rejectPending ? 'Submitting…' : 'Send Feedback & Reject'}
           </button>

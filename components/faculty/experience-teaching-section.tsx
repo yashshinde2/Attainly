@@ -52,7 +52,7 @@ export function FacultyExperienceTeachingSection({
         <form action={loadAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
           <div>
             <label htmlFor="tl-year" className={studentLabelClass}>Academic Year *</label>
-            <input id="tl-year" name="academicYear" required className={studentFieldClass} placeholder="2025-26" />
+            <input id="tl-year" name="academicYear" minLength={4} maxLength={30} required className={studentFieldClass} placeholder="2025-26" />
           </div>
           <div>
             <label htmlFor="tl-sem" className={studentLabelClass}>Semester *</label>
@@ -60,7 +60,7 @@ export function FacultyExperienceTeachingSection({
           </div>
           <div>
             <label htmlFor="tl-code" className={studentLabelClass}>Subject Code</label>
-            <input id="tl-code" name="subjectCode" className={studentFieldClass} placeholder="CS501" />
+            <input id="tl-code" name="subjectCode" maxLength={40} className={studentFieldClass} placeholder="CS501" />
           </div>
           <div>
             <label htmlFor="tl-div" className={studentLabelClass}>Division (Optional)</label>
@@ -68,7 +68,7 @@ export function FacultyExperienceTeachingSection({
           </div>
           <div>
             <label htmlFor="tl-subj" className={studentLabelClass}>Subject Name *</label>
-            <input id="tl-subj" name="subjectName" required className={studentFieldClass} placeholder="Operating Systems" />
+            <input id="tl-subj" name="subjectName" maxLength={180} required className={studentFieldClass} placeholder="Operating Systems" />
           </div>
           <div>
             <label htmlFor="tl-hours" className={studentLabelClass}>Hours / Week *</label>
@@ -76,7 +76,7 @@ export function FacultyExperienceTeachingSection({
           </div>
           <div>
             <label htmlFor="tl-students" className={studentLabelClass}>Student Count</label>
-            <input id="tl-students" name="studentCount" type="number" min={0} className={studentFieldClass} placeholder="64" />
+            <input id="tl-students" name="studentCount" type="number" min={0} max={2000} className={studentFieldClass} placeholder="64" />
           </div>
           <div className="sm:col-span-3 flex items-center gap-3">
             <button type="submit" disabled={loadAddPending} className="inline-flex min-h-[46px] items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-[15px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60">
@@ -95,15 +95,15 @@ export function FacultyExperienceTeachingSection({
                 <input type="hidden" name="id" value={tl.id} />
                 <div>
                   <label htmlFor={`edit-tl-year-${tl.id}`} className={studentLabelClass}>Academic Year *</label>
-                  <input id={`edit-tl-year-${tl.id}`} name="academicYear" defaultValue={tl.academicYear} required className={studentFieldClass} />
+                  <input id={`edit-tl-year-${tl.id}`} name="academicYear" minLength={4} maxLength={30} defaultValue={tl.academicYear} required className={studentFieldClass} />
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-sem-${tl.id}`} className={studentLabelClass}>Semester *</label>
-                  <input id={`edit-tl-sem-${tl.id}`} name="semester" type="number" min={1} max={10} defaultValue={tl.semester} required className={studentFieldClass} />
+                  <input id={`edit-tl-sem-${tl.id}`} name="semester" type="number" min={1} max={12} defaultValue={tl.semester} required className={studentFieldClass} />
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-code-${tl.id}`} className={studentLabelClass}>Subject Code</label>
-                  <input id={`edit-tl-code-${tl.id}`} name="subjectCode" defaultValue={tl.subjectCode ?? ''} placeholder="Code" className={studentFieldClass} />
+                  <input id={`edit-tl-code-${tl.id}`} name="subjectCode" maxLength={40} defaultValue={tl.subjectCode ?? ''} placeholder="Code" className={studentFieldClass} />
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-div-${tl.id}`} className={studentLabelClass}>Division (Optional)</label>
@@ -111,15 +111,15 @@ export function FacultyExperienceTeachingSection({
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-subj-${tl.id}`} className={studentLabelClass}>Subject Name *</label>
-                  <input id={`edit-tl-subj-${tl.id}`} name="subjectName" defaultValue={tl.subjectName} required className={studentFieldClass} />
+                  <input id={`edit-tl-subj-${tl.id}`} name="subjectName" maxLength={180} defaultValue={tl.subjectName} required className={studentFieldClass} />
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-hours-${tl.id}`} className={studentLabelClass}>Hours / Week *</label>
-                  <input id={`edit-tl-hours-${tl.id}`} name="hoursPerWeek" type="number" min={1} max={40} defaultValue={tl.hoursPerWeek} required className={studentFieldClass} />
+                  <input id={`edit-tl-hours-${tl.id}`} name="hoursPerWeek" type="number" min={1} max={60} defaultValue={tl.hoursPerWeek} required className={studentFieldClass} />
                 </div>
                 <div>
                   <label htmlFor={`edit-tl-students-${tl.id}`} className={studentLabelClass}>Student Count</label>
-                  <input id={`edit-tl-students-${tl.id}`} name="studentCount" type="number" min={0} defaultValue={tl.studentCount ?? ''} placeholder="64" className={studentFieldClass} />
+                  <input id={`edit-tl-students-${tl.id}`} name="studentCount" type="number" min={0} max={2000} defaultValue={tl.studentCount ?? ''} placeholder="64" className={studentFieldClass} />
                 </div>
                 <div className="sm:col-span-3 flex gap-2">
                   <button type="submit" disabled={loadEditPending} className="min-h-[44px] rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Save</button>

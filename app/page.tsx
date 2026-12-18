@@ -47,7 +47,7 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-[1220px] items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+        <div className="mx-auto flex max-w-[1220px] items-center justify-between gap-3 px-4 py-3.5 sm:px-8">
           <Link href="/" className="inline-flex items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <AttainlyLogo size="md" showWordmark />
           </Link>
@@ -67,67 +67,69 @@ export default function Home() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-[1220px] px-5 pt-10 pb-12 sm:px-8 sm:pt-14 sm:pb-16">
-        <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]">
-          <div>
-            <p className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] font-semibold text-muted-foreground">
-              <span className="size-2 rounded-full bg-[#ff5b33]" aria-hidden="true" />
-              Institutional Academic Portfolio &amp; Accreditation
+      <section className="mx-auto max-w-[1220px] px-4 pt-8 pb-10 sm:px-8 sm:pt-14 sm:pb-16">
+        <div className="grid items-center gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:gap-10">
+          <div className="min-w-0">
+            <p className="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-[13px] font-semibold leading-snug text-muted-foreground">
+              <span className="size-2 shrink-0 rounded-full bg-[#ff5b33]" aria-hidden="true" />
+              <span>Institutional Academic Portfolio &amp; Accreditation</span>
             </p>
-            <h1 className="mt-5 max-w-2xl text-[clamp(2rem,4.2vw,3.35rem)] font-bold leading-[1.12] tracking-tight text-foreground">
+            <h1 className="mt-5 max-w-2xl text-[clamp(1.875rem,4.2vw,3.35rem)] font-bold leading-[1.12] tracking-tight text-foreground">
               Every academic achievement. One connected institution.
             </h1>
-            <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-muted-foreground">
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-[17px]">
               Attainly brings student progress, faculty research, department verification, and official reporting into a single structured workspace.
             </p>
-            <div className="mt-7 flex flex-wrap items-center gap-4">
+            <div className="mt-6 flex flex-col gap-3 sm:mt-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <Link
                 href="/login"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-[11px] bg-primary px-6 py-3 text-base font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[11px] bg-primary px-6 py-3 text-base font-semibold text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto"
               >
                 Sign in to your portal
                 <ArrowRight size={18} aria-hidden="true" />
               </Link>
-              <a
-                href="#workflow"
-                className="inline-flex min-h-[44px] items-center text-base font-semibold text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                How it works
-              </a>
-            </div>
-            <div className="mt-4 sm:hidden">
-              <InstallPrompt />
+              <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-start sm:gap-4">
+                <a
+                  href="#workflow"
+                  className="inline-flex min-h-[44px] items-center text-base font-semibold text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  How it works
+                </a>
+                <div className="sm:hidden">
+                  <InstallPrompt />
+                </div>
+              </div>
             </div>
           </div>
 
           {/* Labelled synthetic product preview */}
-          <div className="rounded-[22px] border border-border bg-card p-5 shadow-sm sm:p-6">
-            <div className="flex items-center justify-between border-b border-border pb-3.5">
+          <div className="min-w-0 rounded-[22px] border border-border bg-card p-4 shadow-sm sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3.5">
               <AttainlyLogo size="sm" showWordmark />
               <span className="rounded-full bg-[#ff5b33]/12 px-2.5 py-1 text-xs font-semibold text-[#a93b14] dark:text-[#ff9c73]">
                 Synthetic Example
               </span>
             </div>
 
-            <div className="mt-4 rounded-[16px] bg-[#202750] p-5 text-white">
+            <div className="mt-4 rounded-[16px] bg-[#202750] p-4 text-white sm:p-5">
               <p className="text-xs font-medium uppercase tracking-wider text-white/80">
                 Verification &amp; Portfolio Workspace
               </p>
-              <p className="mt-1.5 text-xl font-bold tracking-tight">
+              <p className="mt-1.5 text-lg font-bold tracking-tight sm:text-xl">
                 Structured Evidence Workflow
               </p>
-              <div className="mt-4 grid grid-cols-3 gap-2.5 text-left">
-                <div className="rounded-xl bg-white/10 p-3">
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-2.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 rounded-xl bg-white/10 px-3.5 py-2.5 sm:block sm:p-3">
                   <p className="text-xs text-white/80">Student</p>
-                  <p className="mt-0.5 text-sm font-semibold">Academics &amp; CV</p>
+                  <p className="text-sm font-semibold sm:mt-0.5">Academics &amp; CV</p>
                 </div>
-                <div className="rounded-xl bg-white/10 p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 rounded-xl bg-white/10 px-3.5 py-2.5 sm:block sm:p-3">
                   <p className="text-xs text-white/80">Faculty</p>
-                  <p className="mt-0.5 text-sm font-semibold">Teaching &amp; Research</p>
+                  <p className="text-sm font-semibold sm:mt-0.5">Teaching &amp; Research</p>
                 </div>
-                <div className="rounded-xl bg-white/10 p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 rounded-xl bg-white/10 px-3.5 py-2.5 sm:block sm:p-3">
                   <p className="text-xs text-white/80">Reports</p>
-                  <p className="mt-0.5 text-sm font-semibold">Accreditation</p>
+                  <p className="text-sm font-semibold sm:mt-0.5">Accreditation</p>
                 </div>
               </div>
             </div>
@@ -159,7 +161,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1220px] px-5 pb-12 sm:px-8">
+      <section className="mx-auto max-w-[1220px] px-4 pb-10 sm:px-8 sm:pb-12">
         <div className="grid gap-4 md:grid-cols-3">
           {capabilities.map((item) => (
             <div
@@ -178,7 +180,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="workflow" className="mx-auto max-w-[1220px] px-5 pb-14 sm:px-8">
+      <section id="workflow" className="mx-auto max-w-[1220px] px-4 pb-12 sm:px-8 sm:pb-14">
         <div className="rounded-[22px] border border-border bg-card p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-5">
             <div>
@@ -206,7 +208,7 @@ export default function Home() {
       </section>
 
       <footer className="border-t border-border bg-card">
-        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-muted-foreground sm:px-8">
+        <div className="mx-auto flex max-w-[1220px] flex-wrap items-center justify-between gap-4 px-4 py-6 text-sm text-muted-foreground sm:px-8">
           <div className="flex items-center gap-3">
             <AttainlyLogo size="sm" showWordmark />
             <span>Academic Achievement &amp; Accreditation Platform</span>

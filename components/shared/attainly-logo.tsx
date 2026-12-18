@@ -1,9 +1,11 @@
 export function AttainlyLogo({
   size = 'md',
   showWordmark = true,
+  wordmarkClassName = '',
 }: {
   size?: 'sm' | 'md' | 'lg'
   showWordmark?: boolean
+  wordmarkClassName?: string
 }) {
   const dims =
     size === 'sm'
@@ -19,7 +21,7 @@ export function AttainlyLogo({
         <path fill="#ce391a" d="m18 16 7 15H10Z" />
         <path fill="#ffffff" d="M10 31h15l-11-7Z" />
       </svg>
-      {showWordmark && <span>Attainly</span>}
+      {showWordmark && <span className={wordmarkClassName}>Attainly</span>}
     </span>
   )
 }

@@ -73,6 +73,7 @@ const PORTAL_NAV_GROUPS: Record<PortalType, NavGroupConfig[]> = {
         { label: 'Overview', href: '/student', iconKey: 'overview' },
         { label: 'My Profile', href: '/student/profile', iconKey: 'profile' },
         { label: 'Academics', href: '/student/academics', iconKey: 'academics' },
+        { label: 'Courses', href: '/student/courses', iconKey: 'courses' },
       ],
     },
     {
@@ -103,6 +104,7 @@ const PORTAL_NAV_GROUPS: Record<PortalType, NavGroupConfig[]> = {
         { label: 'My Profile', href: '/faculty/profile', iconKey: 'profile' },
         { label: 'Qualifications', href: '/faculty/qualifications', iconKey: 'qualifications' },
         { label: 'Experience & Teaching', href: '/faculty/experience', iconKey: 'experience' },
+        { label: 'Courses', href: '/faculty/courses', iconKey: 'courses' },
       ],
     },
     {

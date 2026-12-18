@@ -386,17 +386,18 @@ export function PortalShell({
       )}
 
       <header ref={headerRef} className="sticky top-0 z-40 border-b border-[var(--stroke)] bg-[var(--surface)]">
-        <div className="mx-auto flex h-[64px] w-[min(1360px,94%)] items-center gap-2 min-[871px]:h-[76px] min-[871px]:gap-6">
+        <div className="mx-auto flex h-[64px] w-full max-w-[1360px] items-center gap-2 px-3 sm:px-4 min-[871px]:h-[76px] min-[871px]:gap-2 lg:gap-5 lg:px-6">
           <Link
             href={`/${portal}`}
             prefetch={false}
-            className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+            aria-label="Attainly workspace home"
+            className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
           >
-            <AttainlyLogo size="md" />
+            <AttainlyLogo size="md" wordmarkClassName="min-[871px]:hidden lg:inline" />
           </Link>
 
           {/* Desktop Horizontal Navigation */}
-          <nav aria-label={`${meta.label} navigation`} className="hidden h-full items-center gap-5 min-[871px]:flex">
+          <nav aria-label={`${meta.label} navigation`} className="hidden h-full items-center gap-2 min-[871px]:flex lg:gap-3 xl:gap-5">
             {topItems.map((item) => {
               const active = isTopItemActive(item)
               if (item.menuItems && item.menuItems.length > 0) {
@@ -407,7 +408,7 @@ export function PortalShell({
                       aria-expanded={openMenu === item.id}
                       aria-haspopup="menu"
                       onClick={() => setOpenMenu((m) => (m === item.id ? null : item.id))}
-                      className={`relative flex h-full items-center gap-1.5 text-[15px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] ${
+                      className={`relative flex h-full items-center gap-1 whitespace-nowrap text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] lg:text-[14px] xl:gap-1.5 xl:text-[15px] ${
                         active ? 'text-foreground' : 'text-[var(--subtle)] hover:text-foreground'
                       }`}
                     >
@@ -452,7 +453,7 @@ export function PortalShell({
                   onMouseEnter={() => item.href && router.prefetch(item.href)}
                   onFocus={() => item.href && router.prefetch(item.href)}
                   aria-current={active ? 'page' : undefined}
-                  className={`relative flex h-full items-center text-[15px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] ${
+                  className={`relative flex h-full items-center whitespace-nowrap text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] lg:text-[14px] xl:text-[15px] ${
                     active ? 'text-foreground' : 'text-[var(--subtle)] hover:text-foreground'
                   }`}
                 >
@@ -494,7 +495,7 @@ export function PortalShell({
               <Bell size={18} aria-hidden="true" />
             </Link>
 
-            <div className="hidden sm:block">
+            <div className="hidden sm:block min-[871px]:hidden xl:block">
               <InstallPrompt compact />
             </div>
             <ThemeToggle />
@@ -574,13 +575,14 @@ export function PortalShell({
               <div className="relative hidden min-[871px]:block">
                 <button
                   type="button"
+                  aria-label={portal === 'admin' ? 'Quick actions' : 'Add record'}
                   aria-expanded={openMenu === 'add'}
                   aria-haspopup="menu"
                   onClick={() => setOpenMenu((m) => (m === 'add' ? null : 'add'))}
-                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-4 text-[15px] font-semibold text-[var(--surface)] shadow-sm transition hover:bg-[#394edb] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--ink)] px-2.5 text-sm font-semibold text-[var(--surface)] shadow-sm transition hover:bg-[#394edb] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] xl:min-h-[46px] xl:gap-2 xl:px-4 xl:text-[15px]"
                 >
                   <Plus size={17} aria-hidden="true" />
-                  <span>{portal === 'admin' ? 'Quick actions' : 'Add record'}</span>
+                  <span className="hidden xl:inline">{portal === 'admin' ? 'Quick actions' : 'Add record'}</span>
                 </button>
 
                 {openMenu === 'add' && (

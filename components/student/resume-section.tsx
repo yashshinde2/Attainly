@@ -233,7 +233,7 @@ export function StudentResumeSection({
         {/* Template & Verification Mode */}
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Template</p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {(
               [
                 ['ats-classic', 'ATS Classic', 'Single-column, minimal'],
@@ -278,14 +278,14 @@ export function StudentResumeSection({
             value={customSummary}
             onChange={(e) => setCustomSummary(e.target.value)}
             placeholder="Tailored career objective or professional summary for this resume..."
-            className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+            className="min-h-[96px] w-full rounded-[11px] border border-input bg-background px-3.5 py-2.5 text-base text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
           />
         </div>
 
         {/* Contact Privacy */}
         <div className="space-y-1.5">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Contact Privacy</p>
-          <div className="grid grid-cols-2 gap-1.5 text-xs">
+          <div className="grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
             {(
               [
                 ['showEmail', 'Email'],
