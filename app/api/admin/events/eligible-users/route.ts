@@ -81,6 +81,14 @@ export async function GET(request: NextRequest) {
     if (mode === 'results' && eventId) {
       roleConditions.push({
         eventEntries: { some: { institutionId: principal.institutionId, eventId } },
+        ...(allowedDepts
+          ? {
+              OR: [
+                { student: { is: { departmentId: { in: allowedDepts } } } },
+                { faculty: { is: { departmentId: { in: allowedDepts } } } },
+              ],
+            }
+          : {}),
       })
     }
 

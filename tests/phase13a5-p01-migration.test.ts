@@ -10,6 +10,7 @@ const P01_HARDENED_TABLES = new Set([
   'Achievement',
   'AchievementCategoryConfig',
   'AdminReminderRule',
+  'AuthSession',
   'Batch',
   'CanonicalPublication',
   'Course',
@@ -92,7 +93,7 @@ test('Phase 13A.5-P0.1: every Prisma model is covered by the 60-table RLS allowl
   const schemaText = readFileSync(join(REPO_ROOT, 'prisma', 'schema.prisma'), 'utf8')
   const tables = extractPrismaTableNames(schemaText)
 
-  assert.equal(tables.length, 59, 'Expected 59 Prisma application models')
+  assert.equal(tables.length, 60, 'Expected 60 Prisma application models')
   for (const table of tables) {
     assert.ok(
       P01_HARDENED_TABLES.has(table),

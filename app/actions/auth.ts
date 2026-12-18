@@ -10,6 +10,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/server/db'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { resolveSessionCookieTarget } from '@/lib/server/session-cookie'
+import { getActiveAuthSessionRecord, revokeAllUserAuthSessions } from '@/lib/server/auth-session-registry'
 import { sanitizeActionError } from '@/lib/server/api-error'
 
 export type ChangePasswordState = {
@@ -117,40 +118,63 @@ export async function changePasswordAction(
       },
     })
 
+    const currentSession = await getServerSession(authOptions)
+    const activeSessionId = currentSession?.sessionId
+    await revokeAllUserAuthSessions({
+      institutionId: principal.institutionId,
+      userId: principal.userId,
+      exceptSessionId: activeSessionId,
+    })
+
     const freshRoleKey = updatedUser.role.key || roleKey
     const freshPermissions = updatedUser.role.rolePermissions.map(({ permission }) => permission.key)
 
-    // Re-issue JWT cookie with mustChangePassword = false and fresh role/permissions
+    // Re-issue JWT cookie with mustChangePassword = false and fresh role/permissions while preserving sessionId & timing
     const secret = process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET
-    if (secret) {
-      const cookieStore = await cookies()
-      const target = resolveSessionCookieTarget({
-        hasSecureCookie: cookieStore.has('__Secure-next-auth.session-token'),
-        hasPlainCookie: cookieStore.has('next-auth.session-token'),
-        nextAuthUrl: process.env.NEXTAUTH_URL ?? process.env.AUTH_URL ?? null,
+    if (secret && activeSessionId) {
+      const nowMs = Date.now()
+      const activeRecord = await getActiveAuthSessionRecord({
+        sessionId: activeSessionId,
+        institutionId: updatedUser.institutionId,
+        userId: updatedUser.id,
+        now: new Date(nowMs),
       })
+      if (activeRecord) {
+        const cookieStore = await cookies()
+        const target = resolveSessionCookieTarget({
+          hasSecureCookie: cookieStore.has('__Secure-next-auth.session-token'),
+          hasPlainCookie: cookieStore.has('next-auth.session-token'),
+          nextAuthUrl: process.env.NEXTAUTH_URL ?? process.env.AUTH_URL ?? null,
+        })
 
-      const updatedJwt = await encode({
-        token: {
-          sub: updatedUser.id,
-          institutionId: updatedUser.institutionId,
-          roleId: updatedUser.roleId,
-          roleKey: freshRoleKey,
-          permissions: freshPermissions,
-          mustChangePassword: false,
-        },
-        secret,
-      })
+        const remainingSeconds = Math.max(1, Math.floor((activeRecord.expiresAt - nowMs) / 1000))
+        const updatedJwt = await encode({
+          token: {
+            sub: updatedUser.id,
+            sessionId: activeRecord.sessionId,
+            institutionId: updatedUser.institutionId,
+            roleId: updatedUser.roleId,
+            roleKey: freshRoleKey,
+            permissions: freshPermissions,
+            mustChangePassword: false,
+            issuedAt: activeRecord.issuedAt,
+            lastActivityAt: nowMs,
+            sessionExpired: false,
+          },
+          secret,
+          maxAge: remainingSeconds,
+        })
 
-      cookieStore.set(target.cookieName, updatedJwt, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        secure: target.secure,
-        maxAge: 60 * 60,
-      })
-      if (cookieStore.has(target.staleCookieName)) {
-        cookieStore.set(target.staleCookieName, '', { path: '/', maxAge: 0 })
+        cookieStore.set(target.cookieName, updatedJwt, {
+          httpOnly: true,
+          sameSite: 'lax',
+          path: '/',
+          secure: target.secure,
+          maxAge: remainingSeconds,
+        })
+        if (cookieStore.has(target.staleCookieName)) {
+          cookieStore.set(target.staleCookieName, '', { path: '/', maxAge: 0 })
+        }
       }
     }
 

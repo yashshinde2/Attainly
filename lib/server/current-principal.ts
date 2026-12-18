@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/server/db'
 import { AuthenticationRequiredError, PasswordChangeRequiredError } from './action-guard'
 import type { AuthenticatedPrincipal } from './authorization'
+import { SESSION_INACTIVITY_LIMIT_MS } from '@/lib/session-policy'
 
 export interface DbUserAuthRecord {
   id: string
@@ -12,6 +13,12 @@ export interface DbUserAuthRecord {
   roleId: string
   isActive: boolean
   mustChangePassword: boolean
+  authSessions?: Array<{
+    id: string
+    revokedAt: Date | null
+    expiresAt: Date
+    lastActivityAt: Date
+  }>
   role: {
     key: string
     rolePermissions: Array<{ permission: { key: string } }>
@@ -28,6 +35,18 @@ export function resolveActivePrincipalFromRecord(
 ): AuthenticatedPrincipal {
   if (!dbUser || !dbUser.isActive) {
     throw new AuthenticationRequiredError('Your account is disabled or no longer exists.')
+  }
+  if (dbUser.authSessions !== undefined) {
+    const activeSession = dbUser.authSessions[0]
+    const nowMs = Date.now()
+    if (
+      !activeSession ||
+      activeSession.revokedAt !== null ||
+      activeSession.expiresAt.getTime() <= nowMs ||
+      nowMs - activeSession.lastActivityAt.getTime() >= SESSION_INACTIVITY_LIMIT_MS
+    ) {
+      throw new AuthenticationRequiredError('Your session has expired or been signed out.')
+    }
   }
   if (dbUser.mustChangePassword && !options?.allowMustChangePassword) {
     throw new PasswordChangeRequiredError()
@@ -46,7 +65,8 @@ const getCachedSession = cache(async () => getServerSession(authOptions))
 const getCachedDbUserContext = cache(async () => {
   const session = await getCachedSession()
   const user = session?.user
-  if (!user?.id || !user.institutionId) throw new AuthenticationRequiredError()
+  const sessionId = session?.sessionId
+  if (!user?.id || !user.institutionId || !sessionId) throw new AuthenticationRequiredError()
 
   return prisma.user.findUnique({
     where: {
@@ -64,6 +84,11 @@ const getCachedDbUserContext = cache(async () => {
       email: true,
       isActive: true,
       mustChangePassword: true,
+      authSessions: {
+        where: { id: sessionId },
+        select: { id: true, revokedAt: true, expiresAt: true, lastActivityAt: true },
+        take: 1,
+      },
       role: {
         select: {
           key: true,

@@ -1,117 +1,204 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { signOut } from 'next-auth/react'
-import { AlertTriangle, LogOut } from 'lucide-react'
+import { AlertTriangle, Lock, LogOut, RefreshCw } from 'lucide-react'
 import { clearAllAttainlyDrafts } from '@/components/shared/smart-evidence-uploader'
+import {
+  AUTH_CHANNEL_NAME,
+  AUTH_HB_STORAGE_KEY,
+  AUTH_SYNC_STORAGE_KEY,
+  broadcastOpaqueAuthSync,
+  getLogoutEpoch,
+  isLogoutInProgress,
+  performCentralizedLogout,
+  purgeAttainlyOwnedCaches,
+} from '@/lib/client-logout'
 import {
   SESSION_HEARTBEAT_MIN_INTERVAL_MS,
   SESSION_INACTIVITY_LIMIT_MS,
   SESSION_INACTIVITY_WARNING_MS,
 } from '@/lib/session-policy'
 
-const AUTH_CHANNEL_NAME = 'attainly-auth'
-const AUTH_STORAGE_KEY = 'attainly-auth-event'
-
-export function broadcastAuthEvent(type: 'LOGOUT' | 'LOGIN', userEmail?: string) {
-  const payload = JSON.stringify({ type, userEmail: userEmail ?? null, ts: Date.now() })
-  try {
-    localStorage.setItem(AUTH_STORAGE_KEY, payload)
-  } catch {
-    // Ignore storage restriction
-  }
-  try {
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(AUTH_CHANNEL_NAME)
-      ch.postMessage(payload)
-      ch.close()
-    }
-  } catch {
-    // Ignore BroadcastChannel restriction
-  }
+interface SessionActivitySnapshot {
+  authenticated: boolean
+  sessionId?: string
+  issuedAt?: number
+  lastActivityAt?: number
+  expiresAt?: number
+  serverNow?: number
 }
 
-export async function purgeSensitiveRuntimeCaches() {
-  try {
-    if (typeof window !== 'undefined' && 'caches' in window) {
-      const names = await window.caches.keys()
-      await Promise.all(
-        names
-          .filter((name) => !name.includes('static') && !name.includes('image') && !name.includes('font'))
-          .map((name) => window.caches.delete(name)),
-      )
-    }
-  } catch {
-    // Non-fatal
-  }
-}
+export function SessionGuard() {
+  const sessionIdRef = useRef<string | null>(null)
+  const lastActivityAtRef = useRef<number>(Date.now())
+  const expiresAtRef = useRef<number>(Date.now() + 60 * 60 * 1000)
+  const clockOffsetRef = useRef<number>(0) // serverNow - clientNow
+  const lastLocalHbRef = useRef<number>(0)
+  const initializedRef = useRef<boolean>(false)
 
-export function SessionGuard({ userEmail }: { userEmail: string }) {
-  const lastActivityRef = useRef<number>(Date.now())
-  const lastHeartbeatRef = useRef<number>(Date.now())
-  const signingOutRef = useRef(false)
   const [secondsRemaining, setSecondsRemaining] = useState<number | null>(null)
+  const [heartbeatPending, setHeartbeatPending] = useState(false)
+  const [heartbeatError, setHeartbeatError] = useState('')
+  const [concealed, setConcealed] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
+  const staySignedInRef = useRef<HTMLButtonElement | null>(null)
 
-  const performSignOut = useCallback(async (reason: 'idle' | 'expired' | 'manual' = 'manual') => {
-    if (signingOutRef.current) return
-    signingOutRef.current = true
-    clearAllAttainlyDrafts()
-    await purgeSensitiveRuntimeCaches()
-    broadcastAuthEvent('LOGOUT', userEmail)
-    const callbackUrl = reason === 'manual' ? '/login' : `/login?reason=${reason}`
-    await signOut({ callbackUrl })
-  }, [userEmail])
+  const serverNow = useCallback(() => Date.now() + clockOffsetRef.current, [])
 
-  const sendHeartbeat = useCallback(async () => {
-    const now = Date.now()
-    lastActivityRef.current = now
-    lastHeartbeatRef.current = now
-    setSecondsRemaining(null)
-    try {
-      const res = await fetch('/api/auth/session-activity', {
-        method: 'POST',
-        cache: 'no-store',
-        credentials: 'same-origin',
+  const triggerLogout = useCallback(
+    async (reason: 'manual' | 'idle' | 'expired') => {
+      setLogoutError('')
+      await performCentralizedLogout({
+        reason,
+        sessionId: sessionIdRef.current,
+        onConceal: () => setConcealed(true),
+        onError: (msg) => setLogoutError(msg),
       })
-      if (res.status === 401) {
-        await performSignOut('expired')
-      }
-    } catch {
-      // Transient offline state handled on next check
-    }
-  }, [performSignOut])
+    },
+    [],
+  )
 
-  const verifySessionAlive = useCallback(async () => {
+  const syncFromServer = useCallback(async (): Promise<SessionActivitySnapshot | null> => {
+    const epochAtStart = getLogoutEpoch()
     try {
       const res = await fetch('/api/auth/session-activity', {
         method: 'GET',
         cache: 'no-store',
         credentials: 'same-origin',
       })
+      if (epochAtStart !== getLogoutEpoch() || isLogoutInProgress()) return null
       if (res.status === 401) {
+        setConcealed(true)
         clearAllAttainlyDrafts()
-        await purgeSensitiveRuntimeCaches()
+        void purgeAttainlyOwnedCaches()
         window.location.replace('/login?reason=expired')
+        return null
+      }
+      if (!res.ok) return null
+      const data = (await res.json()) as SessionActivitySnapshot
+      if (epochAtStart !== getLogoutEpoch() || isLogoutInProgress()) return null
+      if (data.authenticated && data.sessionId && typeof data.lastActivityAt === 'number' && typeof data.expiresAt === 'number') {
+        if (typeof data.serverNow === 'number') {
+          clockOffsetRef.current = data.serverNow - Date.now()
+        }
+        sessionIdRef.current = data.sessionId
+        lastActivityAtRef.current = Math.max(lastActivityAtRef.current, data.lastActivityAt)
+        if (!initializedRef.current) {
+          lastActivityAtRef.current = data.lastActivityAt
+          initializedRef.current = true
+        }
+        expiresAtRef.current = data.expiresAt
+        return data
       }
     } catch {
-      // Ignore transient network failure
+      // Transient offline state
     }
+    return null
   }, [])
 
-  useEffect(() => {
-    const handleEventPayload = (raw: string | null) => {
-      if (!raw || signingOutRef.current) return
+  const sendHeartbeat = useCallback(
+    async (fromWarningButton = false) => {
+      if (isLogoutInProgress()) return
+      const epochAtStart = getLogoutEpoch()
+      if (fromWarningButton) {
+        setHeartbeatPending(true)
+        setHeartbeatError('')
+      }
       try {
-        const parsed = JSON.parse(raw) as { type?: string; userEmail?: string | null }
+        const res = await fetch('/api/auth/session-activity', {
+          method: 'POST',
+          cache: 'no-store',
+          credentials: 'same-origin',
+        })
+        if (epochAtStart !== getLogoutEpoch() || isLogoutInProgress()) return
+        if (res.status === 401) {
+          await triggerLogout('expired')
+          return
+        }
+        if (!res.ok) {
+          if (fromWarningButton) {
+            setHeartbeatError('Could not confirm session with server. Please retry.')
+          }
+          return
+        }
+        const data = (await res.json()) as {
+          ok?: boolean
+          sessionId?: string
+          lastActivityAt?: number
+          expiresAt?: number
+          serverNow?: number
+        }
+        if (epochAtStart !== getLogoutEpoch() || isLogoutInProgress()) return
+        if (data.ok && typeof data.lastActivityAt === 'number') {
+          if (typeof data.serverNow === 'number') {
+            clockOffsetRef.current = data.serverNow - Date.now()
+          }
+          lastActivityAtRef.current = data.lastActivityAt
+          if (typeof data.expiresAt === 'number') {
+            expiresAtRef.current = data.expiresAt
+          }
+          if (data.sessionId) {
+            sessionIdRef.current = data.sessionId
+            broadcastOpaqueAuthSync({
+              type: 'ACTIVITY',
+              sessionId: data.sessionId,
+              lastActivityAt: data.lastActivityAt,
+              ts: Date.now(),
+            })
+            try {
+              localStorage.setItem(AUTH_HB_STORAGE_KEY, String(Date.now()))
+            } catch {
+              // Ignore
+            }
+          }
+          setSecondsRemaining(null)
+          setHeartbeatError('')
+        }
+      } catch {
+        if (fromWarningButton) {
+          setHeartbeatError('Network error while extending session. Please retry.')
+        }
+      } finally {
+        if (fromWarningButton) setHeartbeatPending(false)
+      }
+    },
+    [triggerLogout],
+  )
+
+  useEffect(() => {
+    void syncFromServer()
+
+    const handleSyncPayload = (raw: string | null) => {
+      if (!raw) return
+      try {
+        const parsed = JSON.parse(raw) as {
+          type?: string
+          sessionId?: string | null
+          lastActivityAt?: number
+        }
         if (parsed.type === 'LOGOUT') {
-          signingOutRef.current = true
-          clearAllAttainlyDrafts()
-          void purgeSensitiveRuntimeCaches().finally(() => {
+          // Only lock/redirect if this tab belongs to the same session or session is unspecified
+          if (!parsed.sessionId || !sessionIdRef.current || parsed.sessionId === sessionIdRef.current) {
+            setConcealed(true)
+            clearAllAttainlyDrafts()
+            void purgeAttainlyOwnedCaches()
             window.location.replace('/login?reason=expired')
-          })
-        } else if (parsed.type === 'LOGIN' && parsed.userEmail && parsed.userEmail !== userEmail) {
-          // Another account signed in in another tab — prevent stale-account mutations
-          window.location.reload()
+          }
+        } else if (
+          parsed.type === 'ACTIVITY' &&
+          parsed.sessionId &&
+          sessionIdRef.current &&
+          parsed.sessionId === sessionIdRef.current &&
+          typeof parsed.lastActivityAt === 'number'
+        ) {
+          if (parsed.lastActivityAt > lastActivityAtRef.current) {
+            lastActivityAtRef.current = parsed.lastActivityAt
+            setSecondsRemaining(null)
+          }
+        } else if (parsed.type === 'LOGIN') {
+          if (!parsed.sessionId || (sessionIdRef.current && parsed.sessionId !== sessionIdRef.current)) {
+            window.location.reload()
+          }
         }
       } catch {
         // Ignore malformed payloads
@@ -119,49 +206,65 @@ export function SessionGuard({ userEmail }: { userEmail: string }) {
     }
 
     const onStorage = (e: StorageEvent) => {
-      if (e.key === AUTH_STORAGE_KEY) {
-        handleEventPayload(e.newValue)
-      }
+      if (e.key === AUTH_SYNC_STORAGE_KEY) handleSyncPayload(e.newValue)
     }
     window.addEventListener('storage', onStorage)
 
     let channel: BroadcastChannel | null = null
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(AUTH_CHANNEL_NAME)
-      channel.onmessage = (event) => handleEventPayload(typeof event.data === 'string' ? event.data : null)
+      channel.onmessage = (event) => handleSyncPayload(typeof event.data === 'string' ? event.data : null)
     }
 
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        void verifySessionAlive()
+        void syncFromServer()
       }
     }
     window.addEventListener('pageshow', onPageShow)
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void verifySessionAlive()
+        void syncFromServer()
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
 
     const onActivity = () => {
-      if (signingOutRef.current) return
-      const now = Date.now()
-      // Do not auto-dismiss once warning is already visible unless user clicks "Stay signed in"
-      if (now - lastActivityRef.current >= SESSION_INACTIVITY_LIMIT_MS - SESSION_INACTIVITY_WARNING_MS) {
+      if (isLogoutInProgress()) return
+      const now = serverNow()
+      const idleMs = now - lastActivityAtRef.current
+      // Once warning is visible, require explicit "Stay signed in" server confirmation
+      if (idleMs >= SESSION_INACTIVITY_LIMIT_MS - SESSION_INACTIVITY_WARNING_MS) {
         return
       }
-      lastActivityRef.current = now
-      if (now - lastHeartbeatRef.current >= SESSION_HEARTBEAT_MIN_INTERVAL_MS) {
-        lastHeartbeatRef.current = now
-        void fetch('/api/auth/session-activity', {
-          method: 'POST',
-          cache: 'no-store',
-          credentials: 'same-origin',
-        }).then((res) => {
-          if (res.status === 401) void performSignOut('expired')
-        }).catch(() => {})
+      lastActivityAtRef.current = now
+      if (sessionIdRef.current) {
+        broadcastOpaqueAuthSync({
+          type: 'ACTIVITY',
+          sessionId: sessionIdRef.current,
+          lastActivityAt: now,
+          ts: Date.now(),
+        })
+      }
+
+      // Coordinate heartbeats across tabs to avoid duplicate requests
+      const clientNow = Date.now()
+      let sharedHbTs = lastLocalHbRef.current
+      try {
+        const stored = Number(localStorage.getItem(AUTH_HB_STORAGE_KEY) || '0')
+        if (Number.isFinite(stored)) sharedHbTs = Math.max(sharedHbTs, stored)
+      } catch {
+        // Ignore
+      }
+      if (clientNow - sharedHbTs >= SESSION_HEARTBEAT_MIN_INTERVAL_MS) {
+        lastLocalHbRef.current = clientNow
+        try {
+          localStorage.setItem(AUTH_HB_STORAGE_KEY, String(clientNow))
+        } catch {
+          // Ignore
+        }
+        void sendHeartbeat(false)
       }
     }
 
@@ -170,16 +273,41 @@ export function SessionGuard({ userEmail }: { userEmail: string }) {
       window.addEventListener(evt, onActivity, { passive: true })
     }
 
+    let checkingExpiry = false
     const intervalId = window.setInterval(() => {
-      if (signingOutRef.current) return
-      const idleMs = Date.now() - lastActivityRef.current
+      if (isLogoutInProgress() || !initializedRef.current) return
+      const now = serverNow()
+      if (now >= expiresAtRef.current) {
+        void triggerLogout('expired')
+        return
+      }
+      const idleMs = now - lastActivityAtRef.current
       if (idleMs >= SESSION_INACTIVITY_LIMIT_MS) {
-        void performSignOut('idle')
+        if (!checkingExpiry) {
+          checkingExpiry = true
+          // Verify authoritative server state before terminating in case another tab kept it active
+          void syncFromServer().then((fresh) => {
+            checkingExpiry = false
+            if (!fresh) return
+            const refreshedIdle = serverNow() - lastActivityAtRef.current
+            if (refreshedIdle >= SESSION_INACTIVITY_LIMIT_MS) {
+              void triggerLogout('idle')
+            } else {
+              setSecondsRemaining(null)
+            }
+          })
+        }
         return
       }
       const warnThreshold = SESSION_INACTIVITY_LIMIT_MS - SESSION_INACTIVITY_WARNING_MS
       if (idleMs >= warnThreshold) {
-        setSecondsRemaining(Math.max(1, Math.ceil((SESSION_INACTIVITY_LIMIT_MS - idleMs) / 1000)))
+        const sec = Math.max(1, Math.ceil((SESSION_INACTIVITY_LIMIT_MS - idleMs) / 1000))
+        setSecondsRemaining((prev) => {
+          if (prev === null) {
+            window.setTimeout(() => staySignedInRef.current?.focus(), 0)
+          }
+          return sec
+        })
       } else {
         setSecondsRemaining(null)
       }
@@ -195,7 +323,37 @@ export function SessionGuard({ userEmail }: { userEmail: string }) {
       }
       window.clearInterval(intervalId)
     }
-  }, [performSignOut, userEmail, verifySessionAlive])
+  }, [sendHeartbeat, serverNow, syncFromServer, triggerLogout])
+
+  if (concealed) {
+    return (
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="session-locked-title"
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-background/95 p-6 backdrop-blur-sm"
+      >
+        <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-xl">
+          <Lock className="mx-auto h-8 w-8 text-primary" aria-hidden="true" />
+          <h2 id="session-locked-title" className="mt-3 text-base font-semibold text-foreground">
+            {logoutError ? 'Sign-out incomplete' : 'Signing out…'}
+          </h2>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            {logoutError || 'Securing your workspace and clearing session credentials.'}
+          </p>
+          {logoutError && (
+            <button
+              type="button"
+              onClick={() => void triggerLogout('manual')}
+              className="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+            >
+              <RefreshCw size={15} aria-hidden="true" /> Retry sign out
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   if (secondsRemaining === null) return null
 
@@ -215,17 +373,24 @@ export function SessionGuard({ userEmail }: { userEmail: string }) {
           <p className="mt-1 text-xs text-muted-foreground">
             You will be signed out after 15 minutes of inactivity to protect your account.
           </p>
+          {heartbeatError && (
+            <p role="alert" className="mt-1.5 text-xs font-medium text-destructive">
+              {heartbeatError}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
             <button
+              ref={staySignedInRef}
               type="button"
-              onClick={() => void sendHeartbeat()}
-              className="min-h-[38px] rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              disabled={heartbeatPending}
+              onClick={() => void sendHeartbeat(true)}
+              className="min-h-[38px] rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
             >
-              Stay signed in
+              {heartbeatPending ? 'Confirming…' : 'Stay signed in'}
             </button>
             <button
               type="button"
-              onClick={() => void performSignOut('manual')}
+              onClick={() => void triggerLogout('manual')}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
             >
               <LogOut size={13} aria-hidden="true" /> Sign out

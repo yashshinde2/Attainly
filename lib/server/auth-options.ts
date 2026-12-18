@@ -3,6 +3,7 @@ import CredentialsProvider from 'next-auth/providers/credentials'
 import type { NextAuthOptions } from 'next-auth'
 import { z } from 'zod'
 import { SESSION_ABSOLUTE_LIMIT_MS, evaluateSessionTimeouts } from '@/lib/session-policy'
+import { createAuthSessionRecord } from '@/lib/server/auth-session-registry'
 
 export interface AuthenticatedAccount {
   userId: string
@@ -59,14 +60,22 @@ export function createAuthOptions(authenticator: CredentialAuthenticator, secret
         const now = Date.now()
         if (user) {
           const account = user as typeof user & Partial<AuthenticatedAccount>
-          token.sub = account.userId ?? account.id
-          token.institutionId = account.institutionId
+          const userId = account.userId ?? account.id
+          const institutionId = account.institutionId ?? ''
+          const created = await createAuthSessionRecord({
+            institutionId,
+            userId,
+            now: new Date(now),
+          })
+          token.sub = userId
+          token.sessionId = created.sessionId
+          token.institutionId = institutionId
           token.roleId = account.roleId
           token.roleKey = account.roleKey
           token.permissions = account.permissions ?? []
           token.mustChangePassword = Boolean(account.mustChangePassword)
-          token.issuedAt = now
-          token.lastActivityAt = now
+          token.issuedAt = created.issuedAt
+          token.lastActivityAt = created.lastActivityAt
           token.sessionExpired = false
           return token
         }
@@ -74,6 +83,7 @@ export function createAuthOptions(authenticator: CredentialAuthenticator, secret
         const timeoutCheck = evaluateSessionTimeouts(token, now)
         if (!timeoutCheck.valid) {
           token.sessionExpired = true
+          token.sessionId = ''
           token.sub = ''
           token.institutionId = ''
           token.roleId = ''
@@ -96,6 +106,7 @@ export function createAuthOptions(authenticator: CredentialAuthenticator, secret
             user: undefined as never,
           }
         }
+        session.sessionId = typeof token.sessionId === 'string' ? token.sessionId : undefined
         session.issuedAt = typeof token.issuedAt === 'number' ? token.issuedAt : undefined
         session.lastActivityAt = typeof token.lastActivityAt === 'number' ? token.lastActivityAt : undefined
         if (session.user) {

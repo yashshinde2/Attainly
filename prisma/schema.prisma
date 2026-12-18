@@ -210,10 +210,25 @@ model User {
   eventEntries  EventParticipation[]
   savedReports  SavedReport[]
   documents     Document[]
+  authSessions  AuthSession[]
 
   @@id([institutionId, id])
   @@unique([institutionId, email])
   @@index([institutionId, roleId, isActive])
+}
+
+model AuthSession {
+  id             String    @id
+  institutionId  String    @map("institution_id")
+  userId         String
+  issuedAt       DateTime  @default(now())
+  lastActivityAt DateTime  @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  user           User      @relation(fields: [institutionId, userId], references: [institutionId, id], onDelete: Cascade)
+
+  @@index([institutionId, userId, revokedAt])
+  @@index([expiresAt])
 }
 
 model Role {

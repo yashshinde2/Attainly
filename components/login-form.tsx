@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { resolvePostLoginDestination } from '@/lib/auth-redirect'
+import { broadcastOpaqueAuthSync } from '@/lib/client-logout'
 
 const AUTH_TIMEOUT_MS = 20_000
 const NAV_FALLBACK_MS = 12_000
@@ -183,14 +184,7 @@ export function LoginForm() {
       navTimerRef.current = window.setTimeout(() => {
         if (attemptId === attemptIdRef.current) resetPending()
       }, NAV_FALLBACK_MS)
-      try {
-        localStorage.setItem(
-          'attainly-auth-event',
-          JSON.stringify({ type: 'LOGIN', userId: session.user.id, userEmail: session.user.email ?? email, ts: Date.now() }),
-        )
-      } catch {
-        // Ignore storage errors in restricted contexts
-      }
+      broadcastOpaqueAuthSync({ type: 'LOGIN', ts: Date.now() })
       window.location.assign(destination)
     } catch (err) {
       if (attemptId !== attemptIdRef.current) return

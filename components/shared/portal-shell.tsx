@@ -2,7 +2,6 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { signOut } from 'next-auth/react'
 import {
   BarChart3,
   Bell,
@@ -23,8 +22,8 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { clearAllAttainlyDrafts } from '@/components/shared/smart-evidence-uploader'
-import { SessionGuard, broadcastAuthEvent, purgeSensitiveRuntimeCaches } from '@/components/shared/session-guard'
+import { SessionGuard } from '@/components/shared/session-guard'
+import { performCentralizedLogout } from '@/lib/client-logout'
 import { InstallPrompt } from '@/components/install-prompt'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { AttainlyLogo } from '@/components/shared/attainly-logo'
@@ -543,11 +542,9 @@ export function PortalShell({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={async () => {
-                        clearAllAttainlyDrafts()
-                        await purgeSensitiveRuntimeCaches()
-                        broadcastAuthEvent('LOGOUT', userEmail)
-                        void signOut({ callbackUrl: '/login' })
+                      onClick={() => {
+                        setOpenMenu(null)
+                        void performCentralizedLogout({ reason: 'manual' })
                       }}
                       className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[15px] font-medium text-destructive hover:bg-destructive/10"
                     >
@@ -776,7 +773,7 @@ export function PortalShell({
           </>
         )}
       </nav>
-      <SessionGuard userEmail={userEmail} />
+      <SessionGuard />
     </div>
   )
 }

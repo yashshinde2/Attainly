@@ -40,9 +40,9 @@ test('Phase 13A.5-B FND-001: apiErrorResponse maps 401, 403, and 400 consistentl
   assert.deepEqual(await rUnknown.json(), { error: 'fallback' })
 })
 
-test('Phase 13A.5-B: all 35 API route handlers using getCurrentPrincipal map 401/403', () => {
+test('Phase 13A.5-B: all 36 API route handlers using getCurrentPrincipal map 401/403', () => {
   const routes = walkRoutes(join(REPO_ROOT, 'app', 'api'))
-  assert.equal(routes.length, 35)
+  assert.equal(routes.length, 36)
   for (const r of routes) {
     const src = readFileSync(r, 'utf8')
     if (/getCurrentPrincipal/.test(src) && /catch\s*\(/.test(src)) {

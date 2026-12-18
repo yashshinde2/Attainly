@@ -1,8 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { signOut } from 'next-auth/react'
 import { Loader2 } from 'lucide-react'
+import { performCentralizedLogout } from '@/lib/client-logout'
 
 export function SessionSwitchPrompt({
   name,
@@ -46,10 +46,14 @@ export function SessionSwitchPrompt({
           onClick={async () => {
             setIsSigningOut(true)
             setError('')
-            try {
-              await signOut({ callbackUrl: '/login' })
-            } catch {
-              setError('Sign-out failed. Please try again.')
+            const ok = await performCentralizedLogout({
+              reason: 'manual',
+              onError: (msg) => {
+                setError(msg)
+                setIsSigningOut(false)
+              },
+            })
+            if (!ok) {
               setIsSigningOut(false)
             }
           }}

@@ -5,7 +5,7 @@
  */
 
 export function normalizeAcademicYear(raw: string): string {
-  const trimmed = raw.trim().replace(/\s+/g, '')
+  const trimmed = raw.trim()
   const longMatch = trimmed.match(/^(\d{4})-(\d{4})$/)
   if (longMatch) {
     const start = Number(longMatch[1])

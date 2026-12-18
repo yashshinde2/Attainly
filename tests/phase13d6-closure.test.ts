@@ -22,7 +22,10 @@ describe('Phase 13D.6 — Events Relational >200, Concurrency, and Export Conten
       select: { id: true },
       take: 250,
     })
-    if (students.length < 210) return
+    assert.ok(
+      students.length >= 246,
+      `Fixture prerequisite failed: expected >= 246 inactive DYPSEM students, found ${students.length}`,
+    )
 
     const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL || process.env.DIRECT_URL || process.env.DATABASE_URL!
     const adminPool = new Pool({ connectionString: adminUrl, max: 1 })

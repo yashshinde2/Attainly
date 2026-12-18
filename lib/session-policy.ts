@@ -10,9 +10,13 @@ export const SESSION_INACTIVITY_WARNING_MS = 60 * 1000
 export const SESSION_ABSOLUTE_LIMIT_MS = 60 * 60 * 1000
 export const SESSION_HEARTBEAT_MIN_INTERVAL_MS = 60 * 1000
 
-export type SessionTimeoutReason = 'INACTIVITY_TIMEOUT' | 'ABSOLUTE_TIMEOUT'
+export type SessionTimeoutReason =
+  | 'INACTIVITY_TIMEOUT'
+  | 'ABSOLUTE_TIMEOUT'
+  | 'INVALID_CLAIMS'
 
 export interface SessionTimingToken {
+  sessionId?: unknown
   issuedAt?: unknown
   lastActivityAt?: unknown
   sessionExpired?: unknown
@@ -26,16 +30,23 @@ export function evaluateSessionTimeouts(
     return { valid: false, reason: 'INACTIVITY_TIMEOUT' }
   }
 
-  if (typeof token.issuedAt === 'number' && Number.isFinite(token.issuedAt)) {
-    if (nowMs - token.issuedAt > SESSION_ABSOLUTE_LIMIT_MS) {
-      return { valid: false, reason: 'ABSOLUTE_TIMEOUT' }
-    }
+  if (
+    typeof token.sessionId !== 'string' ||
+    token.sessionId.trim().length < 8 ||
+    typeof token.issuedAt !== 'number' ||
+    !Number.isFinite(token.issuedAt) ||
+    typeof token.lastActivityAt !== 'number' ||
+    !Number.isFinite(token.lastActivityAt)
+  ) {
+    return { valid: false, reason: 'INVALID_CLAIMS' }
   }
 
-  if (typeof token.lastActivityAt === 'number' && Number.isFinite(token.lastActivityAt)) {
-    if (nowMs - token.lastActivityAt > SESSION_INACTIVITY_LIMIT_MS) {
-      return { valid: false, reason: 'INACTIVITY_TIMEOUT' }
-    }
+  if (nowMs - token.issuedAt >= SESSION_ABSOLUTE_LIMIT_MS) {
+    return { valid: false, reason: 'ABSOLUTE_TIMEOUT' }
+  }
+
+  if (nowMs - token.lastActivityAt >= SESSION_INACTIVITY_LIMIT_MS) {
+    return { valid: false, reason: 'INACTIVITY_TIMEOUT' }
   }
 
   return { valid: true }
@@ -44,12 +55,20 @@ export function evaluateSessionTimeouts(
 export function clearSessionAuthCookiesOnResponse(
   response: { cookies: { set: (name: string, value: string, opts: Record<string, unknown>) => void } },
 ): void {
-  const cookieNames = [
+  const baseNames = [
     'next-auth.session-token',
     '__Secure-next-auth.session-token',
     'next-auth.csrf-token',
     '__Host-next-auth.csrf-token',
+    'next-auth.callback-url',
+    '__Secure-next-auth.callback-url',
   ]
+  const cookieNames = [...baseNames]
+  for (let i = 0; i <= 9; i++) {
+    cookieNames.push(`next-auth.session-token.${i}`)
+    cookieNames.push(`__Secure-next-auth.session-token.${i}`)
+  }
+
   for (const name of cookieNames) {
     response.cookies.set(name, '', {
       path: '/',

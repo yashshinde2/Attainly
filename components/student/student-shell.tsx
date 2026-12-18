@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { signOut } from 'next-auth/react'
+import { performCentralizedLogout } from '@/lib/client-logout'
 import {
   Bell,
   BookOpen,
@@ -399,10 +399,9 @@ export function StudentShell({
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={async () => {
-                          clearAllAttainlyDrafts()
-                          await purgeSensitiveRuntimeCaches()
-                          void signOut({ callbackUrl: '/login' })
+                        onClick={() => {
+                          setActiveMenu(null)
+                          void performCentralizedLogout({ reason: 'manual' })
                         }}
                         className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[15px] font-medium text-destructive hover:bg-destructive/10"
                       >

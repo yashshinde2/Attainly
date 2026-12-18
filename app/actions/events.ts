@@ -153,16 +153,16 @@ export async function archiveEventAction(
 ): Promise<EventActionState> {
   try {
     const eventId = String(formData.get('eventId'))
-    await runAuthorized('event:create', async (principal) => {
+    const institutionId = await runAuthorized('event:create', async (principal) => {
       await archiveEvent({
         principal,
         repository: eventRepository,
         eventId,
       })
-      invalidateInstitutionOverviewCache(principal.institutionId)
+      return principal.institutionId
     })
 
-    revalidateEventRoutes()
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: 'Event archived successfully.' }
   } catch (error) {
     const message = sanitizeActionError(error, 'Could not archive event.')
@@ -176,8 +176,8 @@ export async function upsertEventCategoryAction(
 ): Promise<EventActionState> {
   try {
     const subcategoriesRaw = String(formData.get('subcategories') ?? '')
-    await runAuthorized('event:create', (principal) =>
-      upsertEventCategory(principal, {
+    const institutionId = await runAuthorized('event:create', async (principal) => {
+      await upsertEventCategory(principal, {
         code: formData.get('code'),
         label: formData.get('label'),
         subcategories: subcategoriesRaw
@@ -185,9 +185,10 @@ export async function upsertEventCategoryAction(
           .map((s) => s.trim())
           .filter(Boolean),
         isActive: true,
-      }),
-    )
-    revalidateEventRoutes()
+      })
+      return principal.institutionId
+    })
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: 'Event category saved.' }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not save category.') }
@@ -200,8 +201,8 @@ export async function saveEventCompletionAction(
 ): Promise<EventActionState> {
   try {
     const photosRaw = String(formData.get('completionPhotoUrls') ?? '')
-    await runAuthorized('event:create', (principal) =>
-      saveEventCompletionSummary(principal, {
+    const institutionId = await runAuthorized('event:create', async (principal) => {
+      await saveEventCompletionSummary(principal, {
         eventId: formData.get('eventId'),
         completionSummary: formData.get('completionSummary'),
         completionReportUrl: emptyToNull(formData.get('completionReportUrl')),
@@ -211,9 +212,10 @@ export async function saveEventCompletionAction(
           .filter(Boolean),
         feedbackSummary: emptyToNull(formData.get('feedbackSummary')),
         markCompleted: formData.get('markCompleted') !== 'off',
-      }),
-    )
-    revalidateEventRoutes()
+      })
+      return principal.institutionId
+    })
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: 'Completion summary saved.' }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not save completion summary.') }
@@ -227,16 +229,17 @@ export async function bulkImportParticipantsAction(
   try {
     const eventId = String(formData.get('eventId') ?? '')
     const userIds = formData.getAll('userIds').map(String).filter(Boolean)
-    await runAuthorized('event:enter_results', (principal) =>
-      bulkImportEventParticipants(principal, {
+    const institutionId = await runAuthorized('event:enter_results', async (principal) => {
+      await bulkImportEventParticipants(principal, {
         eventId,
         userIds,
         role: emptyToNull(formData.get('role')) ?? 'PARTICIPANT',
         registrationStatus: emptyToNull(formData.get('registrationStatus')) ?? 'REGISTERED',
         teamName: emptyToNull(formData.get('teamName')),
-      }),
-    )
-    revalidateEventRoutes()
+      })
+      return principal.institutionId
+    })
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: `Imported ${userIds.length} participant(s).` }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not import participants.') }
@@ -251,10 +254,11 @@ export async function updateAttendanceAction(
     const eventId = String(formData.get('eventId') ?? '')
     const entriesJson = String(formData.get('entriesJson') ?? '[]')
     const entries = JSON.parse(entriesJson)
-    await runAuthorized('event:enter_results', (principal) =>
-      updateEventAttendance(principal, { eventId, entries }),
-    )
-    revalidateEventRoutes()
+    const institutionId = await runAuthorized('event:enter_results', async (principal) => {
+      await updateEventAttendance(principal, { eventId, entries })
+      return principal.institutionId
+    })
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: 'Attendance & confirmation updated.' }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not update attendance.') }
@@ -267,10 +271,11 @@ export async function syncEventToProfilesAction(
 ): Promise<EventActionState> {
   try {
     const eventId = String(formData.get('eventId') ?? '')
-    const result = await runAuthorized('event:enter_results', (principal) =>
-      confirmAndSyncEventParticipations(principal, eventId),
-    )
-    revalidateEventRoutes()
+    const { institutionId, result } = await runAuthorized('event:enter_results', async (principal) => ({
+      institutionId: principal.institutionId,
+      result: await confirmAndSyncEventParticipations(principal, eventId),
+    }))
+    revalidateEventRoutes(institutionId)
     return {
       status: 'success',
       message: `Synchronized ${result.syncedStudents} student achievement(s) and ${result.syncedFaculty} faculty contribution(s) (idempotent).`,
@@ -310,16 +315,17 @@ export async function bulkEnterEventResultsAction(
       return { status: 'error', message: 'At least one participant result is required.' }
     }
 
-    await runAuthorized('event:enter_results', (principal) =>
-      enterEventResults({
+    const institutionId = await runAuthorized('event:enter_results', async (principal) => {
+      await enterEventResults({
         principal,
         repository: eventRepository,
         eventId,
         results,
-      }),
-    )
+      })
+      return principal.institutionId
+    })
 
-    revalidateEventRoutes()
+    revalidateEventRoutes(institutionId)
     return {
       status: 'success',
       message: `Recorded ${results.length} result(s) and synced confirmed records to student & faculty profiles.`,
@@ -340,17 +346,16 @@ export async function registerForEventAction(
     const teamRole = emptyToNull(formData.get('teamRole'))
     const notes = emptyToNull(formData.get('notes'))
 
-    if (teamName || teamRole || notes) {
-      await runAuthorized('event:participate', (principal) =>
-        registerForEventWithEligibility(principal, { eventId, teamName, teamRole, notes }),
-      )
-    } else {
-      await runAuthorized('event:participate', (principal) =>
-        registerForEventWithEligibility(principal, { eventId }),
-      )
-    }
+    const institutionId = await runAuthorized('event:participate', async (principal) => {
+      if (teamName || teamRole || notes) {
+        await registerForEventWithEligibility(principal, { eventId, teamName, teamRole, notes })
+      } else {
+        await registerForEventWithEligibility(principal, { eventId })
+      }
+      return principal.institutionId
+    })
 
-    revalidateEventRoutes()
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: 'Registered for event.' }
   } catch (error) {
     const message = sanitizeActionError(error, 'Could not register for event.')
@@ -364,10 +369,11 @@ export async function cancelEventRegistrationAction(
 ): Promise<EventActionState> {
   try {
     const eventId = String(formData.get('eventId'))
-    await runAuthorized('event:participate', (principal) =>
-      cancelEventRegistration(principal, eventId),
-    )
-    revalidateEventRoutes()
+    const institutionId = await runAuthorized('event:participate', async (principal) => {
+      await cancelEventRegistration(principal, eventId)
+      return principal.institutionId
+    })
+    revalidateEventRoutes(institutionId)
     return { status: 'success', message: 'Registration cancelled.' }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not cancel registration.') }
