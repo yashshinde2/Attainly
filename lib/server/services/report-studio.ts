@@ -1748,9 +1748,14 @@ export async function createReportSnapshot(
   })
 }
 
-export async function listReportSnapshots(principal: AuthenticatedPrincipal) {
+export async function listReportSnapshots(
+  principal: AuthenticatedPrincipal,
+  options?: { offset?: number; limit?: number },
+) {
   requirePermission(principal, 'report:view')
   const allowedDepts = await resolveDepartmentScope(principal)
+  const take = Math.min(50, Math.max(1, options?.limit ?? 20))
+  const skip = Math.max(0, options?.offset ?? 0)
   return prisma.reportSnapshot.findMany({
     where: {
       institutionId: principal.institutionId,
@@ -1767,8 +1772,9 @@ export async function listReportSnapshots(principal: AuthenticatedPrincipal) {
       createdAt: true,
       createdByUserId: true,
     },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    skip,
+    take,
   })
 }
 

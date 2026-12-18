@@ -61,17 +61,17 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
           }
         : {}),
     }
-    const [items, total] = await Promise.all([
-      prisma.user.findMany({
-        where,
-        select: SAFE_USER_SELECT,
-        orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      prisma.user.count({ where }),
-    ])
-    return { items, total, page, pageSize }
+    const total = await prisma.user.count({ where })
+    const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    const safePage = Math.min(page, totalPages)
+    const items = await prisma.user.findMany({
+      where,
+      select: SAFE_USER_SELECT,
+      orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      skip: (safePage - 1) * pageSize,
+      take: pageSize,
+    })
+    return { items, total, page: safePage, pageSize }
   }
 
   async listRoles(input: { institutionId: string }): Promise<Role[]> {

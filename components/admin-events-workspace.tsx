@@ -17,6 +17,7 @@ import {
 import type { Department } from '@/generated/prisma/client'
 import type { EventWithDetails } from '@/lib/server/repositories/event-repository'
 import type { UserWithRole } from '@/lib/server/repositories/institution-user-repository'
+import { MultiEventUserPicker, SingleEventResultUserPicker } from '@/components/admin/event-user-picker'
 import { escapeCsvCell } from '@/lib/csv'
 import {
   Award,
@@ -842,21 +843,11 @@ export function AdminEventsWorkspace({
                   <input type="hidden" name="eventId" value={selectedEvent.id} />
                   <div className="grid gap-4 sm:grid-cols-3">
                     <div className="sm:col-span-2">
-                      <label htmlFor="bulk-users" className={labelClass}>Select Users (Ctrl/Cmd + Click for multiple)</label>
-                      <select
-                        id="bulk-users"
-                        name="userIds"
-                        multiple
-                        size={5}
-                        required
-                        className={fieldClass}
-                      >
-                        {users.filter((u) => u.isActive).map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.firstName} {u.lastName} ({u.role.key}) — {u.email}
-                          </option>
-                        ))}
-                      </select>
+                      <MultiEventUserPicker
+                        eventId={selectedEvent.id}
+                        inputName="userIds"
+                        label="Search & Select Eligible Students or Faculty"
+                      />
                     </div>
                     <div className="space-y-3">
                       <div>
@@ -913,20 +904,15 @@ export function AdminEventsWorkspace({
                   />
                   {resultRows.map((row, idx) => (
                     <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
-                      <select
-                        value={row.userId}
-                        onChange={(e) =>
-                          setResultRows((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: e.target.value } : r)))
-                        }
-                        className="sm:col-span-4 rounded-xl border border-input bg-background px-3 py-2 text-xs"
-                      >
-                        <option value="">Select user…</option>
-                        {users.filter((u) => u.isActive).map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.firstName} {u.lastName} ({u.role.key})
-                          </option>
-                        ))}
-                      </select>
+                      <div className="sm:col-span-4">
+                        <SingleEventResultUserPicker
+                          eventId={selectedEvent.id}
+                          value={row.userId}
+                          onChange={(u) =>
+                            setResultRows((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: u?.id ?? '' } : r)))
+                          }
+                        />
+                      </div>
                       <select
                         value={row.role}
                         onChange={(e) =>

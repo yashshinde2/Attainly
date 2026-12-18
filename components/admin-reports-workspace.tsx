@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useMemo, useRef, useState, useTransition } from 'react'
 import {
   Camera,
   ChevronLeft,
@@ -17,6 +17,7 @@ import {
 import {
   createReportSnapshotAction,
   deleteSavedReportAction,
+  listMoreReportSnapshotsAction,
   loadReportSnapshotAction,
   runReportAction,
   saveReportAction,
@@ -63,6 +64,10 @@ export function AdminReportsWorkspace({
   const [previewFilters, setPreviewFilters] = useState<ReportFilterValues>({})
   const [savedReports, setSavedReports] = useState<SavedReport[]>(initialSavedReports)
   const [snapshots, setSnapshots] = useState<ReportSnapshotSummary[]>(initialSnapshots)
+  const [hasMoreSnapshots, setHasMoreSnapshots] = useState(initialSnapshots.length >= 20)
+  const [loadingSnapshotId, setLoadingSnapshotId] = useState<string | null>(null)
+  const snapshotSeqRef = useRef(0)
+  const snapshotCacheRef = useRef<Map<string, { filters: ReportFilterValues; payload: ReportTableResult }>>(new Map())
   const [saveName, setSaveName] = useState('')
   const [snapshotName, setSnapshotName] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
@@ -672,28 +677,71 @@ export function AdminReportsWorkspace({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={loadingSnapshotId === snap.id}
+                    onClick={async () => {
                       if (snap.payload) {
-                        setPreviewFilters((snap.filters as ReportFilterValues) ?? {})
+                        const filters = (snap.filters as ReportFilterValues) ?? {}
+                        setPreviewFilters(filters)
                         setResult(snap.payload as unknown as ReportTableResult)
                         return
                       }
-                      startTransition(async () => {
+                      const cached = snapshotCacheRef.current.get(snap.id)
+                      if (cached) {
+                        setErrorMsg('')
+                        setPreviewFilters(cached.filters)
+                        setResult(cached.payload)
+                        return
+                      }
+                      const seq = ++snapshotSeqRef.current
+                      setLoadingSnapshotId(snap.id)
+                      setErrorMsg('')
+                      try {
                         const res = await loadReportSnapshotAction(snap.id)
+                        if (seq !== snapshotSeqRef.current) return
                         if (res.status === 'success') {
-                          setPreviewFilters((res.filters as ReportFilterValues) ?? {})
+                          const filters = (res.filters as ReportFilterValues) ?? {}
+                          snapshotCacheRef.current.set(snap.id, { filters, payload: res.payload })
+                          setPreviewFilters(filters)
                           setResult(res.payload)
                         } else {
                           setErrorMsg(res.message)
                         }
-                      })
+                      } catch {
+                        if (seq === snapshotSeqRef.current) {
+                          setErrorMsg('Network error loading snapshot. Please try again.')
+                        }
+                      } finally {
+                        if (seq === snapshotSeqRef.current) {
+                          setLoadingSnapshotId(null)
+                        }
+                      }
                     }}
-                    className="rounded-lg bg-secondary px-2.5 py-1 font-semibold text-secondary-foreground"
+                    className="rounded-lg bg-secondary px-2.5 py-1 font-semibold text-secondary-foreground disabled:opacity-50"
                   >
-                    View Snapshot
+                    {loadingSnapshotId === snap.id ? 'Loading…' : 'View Snapshot'}
                   </button>
                 </div>
               ))
+            )}
+            {hasMoreSnapshots && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await listMoreReportSnapshotsAction(snapshots.length)
+                  if (res.status === 'success') {
+                    setSnapshots((prev) => {
+                      const seen = new Set(prev.map((p) => p.id))
+                      return [...prev, ...res.items.filter((x) => !seen.has(x.id))]
+                    })
+                    if (res.items.length < 20) setHasMoreSnapshots(false)
+                  } else {
+                    setErrorMsg(res.message)
+                  }
+                }}
+                className="mt-2 w-full rounded-xl border border-border px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                Load older snapshots
+              </button>
             )}
           </div>
         </section>

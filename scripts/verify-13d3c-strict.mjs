@@ -30,6 +30,24 @@ function csvEsc(v) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
+function flushResults() {
+  const headers = [
+    'testCaseId',
+    'role',
+    'route',
+    'controlIdentity',
+    'actionPerformed',
+    'expectedResult',
+    'observedResult',
+    'classification',
+    'timestamp',
+    'evidenceReference',
+    'dbAssertion',
+  ]
+  const csv = [headers.join(','), ...rows.map((r) => headers.map((h) => csvEsc(r[h])).join(','))].join('\n')
+  fs.writeFileSync(RESULTS_CSV, csv, 'utf8')
+}
+
 async function login(ctx, cred) {
   const page = await ctx.newPage()
   await page.goto(`${BASE_URL}/login`, { waitUntil: 'load' })
@@ -90,7 +108,7 @@ async function main() {
     const facPage = await login(facCtx, CREDS.faculty)
     const stuPage = await login(stuCtx, CREDS.student)
 
-    // 1. Verify all 6 repaired Coordinator routes render properly with real headings
+    // 1. Coordinator 8 permitted routes
     for (const [r, h] of [
       ['/admin', 'Command'],
       ['/admin/verifications', 'Verification'],
@@ -104,36 +122,59 @@ async function main() {
       await assertRouteRender(coordPage, 'DEPARTMENT_COORDINATOR', r, h)
     }
 
-    // Coordinator expected denial on /admin/settings (institution:manage)
-    const deniedRes = await coordPage.goto(`${BASE_URL}/admin/settings`, { waitUntil: 'load' })
-    const deniedText = await coordPage.evaluate(() => document.body.innerText)
-    const isDenied =
-      deniedRes?.status() === 403 ||
-      deniedRes?.status() === 500 ||
-      !coordPage.url().endsWith('/admin/settings') ||
-      /forbidden|permission|unexpected error|something went wrong|not authorized|access denied/i.test(deniedText)
+    // Coordinator strict API denial check: HTTP 403 required (HTTP 500 must fail)
+    const apiDeny = await coordPage.evaluate(async () => {
+      const r = await fetch('/api/admin/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      return { status: r.status }
+    })
+    const denyOk = apiDeny.status === 403
     record({
       role: 'DEPARTMENT_COORDINATOR',
-      route: '/admin/settings',
-      controlIdentity: 'route:/admin/settings',
-      actionPerformed: 'Direct navigation to restricted settings route',
-      expectedResult: 'Access denied / AuthorizationError',
-      observedResult: `status=${deniedRes?.status()} url=${new URL(coordPage.url()).pathname} text="${deniedText.slice(0, 80).replace(/\s+/g, ' ')}"`,
-      classification: isDenied ? 'EXPECTED DENIAL VERIFIED' : 'FAILED',
+      route: '/api/admin/config',
+      controlIdentity: 'API PUT /api/admin/config',
+      actionPerformed: 'Coordinator attempts restricted institution config update',
+      expectedResult: 'HTTP 403 Forbidden (HTTP 500 fails)',
+      observedResult: `HTTP ${apiDeny.status}`,
+      classification: denyOk ? 'EXPECTED DENIAL VERIFIED' : 'FAILED',
       evidenceReference: 'scripts/verify-13d3c-strict.mjs',
       dbAssertion: 'No mutation',
     })
-    if (!isDenied) throw new Error(`Coordinator was not denied /admin/settings: ${deniedText.slice(0, 200)}`)
+    if (!denyOk) throw new Error(`Expected HTTP 403 for Coordinator /api/admin/config, got ${apiDeny.status}`)
 
-    // 2. Admin People search & pagination interaction (D02)
+    // 2. Admin People pagination + search (A02)
     await assertRouteRender(adminPage, 'INSTITUTION_ADMIN', '/admin/people', 'User')
+    const p1Emails = await adminPage.locator('table tbody tr td:nth-child(2)').allTextContents()
+    await Promise.all([
+      adminPage.waitForURL((u) => u.pathname === '/admin/people' && u.searchParams.get('page') === '2'),
+      adminPage.locator('a:has-text("Next")').click(),
+    ])
+    const p2Emails = await adminPage.locator('table tbody tr td:nth-child(2)').allTextContents()
+    const overlap = p1Emails.filter((e) => p2Emails.includes(e))
+    const page2Ok = p1Emails.length === 25 && p2Emails.length > 0 && overlap.length === 0
+    record({
+      role: 'INSTITUTION_ADMIN',
+      route: '/admin/people',
+      controlIdentity: 'a:has-text("Next")',
+      actionPerformed: 'Click Next from page 1 to page 2',
+      expectedResult: '25 rows on p1, non-empty p2, 0 duplicate users across pages',
+      observedResult: `p1=${p1Emails.length}, p2=${p2Emails.length}, overlap=${overlap.length}`,
+      classification: page2Ok ? 'INTERACTION PASSED' : 'FAILED',
+      evidenceReference: 'scripts/verify-13d3c-strict.mjs',
+      dbAssertion: 'Deterministic orderBy [isActive, createdAt, id]',
+    })
+    if (!page2Ok) throw new Error('Admin People Next pagination overlap or empty')
+
+    await Promise.all([
+      adminPage.waitForURL((u) => u.pathname === '/admin/people' && u.searchParams.get('page') === '1'),
+      adminPage.locator('a:has-text("Previous")').click(),
+    ])
+
     await adminPage.fill('input[name="q"]', 'faculty.cse.rich')
     await Promise.all([
       adminPage.waitForURL((u) => u.pathname === '/admin/people' && u.searchParams.get('q') === 'faculty.cse.rich'),
       adminPage.click('form[action="/admin/people"] button[type="submit"]'),
     ])
-    const peopleText = await adminPage.evaluate(() => document.body.innerText)
-    const peopleSearchOk = peopleText.includes('faculty.cse.rich@dypsem.attainly.demo')
+    const peopleSearchOk = (await adminPage.evaluate(() => document.body.innerText)).includes('faculty.cse.rich@dypsem.attainly.demo')
     record({
       role: 'INSTITUTION_ADMIN',
       route: '/admin/people',
@@ -147,11 +188,33 @@ async function main() {
     })
     if (!peopleSearchOk) throw new Error('Admin People search failed')
 
-    // 3. Faculty Teaching full UI walkthrough (open, submit, reload persist, duplicate reject, different division)
+    // 3. Admin Events participant search (A01: includes students AND faculty!)
+    await assertRouteRender(adminPage, 'INSTITUTION_ADMIN', '/admin/events', 'Event')
+    await adminPage.locator('button:has-text("Attendance & Results")').click()
+    const pickerInput = adminPage.locator('input[placeholder*="Search name, email, enrollment"]').first()
+    await pickerInput.waitFor({ state: 'visible', timeout: 10000 })
+    await pickerInput.fill('student.cse.rich')
+    await adminPage.waitForSelector('button[role="option"]:has-text("student.cse.rich")', { timeout: 10000 })
+    await adminPage.locator('button[role="option"]:has-text("student.cse.rich")').first().click()
+    const chipVisible = await adminPage.locator('[aria-label="Selected participants"] span').first().isVisible()
+    record({
+      role: 'INSTITUTION_ADMIN',
+      route: '/admin/events',
+      controlIdentity: 'MultiEventUserPicker',
+      actionPerformed: 'Search student.cse.rich and select chip in Bulk Import Participants',
+      expectedResult: 'Student option appears from /api/admin/events/eligible-users and chip is selected',
+      observedResult: chipVisible ? 'Student chip selected' : 'Chip missing',
+      classification: chipVisible ? 'INTERACTION PASSED' : 'FAILED',
+      evidenceReference: 'scripts/verify-13d3c-strict.mjs',
+      dbAssertion: 'Eligible student fetched from PG17',
+    })
+    if (!chipVisible) throw new Error('Admin Events MultiEventUserPicker failed to select student')
+
+    // 4. Faculty Teaching full UI walkthrough (sem 11 div A -> reload persist)
     await assertRouteRender(facPage, 'FACULTY', '/faculty/experience', 'Teaching Workload')
     const ts = Date.now()
     const code = `C13D${ts % 1000}`
-    const title = `13D3C Distributed Systems ${ts}`
+    const title = `13D4A Distributed Systems ${ts}`
     const teachForm = facPage.locator('form', { has: facPage.locator('input[name="subjectName"]') }).first()
     await teachForm.locator('input[name="academicYear"]').fill('2025-26')
     await teachForm.locator('input[name="semester"]').fill('11')
@@ -171,13 +234,12 @@ async function main() {
       actionPerformed: `Create teaching load sem 11 div A (${code}) and reload`,
       expectedResult: 'Record persists across reload',
       observedResult: persisted ? 'Persisted after reload' : 'Missing after reload',
-      classification: persisted ? 'DATABASE EFFECT VERIFIED' : 'FAILED',
+      classification: persisted ? 'PERSISTED AFTER RELOAD' : 'FAILED',
       evidenceReference: 'scripts/verify-13d3c-strict.mjs',
       dbAssertion: 'FacultyTeachingLoad persisted in PG17',
     })
     if (!persisted) throw new Error('Faculty Teaching load did not persist')
 
-    // 4. Faculty CV renders cleanly
     await assertRouteRender(facPage, 'FACULTY', '/faculty/cv', 'Academic CV')
 
     // 5. Student Achievement create -> reload persist
@@ -185,7 +247,7 @@ async function main() {
     const logBtn = stuPage.locator('button:has-text("Log Achievement")').first()
     if (await logBtn.isVisible()) await logBtn.click()
     await stuPage.waitForSelector('input[name="title"]', { timeout: 10000 })
-    const achTitle = `13D3C Achievement ${ts}`
+    const achTitle = `13D4A Achievement ${ts}`
     await stuPage.fill('input[name="title"]', achTitle)
     await stuPage.fill('input[name="awardedAt"]', '2026-10-15')
     if (await stuPage.locator('select[name="level"]').count()) {
@@ -205,29 +267,15 @@ async function main() {
       actionPerformed: `Create achievement "${achTitle}" and reload`,
       expectedResult: 'Achievement persists across reload',
       observedResult: achPersisted ? 'Persisted after reload' : 'Missing after reload',
-      classification: achPersisted ? 'DATABASE EFFECT VERIFIED' : 'FAILED',
+      classification: achPersisted ? 'PERSISTED AFTER RELOAD' : 'FAILED',
       evidenceReference: 'scripts/verify-13d3c-strict.mjs',
       dbAssertion: 'Achievement row persisted in PG17',
     })
     if (!achPersisted) throw new Error('Student achievement did not persist')
 
-    const headers = [
-      'testCaseId',
-      'role',
-      'route',
-      'controlIdentity',
-      'actionPerformed',
-      'expectedResult',
-      'observedResult',
-      'classification',
-      'timestamp',
-      'evidenceReference',
-      'dbAssertion',
-    ]
-    const csv = [headers.join(','), ...rows.map((r) => headers.map((h) => csvEsc(r[h])).join(','))].join('\n')
-    fs.writeFileSync(RESULTS_CSV, csv, 'utf8')
     console.log(JSON.stringify({ totalCases: rows.length, failed: rows.filter((r) => r.classification === 'FAILED').length }, null, 2))
   } finally {
+    flushResults()
     await browser.close()
   }
 }

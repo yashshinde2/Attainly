@@ -6,11 +6,14 @@ const require = createRequire(import.meta.url)
 const { chromium } = require(path.resolve(process.cwd(), 'node_modules/playwright'))
 
 const BASE_URL = process.env.ATTAINLY_TEST_URL || 'http://127.0.0.1:3140'
-const OUT_CSV = path.resolve(process.cwd(), process.env.BENCH_OUT || 'docs/hardening/Attainly-13D4-perf-before.csv')
-const SAMPLES = Number(process.env.BENCH_SAMPLES || 30)
+const SUMMARY_CSV = path.resolve(process.cwd(), process.env.BENCH_OUT || 'docs/hardening/Attainly-13D5-perf-summary.csv')
+const RAW_CSV = path.resolve(process.cwd(), process.env.BENCH_RAW_OUT || 'docs/hardening/Attainly-13D5-perf-raw.csv')
+const SAMPLES_DEFAULT = Number(process.env.BENCH_SAMPLES || 30)
+const PRIORITY_SAMPLES = Number(process.env.BENCH_PRIORITY_SAMPLES || 100)
 
 const CREDS = {
   admin: { email: 'admin@dypsem.attainly.demo', password: 'Dypsem#Admin$2026!9a' },
+  coord: { email: 'coordinator.cse@dypsem.attainly.demo', password: 'Dypsem#Coord$2026!4b' },
   faculty: { email: 'faculty.cse.rich@dypsem.attainly.demo', password: 'Dypsem#Fac$2026!7c' },
   student: { email: 'student.cse.rich@dypsem.attainly.demo', password: 'Dypsem#StuRich$2026!2d' },
 }
@@ -34,115 +37,132 @@ async function login(ctx, cred) {
   return page
 }
 
-async function measureNav(page, label, fn) {
-  let bytes = 0
+async function measureNav(page, label, isDocumentNav, fn) {
   let reqs = 0
   let failed = 0
-  const onResp = async (res) => {
+  const pendingBodies = []
+  const onResp = (res) => {
     if (!res.url().startsWith(BASE_URL)) return
     reqs += 1
     if (res.status() >= 400) failed += 1
-    try {
-      const buf = await res.body()
-      bytes += buf.length
-    } catch {}
+    pendingBodies.push(
+      res.body().then((b) => b.length).catch(() => 0),
+    )
   }
   page.on('response', onResp)
   const t0 = performance.now()
-  await fn()
+  let navErr = false
+  try {
+    await fn()
+  } catch {
+    navErr = true
+    failed += 1
+  }
   const totalMs = Math.round(performance.now() - t0)
   page.off('response', onResp)
-  const navTiming = await page.evaluate(() => {
-    const nav = performance.getEntriesByType('navigation')[0]
-    return nav ? { ttfbMs: Math.round(nav.responseStart - nav.requestStart) } : { ttfbMs: 0 }
-  })
-  return { label, totalMs, ttfbMs: navTiming.ttfbMs, reqs, bytes, failed }
+  const bodySizes = await Promise.all(pendingBodies)
+  const decodedBytes = bodySizes.reduce((a, b) => a + b, 0)
+
+  let ttfbMs = 'N/A'
+  if (isDocumentNav) {
+    ttfbMs = await page.evaluate(() => {
+      const nav = performance.getEntriesByType('navigation')[0]
+      return nav ? Math.round(nav.responseStart - nav.requestStart) : 'N/A'
+    })
+  }
+  return { label, totalMs, ttfbMs, reqs, decodedBytes, failed: navErr || failed > 0 ? 1 : 0 }
 }
 
 async function main() {
   const browser = await chromium.launch({ headless: true })
   const adminCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const coordCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const facCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const stuCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 
-  const rows = []
+  const rawRows = []
+  const summaryRows = []
   try {
     const adminPage = await login(adminCtx, CREDS.admin)
+    const coordPage = await login(coordCtx, CREDS.coord)
     const facPage = await login(facCtx, CREDS.faculty)
     const stuPage = await login(stuCtx, CREDS.student)
 
     const targets = [
-      ['admin_dashboard_warm', adminPage, '/admin', 'Admin'],
-      ['admin_people_warm', adminPage, '/admin/people', 'Users & Access'],
-      ['admin_events_warm', adminPage, '/admin/events', 'Events'],
-      ['admin_reports_warm', adminPage, '/admin/reports', 'Reports'],
-      ['admin_verifications_warm', adminPage, '/admin/verifications', 'Verification'],
-      ['faculty_experience_warm', facPage, '/faculty/experience', 'Teaching Workload'],
-      ['faculty_cv_warm', facPage, '/faculty/cv', 'Academic CV'],
-      ['student_achievements_warm', stuPage, '/student/achievements', 'Achievements'],
+      ['admin_dashboard_warm', adminPage, '/admin', 'Command', PRIORITY_SAMPLES],
+      ['admin_people_warm', adminPage, '/admin/people', 'User', PRIORITY_SAMPLES],
+      ['admin_events_warm', adminPage, '/admin/events', 'Event', SAMPLES_DEFAULT],
+      ['admin_reports_warm', adminPage, '/admin/reports', 'Report', SAMPLES_DEFAULT],
+      ['admin_verifications_warm', adminPage, '/admin/verifications', 'Verification', SAMPLES_DEFAULT],
+      ['coord_dashboard_warm', coordPage, '/admin', 'Command', SAMPLES_DEFAULT],
+      ['coord_events_warm', coordPage, '/admin/events', 'Event', SAMPLES_DEFAULT],
+      ['faculty_experience_warm', facPage, '/faculty/experience', 'Teaching Workload', PRIORITY_SAMPLES],
+      ['faculty_cv_warm', facPage, '/faculty/cv', 'Academic CV', SAMPLES_DEFAULT],
+      ['student_achievements_warm', stuPage, '/student/achievements', 'Achievements', PRIORITY_SAMPLES],
     ]
 
-    for (const [label, page, route, expectedText] of targets) {
-      // Warm-up
+    for (const [label, page, route, expectedText, count] of targets) {
       await page.goto(`${BASE_URL}${route}`, { waitUntil: 'load' })
-      await page.waitForFunction(() => Boolean(document.querySelector('h1')?.textContent?.trim()) && document.querySelectorAll('.animate-pulse').length === 0, { timeout: 15000 }).catch(() => {})
+      await page.waitForSelector(`h1:has-text("${expectedText}")`, { timeout: 15000 })
 
       const samples = []
-      for (let i = 0; i < SAMPLES; i++) {
-        const m = await measureNav(page, label, async () => {
+      for (let i = 0; i < count; i++) {
+        const m = await measureNav(page, label, true, async () => {
           await page.goto(`${BASE_URL}${route}`, { waitUntil: 'load' })
-          await page.waitForFunction(() => Boolean(document.querySelector('h1')?.textContent?.trim()) && document.querySelectorAll('.animate-pulse').length === 0, { timeout: 15000 })
+          await page.waitForSelector(`h1:has-text("${expectedText}")`, { timeout: 15000 })
+          await page.waitForFunction(() => document.querySelectorAll('.animate-pulse').length === 0, { timeout: 15000 })
         })
         samples.push(m)
+        rawRows.push({ sampleIndex: i + 1, ...m })
       }
       const durs = samples.map((s) => s.totalMs).sort((a, b) => a - b)
-      const ttfbs = samples.map((s) => s.ttfbMs).sort((a, b) => a - b)
-      const avgBytes = Math.round(samples.reduce((a, s) => a + s.bytes, 0) / samples.length)
-      const avgReqs = Math.round(samples.reduce((a, s) => a + s.reqs, 0) / samples.length)
-      const errRate = Number((samples.filter((s) => s.failed > 0).length / samples.length).toFixed(4))
-      rows.push({
+      const ttfbs = samples.map((s) => s.ttfbMs).filter((x) => typeof x === 'number').sort((a, b) => a - b)
+      summaryRows.push({
         label,
-        samples: SAMPLES,
+        samples: count,
         p50Ms: pct(durs, 50),
         p95Ms: pct(durs, 95),
-        p99Ms: pct(durs, 99),
-        ttfbP50Ms: pct(ttfbs, 50),
-        avgReqs,
-        avgBytes,
-        errRate,
+        p99Ms: count >= 100 ? pct(durs, 99) : 'N/A (<100 samples)',
+        ttfbP50Ms: ttfbs.length > 0 ? pct(ttfbs, 50) : 'N/A',
+        avgReqs: Math.round(samples.reduce((a, s) => a + s.reqs, 0) / samples.length),
+        avgDecodedBytes: Math.round(samples.reduce((a, s) => a + s.decodedBytes, 0) / samples.length),
+        errRate: Number((samples.filter((s) => s.failed > 0).length / samples.length).toFixed(4)),
       })
     }
 
-    // Client-side navigation benchmark (Admin -> Verifications via Link click)
+    // Multi-role client-side SPA navigation (Admin, Faculty, Student)
     await adminPage.goto(`${BASE_URL}/admin`, { waitUntil: 'load' })
     const clientSamples = []
-    for (let i = 0; i < SAMPLES; i++) {
+    for (let i = 0; i < PRIORITY_SAMPLES; i++) {
       const targetHref = i % 2 === 0 ? '/admin/verifications' : '/admin'
-      const expectedText = i % 2 === 0 ? 'Centralized Verification Center' : 'Institutional'
-      const m = await measureNav(adminPage, 'client_nav_click', async () => {
+      const expectedText = i % 2 === 0 ? 'Verification' : 'Command'
+      const m = await measureNav(adminPage, 'admin_client_nav_click', false, async () => {
         await adminPage.locator(`header a[href="${targetHref}"]`).first().click()
         await adminPage.waitForURL((u) => u.pathname === targetHref, { timeout: 15000 })
-        await adminPage.waitForFunction(() => Boolean(document.querySelector('h1')?.textContent?.trim()) && document.querySelectorAll('.animate-pulse').length === 0, { timeout: 15000 })
+        await adminPage.waitForSelector(`h1:has-text("${expectedText}")`, { timeout: 15000 })
       })
       clientSamples.push(m)
+      rawRows.push({ sampleIndex: i + 1, ...m })
     }
     const cdurs = clientSamples.map((s) => s.totalMs).sort((a, b) => a - b)
-    rows.push({
-      label: 'client_nav_click',
-      samples: SAMPLES,
+    summaryRows.push({
+      label: 'admin_client_nav_click',
+      samples: PRIORITY_SAMPLES,
       p50Ms: pct(cdurs, 50),
       p95Ms: pct(cdurs, 95),
       p99Ms: pct(cdurs, 99),
-      ttfbP50Ms: 0,
+      ttfbP50Ms: 'N/A',
       avgReqs: Math.round(clientSamples.reduce((a, s) => a + s.reqs, 0) / clientSamples.length),
-      avgBytes: Math.round(clientSamples.reduce((a, s) => a + s.bytes, 0) / clientSamples.length),
-      errRate: 0,
+      avgDecodedBytes: Math.round(clientSamples.reduce((a, s) => a + s.decodedBytes, 0) / clientSamples.length),
+      errRate: Number((clientSamples.filter((s) => s.failed > 0).length / clientSamples.length).toFixed(4)),
     })
 
-    const headers = ['label', 'samples', 'p50Ms', 'p95Ms', 'p99Ms', 'ttfbP50Ms', 'avgReqs', 'avgBytes', 'errRate']
-    const csv = [headers.join(','), ...rows.map((r) => headers.map((h) => r[h]).join(','))].join('\n')
-    fs.writeFileSync(OUT_CSV, csv, 'utf8')
-    console.log(JSON.stringify(rows, null, 2))
+    const rawHeaders = ['label', 'sampleIndex', 'totalMs', 'ttfbMs', 'reqs', 'decodedBytes', 'failed']
+    fs.writeFileSync(RAW_CSV, [rawHeaders.join(','), ...rawRows.map((r) => rawHeaders.map((h) => r[h]).join(','))].join('\n'), 'utf8')
+
+    const sumHeaders = ['label', 'samples', 'p50Ms', 'p95Ms', 'p99Ms', 'ttfbP50Ms', 'avgReqs', 'avgDecodedBytes', 'errRate']
+    fs.writeFileSync(SUMMARY_CSV, [sumHeaders.join(','), ...summaryRows.map((r) => sumHeaders.map((h) => r[h]).join(','))].join('\n'), 'utf8')
+    console.log(JSON.stringify(summaryRows, null, 2))
   } finally {
     await browser.close()
   }

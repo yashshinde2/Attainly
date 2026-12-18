@@ -231,30 +231,7 @@ async function main() {
     const perfRows = results.routes.map((r) => perfHeaders.map((h) => JSON.stringify(r[h] ?? '')).join(','))
     fs.writeFileSync(PERF_CSV, [perfHeaders.join(','), ...perfRows].join('\n'), 'utf8')
 
-    // Reconcile Attainly-13D1-controls.csv
-    if (fs.existsSync(CONTROLS_CSV)) {
-      const okRoutes = new Set(results.routes.filter((r) => r.ok).map((r) => r.route))
-      const verifiedSharedFiles = [
-        'components/login-form.tsx',
-        'components/shared/portal-shell.tsx',
-        'components/theme-toggle.tsx',
-        'components/install-prompt.tsx',
-        'components/events-catalog.tsx',
-        'components/courses-catalog.tsx',
-        'components/shared/attainly-ui.tsx',
-      ]
-      const lines = fs.readFileSync(CONTROLS_CSV, 'utf8').split(/\r?\n/)
-      const updated = lines.map((line, idx) => {
-        if (idx === 0 || !line.trim()) return line
-        const isRouteVerified = Array.from(okRoutes).some((r) => line.includes(`,${r},`) || line.includes(`,${r}/*,`))
-        const isSharedVerified = verifiedSharedFiles.some((f) => line.includes(`,${f}:`))
-        if ((isRouteVerified || isSharedVerified) && line.endsWith(',NOT TESTED,')) {
-          return line.replace(/,NOT TESTED,$/, ',PASS,scripts/verify-13d-full.mjs')
-        }
-        return line
-      })
-      fs.writeFileSync(CONTROLS_CSV, updated.join('\n'), 'utf8')
-    }
+    // Note: Attainly-13D1-controls.csv is kept immutable (no automatic NOT TESTED -> PASS promotion).
 
     // Cross-browser smoke (Firefox & WebKit)
     for (const [bName, bType] of [['firefox', firefox], ['webkit', webkit]]) {

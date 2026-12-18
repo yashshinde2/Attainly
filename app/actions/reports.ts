@@ -11,6 +11,7 @@ import {
 import {
   createReportSnapshot,
   getReportSnapshotPayload,
+  listReportSnapshots,
   runStudioReport,
 } from '@/lib/server/services/report-studio'
 import type { ReportEntityType, ReportFilterValues, ReportTableResult } from '@/lib/report-types'
@@ -44,6 +45,17 @@ export async function loadReportSnapshotAction(
     return { status: 'success', filters: snap.filters, payload: snap.payload as unknown as ReportTableResult }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Failed to load snapshot.') }
+  }
+}
+
+export async function listMoreReportSnapshotsAction(offset: number) {
+  try {
+    const items = await runAuthorized('report:view', (principal) =>
+      listReportSnapshots(principal, { offset, limit: 20 }),
+    )
+    return { status: 'success' as const, items }
+  } catch (error) {
+    return { status: 'error' as const, message: sanitizeActionError(error, 'Failed to load older snapshots.') }
   }
 }
 
