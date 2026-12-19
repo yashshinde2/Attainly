@@ -466,19 +466,24 @@ export function AdminEventsWorkspace({
     }
   }, [events, selectedEventId, loadedParticipantsMap])
 
-  useEffect(() => {
-    if (activeTab !== 'manage' || !selectedEvent?.id) return
-    if (selectedEvent.participation && selectedEvent.participation.length > 0) return
+  const refreshParticipants = (eventId: string) => {
     const seq = ++participantSeqRef.current
-    void loadEventParticipantsAction(selectedEvent.id).then((res) => {
+    void loadEventParticipantsAction(eventId).then((res) => {
       if (seq !== participantSeqRef.current) return
       if (res.status === 'success') {
         setLoadedParticipantsMap((prev) => ({
           ...prev,
-          [selectedEvent.id]: res.items as NonNullable<EventWithDetails['participation']>,
+          [eventId]: res.items as NonNullable<EventWithDetails['participation']>,
         }))
       }
     })
+  }
+
+  useEffect(() => {
+    if (activeTab !== 'manage' || !selectedEvent?.id) return
+    if (loadedParticipantsMap[selectedEvent.id] !== undefined) return
+    if (selectedEvent.participation && selectedEvent.participation.length > 0) return
+    refreshParticipants(selectedEvent.id)
   }, [activeTab, selectedEvent?.id])
 
   const filteredEvents = useMemo(
@@ -493,6 +498,28 @@ export function AdminEventsWorkspace({
   const [syncState, syncAction, syncPending] = useActionState(syncEventToProfilesAction, initialState)
   const [compState, compAction, compPending] = useActionState(saveEventCompletionAction, initialState)
   const [catState, catAction, catPending] = useActionState(upsertEventCategoryAction, initialState)
+
+  // G06: Invalidate and reload cached participant data after any mutation
+  useEffect(() => {
+    if (!selectedEventId) return
+    if (
+      importState.status === 'success' ||
+      attState.status === 'success' ||
+      resState.status === 'success' ||
+      syncState.status === 'success'
+    ) {
+      setLoadedParticipantsMap((prev) => {
+        if (!(selectedEventId in prev)) return prev
+        const next = { ...prev }
+        delete next[selectedEventId]
+        return next
+      })
+      if (attState.status === 'success') {
+        setAttendanceDraft({})
+      }
+      refreshParticipants(selectedEventId)
+    }
+  }, [importState, attState, resState, syncState, selectedEventId])
 
   const [attendanceDraft, setAttendanceDraft] = useState<Record<string, { attendanceStatus: string; confirmParticipation: boolean }>>({})
   const makeEmptyResultRow = () => ({
@@ -514,6 +541,7 @@ export function AdminEventsWorkspace({
       if (!ok) return
     }
     setSelectedEventId(nextEventId)
+    setAttendanceDraft({})
     setResultRows([makeEmptyResultRow()])
   }
 

@@ -127,3 +127,18 @@ export async function revokeAllUserAuthSessions(params: {
     },
   })
 }
+
+/**
+ * Maintenance-role cleanup helper for expired or revoked sessions older than the retention window.
+ * Never called by attainly_runtime (which intentionally lacks DELETE privileges on AuthSession).
+ */
+export async function buildExpiredAuthSessionCleanupSql(retentionDays = 7): Promise<{
+  sql: string
+  retentionDays: number
+}> {
+  const safeDays = Math.max(1, Math.min(365, Math.floor(retentionDays)))
+  return {
+    retentionDays: safeDays,
+    sql: `DELETE FROM "AuthSession" WHERE "expiresAt" < NOW() - INTERVAL '${safeDays} days' OR ("revokedAt" IS NOT NULL AND "revokedAt" < NOW() - INTERVAL '${safeDays} days');`,
+  }
+}

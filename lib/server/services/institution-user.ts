@@ -4,6 +4,7 @@ import { prisma } from '@/lib/server/db'
 import { ClientError } from '../api-error'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { userRowSchema } from './user-import'
+import { revokeAllUserAuthSessions } from '../auth-session-registry'
 
 export type CreateInstitutionUserInput = z.infer<typeof userRowSchema>
 
@@ -292,4 +293,11 @@ export async function setInstitutionUserActive(input: {
     where: { institutionId_id: { institutionId: input.principal.institutionId, id: input.userId } },
     data: { isActive: input.isActive },
   })
+
+  if (!input.isActive) {
+    await revokeAllUserAuthSessions({
+      institutionId: input.principal.institutionId,
+      userId: input.userId,
+    })
+  }
 }
