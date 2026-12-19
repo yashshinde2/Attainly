@@ -1075,7 +1075,10 @@ export async function getEventReportsSummary(
             COUNT(*) FILTER (WHERE "registrationStatus" <> 'CANCELLED')::int AS active_count,
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'
-                AND ("attendanceStatus" = 'PRESENT' OR "registrationStatus" IN ('CONFIRMED', 'ATTENDED'))
+                AND (
+                  "attendanceStatus" = 'PRESENT'
+                  OR ("attendanceStatus" <> 'ABSENT' AND "registrationStatus" = 'ATTENDED')
+                )
             )::int AS attended_count,
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED' AND "attendanceStatus" = 'ABSENT'

@@ -177,9 +177,15 @@ export function computeEventParticipationMetrics(rows: EventParticipationMetricR
   const active = rows.filter((r) => r.registrationStatus !== 'CANCELLED')
   const confirmed = active.filter(
     (r) =>
-      r.registrationStatus === 'CONFIRMED' ||
-      r.registrationStatus === 'ATTENDED' ||
-      r.attendanceStatus === 'PRESENT',
+      r.attendanceStatus !== 'ABSENT' &&
+      (r.registrationStatus === 'CONFIRMED' ||
+        r.registrationStatus === 'ATTENDED' ||
+        r.attendanceStatus === 'PRESENT'),
+  )
+  const attended = active.filter(
+    (r) =>
+      r.attendanceStatus === 'PRESENT' ||
+      (r.attendanceStatus !== 'ABSENT' && r.registrationStatus === 'ATTENDED'),
   )
   const winners = active.filter((r) => r.role === 'WINNER')
   const uniqueParticipants = new Set(confirmed.map((r) => r.userId)).size
@@ -187,6 +193,7 @@ export function computeEventParticipationMetrics(rows: EventParticipationMetricR
   return {
     registrations: active.length,
     confirmedParticipants: confirmed.length,
+    attendedParticipants: attended.length,
     uniqueConfirmedParticipants: uniqueParticipants,
     winners: winners.length,
   }
