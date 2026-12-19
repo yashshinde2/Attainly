@@ -245,6 +245,7 @@ export async function bulkImportParticipantsAction(
     }))
     revalidateEventRoutes(institutionId)
     const parts = [`${summary.created} created`, `${summary.updated} updated`]
+    if (summary.duplicateSelections > 0) parts.push(`${summary.duplicateSelections} duplicate`)
     if (summary.alreadyRegistered > 0) parts.push(`${summary.alreadyRegistered} already registered`)
     if (summary.alreadyConfirmed > 0) parts.push(`${summary.alreadyConfirmed} already confirmed`)
     if (summary.cancelledSkipped > 0) parts.push(`${summary.cancelledSkipped} cancelled skipped`)
@@ -252,7 +253,7 @@ export async function bulkImportParticipantsAction(
     if (summary.otherRejected > 0) parts.push(`${summary.otherRejected} rejected`)
     return {
       status: 'success',
-      message: `Bulk import (${summary.selected} selected): ${parts.join(', ')}.`,
+      message: `Bulk import (${summary.selected} selected, ${summary.uniqueSelected} unique): ${parts.join(', ')}.`,
     }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not import participants.') }

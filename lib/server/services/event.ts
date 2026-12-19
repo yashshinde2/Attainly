@@ -678,6 +678,8 @@ const bulkImportSchema = z.object({
 
 export interface BulkImportParticipantsResult {
   selected: number
+  uniqueSelected: number
+  duplicateSelections: number
   created: number
   updated: number
   alreadyRegistered: number
@@ -704,6 +706,8 @@ export async function bulkImportEventParticipants(
   const uniqueIds = [...new Set(data.userIds)]
   const counts: BulkImportParticipantsResult = {
     selected: data.userIds.length,
+    uniqueSelected: uniqueIds.length,
+    duplicateSelections: data.userIds.length - uniqueIds.length,
     created: 0,
     updated: 0,
     alreadyRegistered: 0,

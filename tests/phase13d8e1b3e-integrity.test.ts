@@ -192,6 +192,8 @@ test('Phase 3E A01/A02/A03/A05 PG17: Cert clearing, bulk import safety & sync co
     })
     assert.deepEqual(importSummary, {
       selected: 3,
+      uniqueSelected: 3,
+      duplicateSelections: 0,
       created: 0,
       updated: 0,
       alreadyRegistered: 0,

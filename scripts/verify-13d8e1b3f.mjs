@@ -10,10 +10,11 @@ const BASE_URL = process.env.ATTAINLY_VERIFY_BASE_URL || 'http://127.0.0.1:3106'
 const OUT_DIR = process.env.ATTAINLY_VERIFY_OUT_DIR || 'C:/Users/shind/.gemini/antigravity/brain/3b66edbd-4519-4e5a-a2d0-593f76adc0e7'
 const ADMIN_DB_URL = process.env.ATTAINLY_PG17_ADMIN_URL || 'postgresql://postgres:postgres@127.0.0.1:55435/attainly_13d'
 
-// Hard guard: refuse non-local database targets
+// Hard guard: refuse non-local app or database targets
+const appHost = new URL(BASE_URL).hostname
 const dbHost = new URL(ADMIN_DB_URL).hostname
-if (!['127.0.0.1', 'localhost'].includes(dbHost)) {
-  throw new Error(`Refusing non-local database host for verification: ${dbHost}`)
+if (!['127.0.0.1', 'localhost'].includes(appHost) || !['127.0.0.1', 'localhost'].includes(dbHost)) {
+  throw new Error(`Refusing non-local verification target: app=${appHost}, db=${dbHost}`)
 }
 
 const CREDS = {
@@ -279,7 +280,7 @@ async function main() {
 
     await adminCtx.close()
 
-    // 8. Firefox & WebKit REAL geometry check (must have scrollWidth > 0!)
+    // 8. Firefox & WebKit REAL geometry check (including actual #manage-evt-select bounding rect!)
     for (const [bName, bType] of [['firefox', firefox], ['webkit', webkit]]) {
       const b = await bType.launch()
       try {
@@ -288,23 +289,30 @@ async function main() {
         await login(p, CREDS.admin.email, CREDS.admin.password)
         await p.goto(`${BASE_URL}/admin/events`, { waitUntil: 'networkidle' })
         await p.getByRole('button', { name: 'Attendance & Results' }).click()
-        const geom = await p.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-        }))
-        const ok = geom.scrollWidth > 0 && !geom.overflowX
+        await p.locator('#manage-evt-select').waitFor({ timeout: 10000 })
+        const geom = await p.evaluate(() => {
+          const sel = document.querySelector('#manage-evt-select')
+          const rect = sel ? sel.getBoundingClientRect() : null
+          return {
+            scrollWidth: document.documentElement.scrollWidth,
+            overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+            selectRight: rect ? Math.round(rect.right) : 0,
+            selectClipped: rect ? rect.right > window.innerWidth + 1 : true,
+          }
+        })
+        const ok = geom.scrollWidth > 0 && !geom.overflowX && geom.selectRight > 0 && !geom.selectClipped
         if (!ok) failedCount++
         responsiveRows.push({
           browser: bName,
           width: 1366,
           height: 768,
           scrollWidth: geom.scrollWidth,
-          selectRight: 0,
+          selectRight: geom.selectRight,
           overflowX: geom.overflowX,
-          selectClipped: false,
+          selectClipped: geom.selectClipped,
           status: ok ? 'PASS' : 'FAIL',
         })
-        console.log(`[RESP ${bName}] sw=${geom.scrollWidth} overflow=${geom.overflowX}`)
+        console.log(`[RESP ${bName}] sw=${geom.scrollWidth} selRight=${geom.selectRight} clipped=${geom.selectClipped}`)
       } finally {
         await b.close()
       }

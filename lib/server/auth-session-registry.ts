@@ -70,26 +70,28 @@ export async function touchAuthSessionRecord(params: {
 }) {
   const now = params.now ?? new Date()
   const idleCutoff = new Date(now.getTime() - SESSION_INACTIVITY_LIMIT_MS)
-  const updated = await prisma.authSession.updateMany({
-    where: {
-      id: params.sessionId,
-      institutionId: params.institutionId,
-      userId: params.userId,
-      revokedAt: null,
-      expiresAt: { gt: now },
-      lastActivityAt: { gt: idleCutoff },
-    },
-    data: {
-      lastActivityAt: now,
-    },
-  })
-  if (updated.count === 0) return null
-  return getActiveAuthSessionRecord({
-    sessionId: params.sessionId,
-    institutionId: params.institutionId,
-    userId: params.userId,
-    now,
-  })
+  // Single atomic UPDATE ... RETURNING avoids an extra SELECT round-trip on every heartbeat
+  const rows = await prisma.$queryRaw<
+    Array<{ id: string; issuedAt: Date; lastActivityAt: Date; expiresAt: Date }>
+  >`
+    UPDATE "AuthSession"
+    SET "lastActivityAt" = ${now}
+    WHERE "id" = ${params.sessionId}
+      AND "institution_id" = ${params.institutionId}
+      AND "userId" = ${params.userId}
+      AND "revokedAt" IS NULL
+      AND "expiresAt" > ${now}
+      AND "lastActivityAt" > ${idleCutoff}
+    RETURNING "id", "issuedAt", "lastActivityAt", "expiresAt"
+  `
+  const row = rows[0]
+  if (!row) return null
+  return {
+    sessionId: row.id,
+    issuedAt: row.issuedAt.getTime(),
+    lastActivityAt: row.lastActivityAt.getTime(),
+    expiresAt: row.expiresAt.getTime(),
+  }
 }
 
 export async function revokeAuthSessionRecord(params: {
