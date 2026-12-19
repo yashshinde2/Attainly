@@ -1037,21 +1037,66 @@ export async function getEventReportsSummary(
 
   const events = await prisma.event.findMany({
     where: eventWhere,
-    include: {
+    select: {
+      id: true,
+      title: true,
+      departmentId: true,
+      categoryCode: true,
+      type: true,
+      subcategory: true,
+      level: true,
+      mode: true,
+      status: true,
+      startsAt: true,
+      endsAt: true,
+      completionSummary: true,
       department: { select: { id: true, name: true, code: true } },
-      participation: {
-        select: {
-          registrationStatus: true,
-          attendanceStatus: true,
-          role: true,
-          certificateRef: true,
-          syncedAchievementId: true,
-          syncedContributionId: true,
-        },
-      },
     },
     orderBy: { startsAt: 'desc' },
   })
+
+  const eventIds = events.map((e) => e.id)
+  const aggRows =
+    eventIds.length === 0
+      ? []
+      : await prisma.$queryRaw<
+          Array<{
+            event_id: string
+            active_count: number
+            attended_count: number
+            absent_count: number
+            winners_count: number
+            certs_count: number
+            synced_count: number
+          }>
+        >`
+          SELECT
+            "eventId" AS event_id,
+            COUNT(*) FILTER (WHERE "registrationStatus" <> 'CANCELLED')::int AS active_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED'
+                AND ("attendanceStatus" = 'PRESENT' OR "registrationStatus" IN ('CONFIRMED', 'ATTENDED'))
+            )::int AS attended_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED' AND "attendanceStatus" = 'ABSENT'
+            )::int AS absent_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED' AND "role" = 'WINNER'
+            )::int AS winners_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED' AND "certificateRef" IS NOT NULL AND "certificateRef" <> ''
+            )::int AS certs_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED'
+                AND ("syncedAchievementId" IS NOT NULL OR "syncedContributionId" IS NOT NULL)
+            )::int AS synced_count
+          FROM "EventParticipation"
+          WHERE institution_id = ${institutionId}
+            AND "eventId" = ANY(${eventIds})
+          GROUP BY "eventId"
+        `
+
+  const aggByEventId = new Map(aggRows.map((r) => [r.event_id, r]))
 
   const deptStatsMap = new Map<
     string,
@@ -1066,16 +1111,15 @@ export async function getEventReportsSummary(
   let syncedRecords = 0
 
   const eventRows = events.map((evt) => {
-    const activeParts = evt.participation.filter((p) => p.registrationStatus !== 'CANCELLED')
-    const attendedCount = activeParts.filter(
-      (p) => p.attendanceStatus === 'PRESENT' || p.registrationStatus === 'CONFIRMED' || p.registrationStatus === 'ATTENDED',
-    ).length
-    const absentCount = activeParts.filter((p) => p.attendanceStatus === 'ABSENT').length
-    const winnersCount = activeParts.filter((p) => p.role === 'WINNER').length
-    const certsCount = activeParts.filter((p) => Boolean(p.certificateRef)).length
-    const syncedCount = activeParts.filter((p) => Boolean(p.syncedAchievementId || p.syncedContributionId)).length
+    const agg = aggByEventId.get(evt.id)
+    const activeCount = agg?.active_count ?? 0
+    const attendedCount = agg?.attended_count ?? 0
+    const absentCount = agg?.absent_count ?? 0
+    const winnersCount = agg?.winners_count ?? 0
+    const certsCount = agg?.certs_count ?? 0
+    const syncedCount = agg?.synced_count ?? 0
 
-    totalRegistrations += activeParts.length
+    totalRegistrations += activeCount
     totalConfirmedOrAttended += attendedCount
     totalWinners += winnersCount
     certificatesIssued += certsCount
@@ -1093,7 +1137,7 @@ export async function getEventReportsSummary(
     }
     deptEntry.events += 1
     if (evt.status === 'COMPLETED') deptEntry.completed += 1
-    deptEntry.registrations += activeParts.length
+    deptEntry.registrations += activeCount
     deptEntry.attended += attendedCount
     deptEntry.winners += winnersCount
     deptStatsMap.set(evt.departmentId, deptEntry)
@@ -1101,7 +1145,7 @@ export async function getEventReportsSummary(
     const catKey = evt.categoryCode ?? evt.type
     const catEntry = categoryMap.get(catKey) ?? { category: catKey, events: 0, participants: 0 }
     catEntry.events += 1
-    catEntry.participants += activeParts.length
+    catEntry.participants += activeCount
     categoryMap.set(catKey, catEntry)
 
     return {
@@ -1116,7 +1160,7 @@ export async function getEventReportsSummary(
       status: evt.status,
       startsAt: evt.startsAt,
       endsAt: evt.endsAt,
-      registeredCount: activeParts.length,
+      registeredCount: activeCount,
       attendedCount,
       absentCount,
       winnersCount,

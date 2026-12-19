@@ -1,4 +1,5 @@
 import 'server-only'
+import { cache } from 'react'
 import { z } from 'zod'
 import {
   ACADEMIC_YEAR_FORMAT_MESSAGE,
@@ -25,6 +26,14 @@ export function assertDepartmentAccess(
   }
 }
 
+const getCachedCoordinatorDepartmentIds = cache(async (institutionId: string, userId: string) => {
+  const depts = await prisma.department.findMany({
+    where: { institutionId, coordinatorUserId: userId },
+    select: { id: true },
+  })
+  return depts.map((d) => d.id)
+})
+
 export async function resolveDepartmentScope(principal: AuthenticatedPrincipal): Promise<string[] | null> {
   if (
     principal.permissions.includes('user:manage') ||
@@ -32,11 +41,7 @@ export async function resolveDepartmentScope(principal: AuthenticatedPrincipal):
   ) {
     return null
   }
-  const depts = await prisma.department.findMany({
-    where: { institutionId: principal.institutionId, coordinatorUserId: principal.userId },
-    select: { id: true },
-  })
-  return depts.map((d) => d.id)
+  return getCachedCoordinatorDepartmentIds(principal.institutionId, principal.userId)
 }
 
 function checkAdminViewPermission(principal: AuthenticatedPrincipal) {
