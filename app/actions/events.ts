@@ -233,18 +233,27 @@ export async function bulkImportParticipantsAction(
   try {
     const eventId = String(formData.get('eventId') ?? '')
     const userIds = formData.getAll('userIds').map(String).filter(Boolean)
-    const institutionId = await runAuthorized('event:enter_results', async (principal) => {
-      await bulkImportEventParticipants(principal, {
+    const { institutionId, summary } = await runAuthorized('event:enter_results', async (principal) => ({
+      institutionId: principal.institutionId,
+      summary: await bulkImportEventParticipants(principal, {
         eventId,
         userIds,
         role: emptyToNull(formData.get('role')) ?? 'PARTICIPANT',
         registrationStatus: emptyToNull(formData.get('registrationStatus')) ?? 'REGISTERED',
         teamName: emptyToNull(formData.get('teamName')),
-      })
-      return principal.institutionId
-    })
+      }),
+    }))
     revalidateEventRoutes(institutionId)
-    return { status: 'success', message: `Imported ${userIds.length} participant(s).` }
+    const parts = [`${summary.created} created`, `${summary.updated} updated`]
+    if (summary.alreadyRegistered > 0) parts.push(`${summary.alreadyRegistered} already registered`)
+    if (summary.alreadyConfirmed > 0) parts.push(`${summary.alreadyConfirmed} already confirmed`)
+    if (summary.cancelledSkipped > 0) parts.push(`${summary.cancelledSkipped} cancelled skipped`)
+    if (summary.absentSkipped > 0) parts.push(`${summary.absentSkipped} absent skipped`)
+    if (summary.otherRejected > 0) parts.push(`${summary.otherRejected} rejected`)
+    return {
+      status: 'success',
+      message: `Bulk import (${summary.selected} selected): ${parts.join(', ')}.`,
+    }
   } catch (error) {
     return { status: 'error', message: sanitizeActionError(error, 'Could not import participants.') }
   }

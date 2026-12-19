@@ -69,7 +69,7 @@ export interface EventCategoryOption {
   isActive: boolean
 }
 
-function CancelRegButton({ eventId }: { eventId: string }) {
+function CancelRegButton({ eventId, eventTitle }: { eventId: string; eventTitle: string }) {
   const [state, action, pending] = useActionState(cancelEventRegistrationAction, initialState)
   return (
     <form action={action} className="inline">
@@ -77,6 +77,7 @@ function CancelRegButton({ eventId }: { eventId: string }) {
       <button
         type="submit"
         disabled={pending}
+        aria-label={`Cancel registration for ${eventTitle}`}
         className="rounded-xl border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
       >
         {pending ? 'Cancelling…' : 'Cancel'}
@@ -298,8 +299,9 @@ export function EventsCatalog({
             const isSynced = Boolean(reg?.syncedAchievementId || reg?.syncedContributionId)
 
             return (
-              <div
+              <article
                 key={evt.id}
+                data-event-id={evt.id}
                 className="flex flex-col justify-between rounded-2xl border border-border bg-card p-5 transition hover:border-primary/40 hover:shadow-sm"
               >
                 <div>
@@ -416,7 +418,7 @@ export function EventsCatalog({
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {!isConfirmed && evt.status === 'PUBLISHED' && <CancelRegButton eventId={evt.id} />}
+                        {!isConfirmed && evt.status === 'PUBLISHED' && <CancelRegButton eventId={evt.id} eventTitle={evt.title} />}
                         {isConfirmed && (reg.certificateRef || reg.certificateUrl) && (
                           <button
                             type="button"
@@ -443,7 +445,7 @@ export function EventsCatalog({
                     </div>
                   )}
                 </div>
-              </div>
+              </article>
             )
           })}
         </div>

@@ -676,7 +676,21 @@ const bulkImportSchema = z.object({
   teamName: z.string().trim().max(120).nullable().optional(),
 })
 
-export async function bulkImportEventParticipants(principal: AuthenticatedPrincipal, raw: unknown) {
+export interface BulkImportParticipantsResult {
+  selected: number
+  created: number
+  updated: number
+  alreadyRegistered: number
+  alreadyConfirmed: number
+  cancelledSkipped: number
+  absentSkipped: number
+  otherRejected: number
+}
+
+export async function bulkImportEventParticipants(
+  principal: AuthenticatedPrincipal,
+  raw: unknown,
+): Promise<BulkImportParticipantsResult> {
   requirePermission(principal, 'event:enter_results')
   const { institutionId } = principal
   const data = bulkImportSchema.parse(raw)
@@ -688,6 +702,17 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
   assertDepartmentAccess(allowedDepts, event.departmentId)
 
   const uniqueIds = [...new Set(data.userIds)]
+  const counts: BulkImportParticipantsResult = {
+    selected: data.userIds.length,
+    created: 0,
+    updated: 0,
+    alreadyRegistered: 0,
+    alreadyConfirmed: 0,
+    cancelledSkipped: 0,
+    absentSkipped: 0,
+    otherRejected: 0,
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${data.eventId} FOR UPDATE`
     const lockedEvent = await tx.event.findUnique({
@@ -734,10 +759,6 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
       select: { userId: true },
     })
     const activeUserSet = new Set(existingParts.map((p) => p.userId))
-    const newSpotsNeeded = uniqueIds.filter((uid) => !activeUserSet.has(uid)).length
-    if (lockedEvent.capacity !== null && activeUserSet.size + newSpotsNeeded > lockedEvent.capacity) {
-      throw new Error('Bulk import exceeds event capacity.')
-    }
 
     const existingForImport = await tx.eventParticipation.findMany({
       where: { institutionId, eventId: data.eventId, userId: { in: uniqueIds } },
@@ -748,6 +769,7 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
         registrationStatus: true,
         attendanceStatus: true,
         position: true,
+        teamName: true,
         certificateRef: true,
         certificateUrl: true,
         confirmedAt: true,
@@ -757,6 +779,15 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
       },
     })
     const existingByUser = new Map(existingForImport.map((p) => [p.userId, p]))
+
+    // Part 4: Capacity check is based strictly on actual NEW active registrations after skip decisions
+    const actualNewCount = uniqueIds.filter((uid) => !existingByUser.has(uid)).length
+    if (lockedEvent.capacity !== null && activeUserSet.size + actualNewCount > lockedEvent.capacity) {
+      throw new Error(
+        `Bulk import exceeds event capacity (${activeUserSet.size} active + ${actualNewCount} new > ${lockedEvent.capacity} capacity).`,
+      )
+    }
+
     const toSyncIds: string[] = []
 
     for (const uid of uniqueIds) {
@@ -776,17 +807,24 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
               : {}),
           },
         })
+        counts.created += 1
         if (data.registrationStatus === 'CONFIRMED') toSyncIds.push(uid)
         continue
       }
 
       // A02: Never reactivate CANCELLED or ABSENT rows silently, and never downgrade CONFIRMED/ATTENDED or WINNER rows via bulk import
-      if (existingPart.registrationStatus === 'CANCELLED' || existingPart.registrationStatus === 'ABSENT') {
+      if (existingPart.registrationStatus === 'CANCELLED') {
+        counts.cancelledSkipped += 1
+        continue
+      }
+      if (existingPart.registrationStatus === 'ABSENT') {
+        counts.absentSkipped += 1
         continue
       }
       const alreadyConfirmed =
         existingPart.registrationStatus === 'CONFIRMED' || existingPart.registrationStatus === 'ATTENDED'
       if (alreadyConfirmed && data.registrationStatus === 'REGISTERED') {
+        counts.alreadyConfirmed += 1
         continue
       }
 
@@ -794,6 +832,10 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
         existingPart.role === 'WINNER' && data.role !== 'WINNER' ? existingPart.role : data.role
 
       if (data.registrationStatus === 'CONFIRMED') {
+        if (alreadyConfirmed && existingPart.role === preservedRole && !data.teamName) {
+          counts.alreadyConfirmed += 1
+          continue
+        }
         const transition = resolveAttendanceTransition({
           existing: existingPart,
           attendanceStatus: 'PRESENT',
@@ -811,8 +853,14 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
             ...(data.teamName ? { teamName: data.teamName } : {}),
           },
         })
+        counts.updated += 1
         if (transition.shouldSync) toSyncIds.push(uid)
       } else {
+        const nextTeamName = data.teamName ?? existingPart.teamName
+        if (existingPart.role === preservedRole && nextTeamName === existingPart.teamName) {
+          counts.alreadyRegistered += 1
+          continue
+        }
         await tx.eventParticipation.update({
           where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId: uid } },
           data: {
@@ -820,6 +868,7 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
             ...(data.teamName ? { teamName: data.teamName } : {}),
           },
         })
+        counts.updated += 1
       }
     }
 
@@ -827,6 +876,8 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
       await syncEventParticipationsInTx(tx, principal, lockedEvent, toSyncIds)
     }
   })
+
+  return counts
 }
 
 const attendanceUpdateSchema = z.object({

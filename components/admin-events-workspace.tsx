@@ -743,7 +743,7 @@ export function AdminEventsWorkspace({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-28 md:pb-6">
       {/* Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -928,9 +928,9 @@ export function AdminEventsWorkspace({
       {/* TAB 3: Attendance, Bulk Import, Results & Profile Sync */}
       {activeTab === 'manage' && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <label htmlFor="manage-evt-select" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-1 sm:flex-row sm:items-center sm:gap-3">
+              <label htmlFor="manage-evt-select" className="shrink-0 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Active Event:
               </label>
               <select
@@ -938,7 +938,7 @@ export function AdminEventsWorkspace({
                 disabled={attSaving}
                 value={selectedEvent?.id ?? ''}
                 onChange={(e) => handleSelectEvent(e.target.value)}
-                className="rounded-xl border border-input bg-background px-3 py-2 text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                className="min-h-[40px] w-full min-w-0 max-w-full rounded-xl border border-input bg-background px-3 py-2 text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[420px]"
               >
                 {events.map((e) => (
                   <option key={e.id} value={e.id}>
@@ -948,12 +948,12 @@ export function AdminEventsWorkspace({
               </select>
             </div>
             {selectedEvent && (
-              <form action={syncAction} className="flex items-center gap-3">
+              <form action={syncAction} className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
                 <input type="hidden" name="eventId" value={selectedEvent.id} />
                 <button
                   type="submit"
                   disabled={syncPending}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60 sm:w-auto"
                 >
                   <RefreshCw size={13} />
                   {syncPending ? 'Syncing…' : 'Sync Confirmed Records to Profiles'}
@@ -1042,7 +1042,88 @@ export function AdminEventsWorkspace({
                           : 'No participants match the current search or filter.'}
                       </p>
                     ) : (
-                      <div className="overflow-x-auto">
+                      <>
+                        {/* Part 6: Mobile participant cards (no horizontal scrolling needed on phones) */}
+                        <div className="space-y-3 md:hidden">
+                          {pagedParticipants.map((p) => {
+                            const isCancelled = p.registrationStatus === 'CANCELLED'
+                            const institutionalId = p.user.student?.enrollmentNumber ?? p.user.faculty?.employeeId ?? null
+                            const deptCode = p.user.student?.department?.code ?? p.user.faculty?.department?.code ?? null
+                            const draft = attendanceDraft[p.userId] ?? {
+                              attendanceStatus: p.attendanceStatus === 'ATTENDED' ? 'PRESENT' : (p.attendanceStatus ?? 'PENDING'),
+                              confirmParticipation: p.registrationStatus === 'CONFIRMED',
+                            }
+                            return (
+                              <div
+                                key={`m-${p.id}`}
+                                className={`rounded-xl border border-border bg-background p-3.5 ${isCancelled ? 'opacity-60' : ''}`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="truncate text-sm font-semibold text-foreground">
+                                      {p.user.firstName} {p.user.lastName}
+                                    </p>
+                                    <p className="truncate text-xs text-muted-foreground">{p.user.email}</p>
+                                    {(institutionalId || deptCode) && (
+                                      <p className="mt-0.5 text-[11px] font-medium text-muted-foreground">
+                                        {institutionalId ?? ''}{deptCode ? ` (${deptCode})` : ''}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold">
+                                    {isCancelled ? 'CANCELLED' : p.registrationStatus}
+                                  </span>
+                                </div>
+
+                                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                  <span>{p.role}{p.position ? ` (${p.position})` : ''}</span>
+                                  {p.teamName && <span>&middot; Team: {p.teamName}</span>}
+                                  <span className="font-mono">
+                                    &middot; {p.certificateRef ?? (p.syncedAchievementId || p.syncedContributionId ? 'Synced' : 'No cert')}
+                                  </span>
+                                </div>
+
+                                <div className="mt-3 grid grid-cols-1 gap-2">
+                                  <select
+                                    disabled={isCancelled || attSaving}
+                                    value={draft.attendanceStatus}
+                                    aria-label={`Mobile attendance for ${p.user.firstName} ${p.user.lastName}`}
+                                    onChange={(e) =>
+                                      setAttendanceDraft((prev) => ({
+                                        ...prev,
+                                        [p.userId]: { ...draft, attendanceStatus: e.target.value },
+                                      }))
+                                    }
+                                    className="min-h-[40px] w-full rounded-lg border border-input bg-card px-3 py-2 text-xs disabled:cursor-not-allowed"
+                                  >
+                                    <option value="PENDING">Attendance: Pending</option>
+                                    <option value="PRESENT">Attendance: Present</option>
+                                    <option value="ABSENT">Attendance: Absent</option>
+                                  </select>
+                                  <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium">
+                                    <input
+                                      type="checkbox"
+                                      disabled={isCancelled || attSaving}
+                                      checked={draft.confirmParticipation}
+                                      aria-label={`Mobile confirm participation for ${p.user.firstName} ${p.user.lastName}`}
+                                      onChange={(e) =>
+                                        setAttendanceDraft((prev) => ({
+                                          ...prev,
+                                          [p.userId]: { ...draft, confirmParticipation: e.target.checked },
+                                        }))
+                                      }
+                                      className="size-4"
+                                    />
+                                    <span>Confirm &amp; Sync to Profile</span>
+                                  </label>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+
+                        {/* Desktop table preserved */}
+                        <div className="hidden overflow-x-auto md:block">
                         <table className="w-full text-left text-xs">
                           <thead>
                             <tr className="border-b border-border font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1122,7 +1203,8 @@ export function AdminEventsWorkspace({
                             })}
                           </tbody>
                         </table>
-                      </div>
+                        </div>
+                      </>
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-3">

@@ -183,12 +183,22 @@ test('Phase 3E A01/A02/A03/A05 PG17: Cert clearing, bulk import safety & sync co
     assert.equal(facContrib.verificationStatus, 'VERIFIED')
     assert.equal(facContrib.documentUrl, null, 'Obsolete faculty certificateUrl must not reappear')
 
-    // A02: Re-importing CANCELLED, ABSENT, and CONFIRMED (as REGISTERED) must NOT reactivate or downgrade
-    await bulkImportEventParticipants(principal, {
+    // A02 + Part 4: Re-importing CANCELLED, ABSENT, and CONFIRMED (as REGISTERED) returns exact skip counts
+    const importSummary = await bulkImportEventParticipants(principal, {
       eventId: evt.id,
       userIds: [sCancel.id, sAbsent.id, sCert.id],
       role: 'PARTICIPANT',
       registrationStatus: 'REGISTERED',
+    })
+    assert.deepEqual(importSummary, {
+      selected: 3,
+      created: 0,
+      updated: 0,
+      alreadyRegistered: 0,
+      alreadyConfirmed: 1,
+      cancelledSkipped: 1,
+      absentSkipped: 1,
+      otherRejected: 0,
     })
     const [afterCancel, afterAbsent, afterCert] = await Promise.all([
       adminPrisma.eventParticipation.findUnique({ where: { institutionId_id: { institutionId: adminUser.institutionId, id: pCancel.id } } }),
@@ -199,8 +209,8 @@ test('Phase 3E A01/A02/A03/A05 PG17: Cert clearing, bulk import safety & sync co
     assert.equal(afterAbsent?.registrationStatus, 'ABSENT', 'Bulk import must not silently reactivate ABSENT')
     assert.equal(afterCert?.registrationStatus, 'CONFIRMED', 'Bulk import must not downgrade CONFIRMED -> REGISTERED')
 
-    // A03: Concurrent sync vs attendance ABSENT correction + repeated sync must produce zero duplicates
-    await Promise.allSettled([
+    // A03 + Part 5: Concurrent sync vs attendance ABSENT correction — assert EVERY outcome & final DB state
+    const raceResults = await Promise.allSettled([
       confirmAndSyncEventParticipations(principal, evt.id, [sRace.id]),
       confirmAndSyncEventParticipations(principal, evt.id, [sRace.id]),
       updateEventAttendance(principal, {
@@ -208,14 +218,30 @@ test('Phase 3E A01/A02/A03/A05 PG17: Cert clearing, bulk import safety & sync co
         entries: [{ userId: sRace.id, attendanceStatus: 'ABSENT', confirmParticipation: false }],
       }),
     ])
-    const dupCount = await adminPrisma.achievement.count({
-      where: {
-        institutionId: adminUser.institutionId,
-        studentProfileId: sRace.student!.id,
-        sourceEventId: evt.id,
-      },
-    })
-    assert.ok(dupCount <= 1, 'Concurrent sync/attendance must never create duplicate achievements')
+    for (const r of raceResults) {
+      assert.equal(r.status, 'fulfilled', `Unexpected concurrent rejection: ${r.status === 'rejected' ? r.reason : ''}`)
+    }
+    const [racePart, raceAch, raceAudits] = await Promise.all([
+      adminPrisma.eventParticipation.findUnique({
+        where: { institutionId_id: { institutionId: adminUser.institutionId, id: pRace.id } },
+      }),
+      adminPrisma.achievement.findMany({
+        where: { institutionId: adminUser.institutionId, studentProfileId: sRace.student!.id, sourceEventId: evt.id },
+      }),
+      adminPrisma.verificationAuditLog.count({
+        where: { institutionId: adminUser.institutionId, itemType: 'EVENT_PARTICIPATION', itemId: pRace.id },
+      }),
+    ])
+    assert.ok(racePart)
+    assert.equal(racePart.registrationStatus, 'ABSENT')
+    assert.equal(racePart.attendanceStatus, 'ABSENT')
+    assert.equal(racePart.confirmedAt, null)
+    assert.equal(racePart.certificateRef, null)
+    assert.ok(raceAch.length <= 1, 'Concurrent sync/attendance must never create duplicate achievements')
+    if (raceAch.length === 1) {
+      assert.equal(raceAch[0].verificationStatus, 'REJECTED', 'Synced achievement must be withdrawn after ABSENT')
+    }
+    assert.ok(raceAudits >= 1, 'Attendance correction must record VerificationAuditLog')
   } finally {
     // A05: Strictly scoped audit-log cleanup — NEVER delete unrelated institution audit logs
     if (partIds.length > 0) {
