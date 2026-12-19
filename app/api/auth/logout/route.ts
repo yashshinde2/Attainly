@@ -19,17 +19,42 @@ export async function POST(req: NextRequest) {
     )
   }
 
+  let expectedSessionId: string | null = null
+  try {
+    const contentType = req.headers.get('content-type') ?? ''
+    if (contentType.includes('application/json')) {
+      const body = (await req.json().catch(() => null)) as { expectedSessionId?: unknown } | null
+      if (body && typeof body.expectedSessionId === 'string' && body.expectedSessionId.trim().length > 0) {
+        expectedSessionId = body.expectedSessionId.trim()
+      }
+    }
+  } catch {
+    expectedSessionId = null
+  }
+
   let token: Awaited<ReturnType<typeof getToken>> = null
   try {
     token = await getToken({ req, secret })
   } catch {
-    // Malformed/unreadable token cannot be matched to an active registry row; clear cookies safely
     const res = NextResponse.json(
       { ok: true, revoked: true, alreadySignedOut: true },
       { status: 200, headers: NO_STORE_HEADERS },
     )
     clearSessionAuthCookiesOnResponse(res)
     return res
+  }
+
+  // H01: Cross-account logout isolation — never revoke or clear cookies for a newer login session
+  if (
+    expectedSessionId &&
+    typeof token?.sessionId === 'string' &&
+    token.sessionId.length > 0 &&
+    token.sessionId !== expectedSessionId
+  ) {
+    return NextResponse.json(
+      { ok: true, revoked: false, staleSession: true },
+      { status: 200, headers: NO_STORE_HEADERS },
+    )
   }
 
   if (

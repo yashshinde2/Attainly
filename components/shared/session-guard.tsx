@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Lock, LogOut, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Lock, LogOut, RefreshCw, WifiOff } from 'lucide-react'
 import { clearAllAttainlyDrafts } from '@/components/shared/smart-evidence-uploader'
 import {
   AUTH_CHANNEL_NAME,
@@ -24,6 +24,9 @@ import {
   SESSION_INACTIVITY_WARNING_MS,
 } from '@/lib/session-policy'
 
+const MAX_INIT_FAILURES = 3
+const BROADCAST_THROTTLE_MS = 10_000
+
 interface SessionActivitySnapshot {
   authenticated: boolean
   sessionId?: string
@@ -33,19 +36,41 @@ interface SessionActivitySnapshot {
   serverNow?: number
 }
 
+function setBackgroundInert(inert: boolean) {
+  if (typeof document === 'undefined') return
+  const targets = document.querySelectorAll('header, main, nav, footer')
+  for (const el of targets) {
+    if (el.closest('[data-attainly-session-overlay]')) continue
+    if (inert) {
+      el.setAttribute('inert', '')
+      el.setAttribute('aria-hidden', 'true')
+    } else {
+      el.removeAttribute('inert')
+      el.removeAttribute('aria-hidden')
+    }
+  }
+}
+
 export function SessionGuard() {
   const sessionIdRef = useRef<string | null>(null)
-  const lastActivityAtRef = useRef<number>(Date.now())
+  // H03: Strictly separate server-confirmed activity from provisional browser input
+  const serverConfirmedActivityRef = useRef<number>(Date.now())
+  const lastProvisionalInputRef = useRef<number>(0)
+  const lastBroadcastRef = useRef<number>(0)
   const expiresAtRef = useRef<number>(Date.now() + 60 * 60 * 1000)
-  const clockOffsetRef = useRef<number>(0) // serverNow - clientNow
+  const clockOffsetRef = useRef<number>(0)
   const lastLocalHbRef = useRef<number>(0)
   const initializedRef = useRef<boolean>(false)
+  const initFailuresRef = useRef<number>(0)
 
   const [logoutState, setLogoutState] = useState<SharedLogoutSnapshot>(() => getSharedLogoutSnapshot())
+  const [initLocked, setInitLocked] = useState(false)
   const [secondsRemaining, setSecondsRemaining] = useState<number | null>(null)
   const [heartbeatPending, setHeartbeatPending] = useState(false)
   const [heartbeatError, setHeartbeatError] = useState('')
   const staySignedInRef = useRef<HTMLButtonElement | null>(null)
+  const retryLogoutRef = useRef<HTMLButtonElement | null>(null)
+  const retryInitRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     setLogoutState(getSharedLogoutSnapshot())
@@ -54,17 +79,28 @@ export function SessionGuard() {
     })
   }, [])
 
+  // H05: Make background content inert & move focus when locked/concealed
+  useEffect(() => {
+    const locked = logoutState.concealed || initLocked
+    setBackgroundInert(locked)
+    if (logoutState.concealed && logoutState.status === 'error') {
+      retryLogoutRef.current?.focus()
+    } else if (initLocked) {
+      retryInitRef.current?.focus()
+    }
+    return () => {
+      if (!locked) setBackgroundInert(false)
+    }
+  }, [initLocked, logoutState.concealed, logoutState.status])
+
   const serverNow = useCallback(() => Date.now() + clockOffsetRef.current, [])
 
-  const triggerLogout = useCallback(
-    async (reason: 'manual' | 'idle' | 'expired') => {
-      await performCentralizedLogout({
-        reason,
-        sessionId: sessionIdRef.current,
-      })
-    },
-    [],
-  )
+  const triggerLogout = useCallback(async (reason: 'manual' | 'idle' | 'expired') => {
+    await performCentralizedLogout({
+      reason,
+      sessionId: sessionIdRef.current,
+    })
+  }, [])
 
   const syncFromServer = useCallback(async (): Promise<SessionActivitySnapshot | null> => {
     const epochAtStart = getLogoutEpoch()
@@ -82,7 +118,13 @@ export function SessionGuard() {
         window.location.replace('/login?reason=expired')
         return null
       }
-      if (!res.ok) return null
+      if (!res.ok) {
+        if (!initializedRef.current) {
+          initFailuresRef.current += 1
+          if (initFailuresRef.current >= MAX_INIT_FAILURES) setInitLocked(true)
+        }
+        return null
+      }
       const data = (await res.json()) as SessionActivitySnapshot
       if (epochAtStart !== getLogoutEpoch() || isLogoutInProgress()) return null
       if (
@@ -96,17 +138,21 @@ export function SessionGuard() {
         }
         sessionIdRef.current = data.sessionId
         setActiveSessionId(data.sessionId)
-        if (!initializedRef.current) {
-          lastActivityAtRef.current = data.lastActivityAt
-          initializedRef.current = true
-        } else {
-          lastActivityAtRef.current = Math.max(lastActivityAtRef.current, data.lastActivityAt)
-        }
+        serverConfirmedActivityRef.current = initializedRef.current
+          ? Math.max(serverConfirmedActivityRef.current, data.lastActivityAt)
+          : data.lastActivityAt
         expiresAtRef.current = data.expiresAt
+        initializedRef.current = true
+        initFailuresRef.current = 0
+        setInitLocked(false)
         return data
       }
     } catch {
-      // Transient offline state; will re-verify on visibility/online/expiry
+      // H02: Bound initialization failures so protected content cannot remain visible indefinitely offline
+      if (!initializedRef.current) {
+        initFailuresRef.current += 1
+        if (initFailuresRef.current >= MAX_INIT_FAILURES) setInitLocked(true)
+      }
     }
     return null
   }, [])
@@ -148,21 +194,25 @@ export function SessionGuard() {
           if (typeof data.serverNow === 'number') {
             clockOffsetRef.current = data.serverNow - Date.now()
           }
-          lastActivityAtRef.current = data.lastActivityAt
+          serverConfirmedActivityRef.current = data.lastActivityAt
           if (typeof data.expiresAt === 'number') {
             expiresAtRef.current = data.expiresAt
           }
           if (data.sessionId) {
             sessionIdRef.current = data.sessionId
             setActiveSessionId(data.sessionId)
-            broadcastOpaqueAuthSync({
-              type: 'ACTIVITY',
-              sessionId: data.sessionId,
-              lastActivityAt: data.lastActivityAt,
-              ts: Date.now(),
-            })
+            const nowMs = Date.now()
+            if (fromWarningButton || nowMs - lastBroadcastRef.current >= BROADCAST_THROTTLE_MS) {
+              lastBroadcastRef.current = nowMs
+              broadcastOpaqueAuthSync({
+                type: 'HEARTBEAT_ACK',
+                sessionId: data.sessionId,
+                lastActivityAt: data.lastActivityAt,
+                ts: nowMs,
+              })
+            }
             try {
-              localStorage.setItem(AUTH_HB_STORAGE_KEY, String(Date.now()))
+              localStorage.setItem(AUTH_HB_STORAGE_KEY, String(nowMs))
             } catch {
               // Ignore
             }
@@ -193,7 +243,6 @@ export function SessionGuard() {
           lastActivityAt?: number
         }
         if (parsed.type === 'LOGOUT') {
-          // Only lock/redirect if this tab belongs to the same login session or session is unspecified
           if (!parsed.sessionId || !sessionIdRef.current || parsed.sessionId === sessionIdRef.current) {
             lockViewForExternalLogout()
             clearAllAttainlyDrafts()
@@ -201,14 +250,14 @@ export function SessionGuard() {
             window.location.replace('/login?reason=expired')
           }
         } else if (
-          parsed.type === 'ACTIVITY' &&
+          parsed.type === 'HEARTBEAT_ACK' &&
           parsed.sessionId &&
           sessionIdRef.current &&
           parsed.sessionId === sessionIdRef.current &&
           typeof parsed.lastActivityAt === 'number'
         ) {
-          if (parsed.lastActivityAt > lastActivityAtRef.current) {
-            lastActivityAtRef.current = parsed.lastActivityAt
+          if (parsed.lastActivityAt > serverConfirmedActivityRef.current) {
+            serverConfirmedActivityRef.current = parsed.lastActivityAt
             setSecondsRemaining(null)
           }
         } else if (parsed.type === 'LOGIN') {
@@ -234,16 +283,12 @@ export function SessionGuard() {
     }
 
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        void syncFromServer()
-      }
+      if (event.persisted) void syncFromServer()
     }
     window.addEventListener('pageshow', onPageShow)
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void syncFromServer()
-      }
+      if (document.visibilityState === 'visible') void syncFromServer()
     }
     document.addEventListener('visibilitychange', onVisibility)
 
@@ -255,19 +300,11 @@ export function SessionGuard() {
     const onActivity = () => {
       if (isLogoutInProgress() || !initializedRef.current) return
       const now = serverNow()
-      const idleMs = now - lastActivityAtRef.current
-      if (idleMs >= SESSION_INACTIVITY_LIMIT_MS - SESSION_INACTIVITY_WARNING_MS) {
+      const confirmedIdleMs = now - serverConfirmedActivityRef.current
+      if (confirmedIdleMs >= SESSION_INACTIVITY_LIMIT_MS - SESSION_INACTIVITY_WARNING_MS) {
         return
       }
-      lastActivityAtRef.current = now
-      if (sessionIdRef.current) {
-        broadcastOpaqueAuthSync({
-          type: 'ACTIVITY',
-          sessionId: sessionIdRef.current,
-          lastActivityAt: now,
-          ts: Date.now(),
-        })
-      }
+      lastProvisionalInputRef.current = now
 
       const clientNow = Date.now()
       let sharedHbTs = lastLocalHbRef.current
@@ -297,8 +334,7 @@ export function SessionGuard() {
     const intervalId = window.setInterval(() => {
       if (isLogoutInProgress()) return
       if (!initializedRef.current) {
-        // Retry initialization periodically if network failed at mount
-        if (!checkingExpiry) {
+        if (!checkingExpiry && initFailuresRef.current < MAX_INIT_FAILURES) {
           checkingExpiry = true
           void syncFromServer().finally(() => {
             checkingExpiry = false
@@ -311,21 +347,20 @@ export function SessionGuard() {
         void triggerLogout('expired')
         return
       }
-      const idleMs = now - lastActivityAtRef.current
+      // H03: Warning & expiration strictly use server-confirmed activity
+      const idleMs = now - serverConfirmedActivityRef.current
       if (idleMs >= SESSION_INACTIVITY_LIMIT_MS) {
         if (!checkingExpiry) {
           checkingExpiry = true
           void syncFromServer().then((fresh) => {
             checkingExpiry = false
             if (!fresh) {
-              // Offline or unreachable at expiry: fail closed and lock/logout
-              if (serverNow() - lastActivityAtRef.current >= SESSION_INACTIVITY_LIMIT_MS) {
+              if (serverNow() - serverConfirmedActivityRef.current >= SESSION_INACTIVITY_LIMIT_MS) {
                 void triggerLogout('idle')
               }
               return
             }
-            const refreshedIdle = serverNow() - lastActivityAtRef.current
-            if (refreshedIdle >= SESSION_INACTIVITY_LIMIT_MS) {
+            if (serverNow() - serverConfirmedActivityRef.current >= SESSION_INACTIVITY_LIMIT_MS) {
               void triggerLogout('idle')
             } else {
               setSecondsRemaining(null)
@@ -364,6 +399,7 @@ export function SessionGuard() {
   if (logoutState.concealed) {
     return (
       <div
+        data-attainly-session-overlay="true"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="session-locked-title"
@@ -381,9 +417,10 @@ export function SessionGuard() {
           </p>
           {logoutState.status === 'error' && (
             <button
+              ref={retryLogoutRef}
               type="button"
               onClick={() => void triggerLogout(logoutState.reason)}
-              className="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+              className="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <RefreshCw size={15} aria-hidden="true" /> Retry sign out
             </button>
@@ -393,10 +430,53 @@ export function SessionGuard() {
     )
   }
 
+  if (initLocked) {
+    return (
+      <div
+        data-attainly-session-overlay="true"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="session-init-title"
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-background p-6"
+      >
+        <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-xl">
+          <WifiOff className="mx-auto h-8 w-8 text-amber-500" aria-hidden="true" />
+          <h2 id="session-init-title" className="mt-3 text-base font-semibold text-foreground">
+            Unable to verify session
+          </h2>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            Protected content is paused until your session can be confirmed with the server.
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button
+              ref={retryInitRef}
+              type="button"
+              onClick={() => {
+                initFailuresRef.current = 0
+                void syncFromServer()
+              }}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <RefreshCw size={15} aria-hidden="true" /> Retry verification
+            </button>
+            <button
+              type="button"
+              onClick={() => void triggerLogout('manual')}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
+            >
+              <LogOut size={15} aria-hidden="true" /> Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (secondsRemaining === null) return null
 
   return (
     <div
+      data-attainly-session-overlay="true"
       role="alertdialog"
       aria-modal="false"
       aria-labelledby="session-timeout-title"

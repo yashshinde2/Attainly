@@ -455,6 +455,7 @@ export function AdminEventsWorkspace({
   const [loadedParticipantsMap, setLoadedParticipantsMap] = useState<
     Record<string, NonNullable<EventWithDetails['participation']>>
   >({})
+  const [participantsError, setParticipantsError] = useState<string>('')
   const participantSeqRef = useRef(0)
 
   const selectedEvent = useMemo(() => {
@@ -468,15 +469,24 @@ export function AdminEventsWorkspace({
 
   const refreshParticipants = (eventId: string) => {
     const seq = ++participantSeqRef.current
-    void loadEventParticipantsAction(eventId).then((res) => {
-      if (seq !== participantSeqRef.current) return
-      if (res.status === 'success') {
-        setLoadedParticipantsMap((prev) => ({
-          ...prev,
-          [eventId]: res.items as NonNullable<EventWithDetails['participation']>,
-        }))
-      }
-    })
+    setParticipantsError('')
+    void loadEventParticipantsAction(eventId)
+      .then((res) => {
+        if (seq !== participantSeqRef.current) return
+        if (res.status === 'success') {
+          setLoadedParticipantsMap((prev) => ({
+            ...prev,
+            [eventId]: res.items as NonNullable<EventWithDetails['participation']>,
+          }))
+        } else {
+          setParticipantsError(res.message || 'Could not refresh event participants.')
+        }
+      })
+      .catch(() => {
+        if (seq === participantSeqRef.current) {
+          setParticipantsError('Network error while loading event participants.')
+        }
+      })
   }
 
   useEffect(() => {
@@ -540,6 +550,8 @@ export function AdminEventsWorkspace({
       const ok = window.confirm('Switch active event? Unsaved result entries for the current event will be cleared.')
       if (!ok) return
     }
+    participantSeqRef.current += 1
+    setParticipantsError('')
     setSelectedEventId(nextEventId)
     setAttendanceDraft({})
     setResultRows([makeEmptyResultRow()])

@@ -46,7 +46,7 @@ export function getSharedLogoutSnapshot(): SharedLogoutSnapshot {
 }
 
 export function setActiveSessionId(sessionId: string | null): void {
-  if (snapshot.sessionId !== sessionId) {
+  if (snapshot.sessionId !== sessionId && !snapshot.concealed) {
     snapshot = { ...snapshot, sessionId }
   }
 }
@@ -72,7 +72,7 @@ export function broadcastOpaqueAuthSync(
   payload:
     | { type: 'LOGOUT'; sessionId: string | null; ts: number }
     | { type: 'LOGIN'; sessionId?: string | null; ts: number }
-    | { type: 'ACTIVITY'; sessionId: string; lastActivityAt: number; ts: number },
+    | { type: 'HEARTBEAT_ACK'; sessionId: string; lastActivityAt: number; ts: number },
 ): void {
   const serialized = JSON.stringify(payload)
   try {
@@ -131,17 +131,24 @@ export async function performCentralizedLogout(options?: {
     document.documentElement.dataset.attainlyLoggingOut = 'true'
   }
 
+  let isStaleSession = false
   try {
     const res = await fetch('/api/auth/logout', {
       method: 'POST',
       cache: 'no-store',
       credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sessionId ? { expectedSessionId: sessionId } : {}),
     })
     if (!res.ok && res.status !== 401) {
       const msg = 'Sign-out could not be confirmed by the server. Protected content remains locked — please retry.'
       emitSnapshot({ status: 'error', concealed: true, errorMessage: msg })
       options?.onError?.(msg)
       return false
+    }
+    if (res.ok) {
+      const data = (await res.json().catch(() => null)) as { staleSession?: boolean } | null
+      isStaleSession = Boolean(data?.staleSession)
     }
   } catch {
     const msg = 'Network error while signing out. Protected view remains locked — please retry.'
@@ -150,6 +157,12 @@ export async function performCentralizedLogout(options?: {
     return false
   } finally {
     inFlightLogout = false
+  }
+
+  // H01: Do NOT broadcast LOGOUT or clear newer account drafts/caches when this tab was stale
+  if (isStaleSession) {
+    window.location.replace('/login?reason=expired')
+    return true
   }
 
   clearAllAttainlyDrafts()
