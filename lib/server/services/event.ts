@@ -739,34 +739,92 @@ export async function bulkImportEventParticipants(principal: AuthenticatedPrinci
       throw new Error('Bulk import exceeds event capacity.')
     }
 
+    const existingForImport = await tx.eventParticipation.findMany({
+      where: { institutionId, eventId: data.eventId, userId: { in: uniqueIds } },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        registrationStatus: true,
+        attendanceStatus: true,
+        position: true,
+        certificateRef: true,
+        certificateUrl: true,
+        confirmedAt: true,
+        confirmedByUserId: true,
+        syncedAchievementId: true,
+        syncedContributionId: true,
+      },
+    })
+    const existingByUser = new Map(existingForImport.map((p) => [p.userId, p]))
+    const toSyncIds: string[] = []
+
     for (const uid of uniqueIds) {
-      await tx.eventParticipation.upsert({
-        where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId: uid } },
-        create: {
-          institutionId,
-          eventId: data.eventId,
-          userId: uid,
-          role: data.role,
-          registrationStatus: data.registrationStatus,
-          attendanceStatus: data.registrationStatus === 'CONFIRMED' ? 'PRESENT' : 'PENDING',
-          teamName: data.teamName ?? null,
-          ...(data.registrationStatus === 'CONFIRMED'
-            ? { confirmedAt: new Date(), confirmedByUserId: principal.userId }
-            : {}),
-        },
-        update: {
-          role: data.role,
-          registrationStatus: data.registrationStatus,
-          ...(data.registrationStatus === 'CONFIRMED'
-            ? { attendanceStatus: 'PRESENT', confirmedAt: new Date(), confirmedByUserId: principal.userId }
-            : {}),
-          ...(data.teamName ? { teamName: data.teamName } : {}),
-        },
-      })
+      const existingPart = existingByUser.get(uid)
+      if (!existingPart) {
+        await tx.eventParticipation.create({
+          data: {
+            institutionId,
+            eventId: data.eventId,
+            userId: uid,
+            role: data.role,
+            registrationStatus: data.registrationStatus,
+            attendanceStatus: data.registrationStatus === 'CONFIRMED' ? 'PRESENT' : 'PENDING',
+            teamName: data.teamName ?? null,
+            ...(data.registrationStatus === 'CONFIRMED'
+              ? { confirmedAt: new Date(), confirmedByUserId: principal.userId }
+              : {}),
+          },
+        })
+        if (data.registrationStatus === 'CONFIRMED') toSyncIds.push(uid)
+        continue
+      }
+
+      // A02: Never reactivate CANCELLED or ABSENT rows silently, and never downgrade CONFIRMED/ATTENDED or WINNER rows via bulk import
+      if (existingPart.registrationStatus === 'CANCELLED' || existingPart.registrationStatus === 'ABSENT') {
+        continue
+      }
+      const alreadyConfirmed =
+        existingPart.registrationStatus === 'CONFIRMED' || existingPart.registrationStatus === 'ATTENDED'
+      if (alreadyConfirmed && data.registrationStatus === 'REGISTERED') {
+        continue
+      }
+
+      const preservedRole =
+        existingPart.role === 'WINNER' && data.role !== 'WINNER' ? existingPart.role : data.role
+
+      if (data.registrationStatus === 'CONFIRMED') {
+        const transition = resolveAttendanceTransition({
+          existing: existingPart,
+          attendanceStatus: 'PRESENT',
+          confirmParticipation: true,
+          actorUserId: principal.userId,
+        })
+        await tx.eventParticipation.update({
+          where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId: uid } },
+          data: {
+            role: preservedRole,
+            registrationStatus: transition.registrationStatus,
+            attendanceStatus: transition.attendanceStatus,
+            confirmedAt: transition.confirmedAt,
+            confirmedByUserId: transition.confirmedByUserId,
+            ...(data.teamName ? { teamName: data.teamName } : {}),
+          },
+        })
+        if (transition.shouldSync) toSyncIds.push(uid)
+      } else {
+        await tx.eventParticipation.update({
+          where: { institutionId_eventId_userId: { institutionId, eventId: data.eventId, userId: uid } },
+          data: {
+            role: preservedRole,
+            ...(data.teamName ? { teamName: data.teamName } : {}),
+          },
+        })
+      }
     }
 
-    if (data.registrationStatus === 'CONFIRMED') {
-      await syncEventParticipationsInTx(tx, principal, lockedEvent, uniqueIds)
+    if (toSyncIds.length > 0) {
+      await syncEventParticipationsInTx(tx, principal, lockedEvent, toSyncIds)
     }
   })
 }
@@ -1100,7 +1158,8 @@ async function syncEventParticipationsInTx(
           result: part.position ?? (part.role === 'WINNER' ? 'Winner' : part.role === 'ORGANIZER' ? 'Organizer' : 'Participated'),
           organizer: organizerName,
           role: part.role,
-          ...(part.certificateUrl ? { documentUrls: [part.certificateUrl] } : {}),
+          // A01: Always align synced evidence with current certificateUrl so withdrawn/obsolete URLs never reappear
+          documentUrls: part.certificateUrl ? [part.certificateUrl] : [],
           ...(preserveRejected
             ? {}
             : { verificationStatus: 'VERIFIED', rejectionReason: null, verifiedByUserId: principal.userId, verifiedAt: new Date() }),
@@ -1164,7 +1223,8 @@ async function syncEventParticipationsInTx(
           role: part.position ? `${part.role} (${part.position})` : part.role,
           startDate: event.startsAt,
           endDate: event.endsAt,
-          ...(part.certificateUrl ? { documentUrl: part.certificateUrl } : {}),
+          // A01: Always align synced evidence with current certificateUrl so withdrawn/obsolete URLs never reappear
+          documentUrl: part.certificateUrl ?? null,
           ...(preserveRejectedContrib
             ? {}
             : { verificationStatus: 'VERIFIED', rejectionReason: null, verifiedByUserId: principal.userId, verifiedAt: new Date() }),
@@ -1205,21 +1265,30 @@ export async function confirmAndSyncEventParticipations(
   requirePermission(principal, 'event:enter_results')
   const { institutionId } = principal
 
-  const event = await prisma.event.findUnique({
+  const eventMeta = await prisma.event.findUnique({
     where: { institutionId_id: { institutionId, id: eventId } },
-    include: {
-      institution: { select: { name: true } },
-      department: { select: { name: true, code: true } },
-    },
+    select: { id: true, departmentId: true },
   })
-  if (!event) throw new Error('Event not found.')
-  if (event.status !== 'COMPLETED') {
-    throw new Error('Event must be marked COMPLETED before syncing participations to profiles.')
-  }
+  if (!eventMeta) throw new Error('Event not found.')
   const allowedDepts = await resolveDepartmentScope(principal)
-  assertDepartmentAccess(allowedDepts, event.departmentId)
+  assertDepartmentAccess(allowedDepts, eventMeta.departmentId)
 
-  return prisma.$transaction((tx) => syncEventParticipationsInTx(tx, principal, event, targetUserIds))
+  // A03: Lock Event row and revalidate status INSIDE transaction
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${eventId} FOR UPDATE`
+    const lockedEvent = await tx.event.findUnique({
+      where: { institutionId_id: { institutionId, id: eventId } },
+      include: {
+        institution: { select: { name: true } },
+        department: { select: { name: true, code: true } },
+      },
+    })
+    if (!lockedEvent) throw new Error('Event not found.')
+    if (lockedEvent.status !== 'COMPLETED') {
+      throw new Error('Event must be marked COMPLETED before syncing participations to profiles.')
+    }
+    return syncEventParticipationsInTx(tx, principal, lockedEvent, targetUserIds)
+  })
 }
 
 export async function getEventReportsSummary(

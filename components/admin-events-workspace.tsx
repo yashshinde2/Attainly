@@ -695,7 +695,7 @@ export function AdminEventsWorkspace({
   ])
 
   const handleSelectEvent = (nextEventId: string) => {
-    if (nextEventId === selectedEventId) return
+    if (attSaving || nextEventId === selectedEventId) return
     const hasUnsavedResults = resultRows.some((r) => r.userId || r.position.trim() || r.certificateUrl.trim())
     const hasUnsavedAttendance = Object.keys(attendanceDraft).length > 0
     if ((hasUnsavedResults || hasUnsavedAttendance) && typeof window !== 'undefined') {
@@ -935,9 +935,10 @@ export function AdminEventsWorkspace({
               </label>
               <select
                 id="manage-evt-select"
+                disabled={attSaving}
                 value={selectedEvent?.id ?? ''}
                 onChange={(e) => handleSelectEvent(e.target.value)}
-                className="rounded-xl border border-input bg-background px-3 py-2 text-sm font-medium text-foreground"
+                className="rounded-xl border border-input bg-background px-3 py-2 text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {events.map((e) => (
                   <option key={e.id} value={e.id}>

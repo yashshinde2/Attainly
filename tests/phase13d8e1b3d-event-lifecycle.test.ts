@@ -326,9 +326,20 @@ test('A02/A03/A04/A05/A06 PG17: Full lifecycle, non-destructive withdrawal, serv
       assert.fail(`Unexpected concurrent race outcome: confirm=${confirmRes.status}, cancel=${cancelRes.status}`)
     }
   } finally {
-    await adminPrisma.verificationAuditLog.deleteMany({
-      where: { institutionId: adminUser.institutionId, itemType: 'EVENT_PARTICIPATION' },
+    const testParts = await adminPrisma.eventParticipation.findMany({
+      where: { institutionId: adminUser.institutionId, eventId: evt.id },
+      select: { id: true },
     })
+    const testPartIds = testParts.map((p) => p.id)
+    if (testPartIds.length > 0) {
+      await adminPrisma.verificationAuditLog.deleteMany({
+        where: {
+          institutionId: adminUser.institutionId,
+          itemType: 'EVENT_PARTICIPATION',
+          itemId: { in: testPartIds },
+        },
+      })
+    }
     await adminPrisma.achievement.deleteMany({
       where: { institutionId: adminUser.institutionId, sourceEventId: evt.id },
     })
