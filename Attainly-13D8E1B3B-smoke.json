@@ -1,0 +1,214 @@
+{
+  "ok": true,
+  "chromiumTotalFailures": 0,
+  "chromiumThresholdFailures": 0,
+  "smokeFailures": 0,
+  "firefox": [
+    {
+      "browser": "firefox",
+      "destination": "Admin Events (KPI Card)",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Admin Events (Operations Menu)",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Admin Verifications",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Admin Documents",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Student Academics",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Student Research",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Student Courses",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Student Career",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Student Resume",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Faculty Teaching",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Faculty Academic CV",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Faculty Research",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Faculty Courses",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Faculty Consultancy",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Coord Verifications",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Coord Events",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "firefox",
+      "destination": "Coord Documents",
+      "status": "PASS",
+      "retries": 0
+    }
+  ],
+  "webkit": [
+    {
+      "browser": "webkit",
+      "destination": "Admin Events (KPI Card)",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Admin Events (Operations Menu)",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Admin Verifications",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Admin Documents",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Student Academics",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Student Research",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Student Courses",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Student Career",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Student Resume",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Faculty Teaching",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Faculty Academic CV",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Faculty Research",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Faculty Courses",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Faculty Consultancy",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Coord Verifications",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Coord Events",
+      "status": "PASS",
+      "retries": 0
+    },
+    {
+      "browser": "webkit",
+      "destination": "Coord Documents",
+      "status": "PASS",
+      "retries": 0
+    }
+  ]
+}

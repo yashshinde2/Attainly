@@ -189,7 +189,13 @@ export function computeEventParticipationMetrics(rows: EventParticipationMetricR
       (r.attendanceStatus !== 'ABSENT' && r.registrationStatus === 'ATTENDED'),
   )
   const absent = active.filter((r) => r.attendanceStatus === 'ABSENT')
-  const pending = active.filter((r) => r.attendanceStatus === 'PENDING')
+  // Mutually exclusive: pending = active rows that are neither effectively attended nor absent
+  const pending = active.filter(
+    (r) =>
+      r.attendanceStatus !== 'ABSENT' &&
+      r.attendanceStatus !== 'PRESENT' &&
+      r.registrationStatus !== 'ATTENDED',
+  )
   const winners = active.filter((r) => r.role === 'WINNER')
   const uniqueParticipants = new Set(confirmed.map((r) => r.userId)).size
 

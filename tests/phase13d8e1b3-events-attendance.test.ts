@@ -1,18 +1,59 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import ExcelJS from 'exceljs'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../generated/prisma/client'
 import { prisma } from '../lib/server/db'
+import { REPORT_REGISTRY } from '../lib/reporting-registry'
 import { getEventReportsSummary } from '../lib/server/services/event'
 import { computeEventParticipationMetrics } from '../lib/server/services/reporting-math'
 import { runStudioReport } from '../lib/server/services/report-studio'
+import { buildNativeXlsxBuffer } from '../lib/server/xlsx-export'
 
 const PG17_URL = process.env.ATTAINLY_PG17_TEST_URL
 const ADMIN_URL = process.env.ATTAINLY_PG17_ADMIN_URL
 const skipReason = PG17_URL && ADMIN_URL ? false : 'ATTAINLY_PG17_TEST_URL/ADMIN_URL not set'
 
-test('Task 1: computeEventParticipationMetrics excludes ABSENT and CANCELLED and separates attended from confirmed', () => {
+test('A01: EVENTS registry exposes separate Registered, Confirmed, Attended, Absent, Pending, Cancelled, Winners columns', () => {
+  const cols = REPORT_REGISTRY.EVENTS.columns
+  const keys = cols.map((c) => c.key)
+  const labels = cols.map((c) => c.label)
+
+  assert.deepEqual(keys, [
+    'title',
+    'departmentCode',
+    'category',
+    'level',
+    'status',
+    'registeredCount',
+    'confirmedCount',
+    'attendedCount',
+    'absentCount',
+    'pendingCount',
+    'cancelledCount',
+    'winnersCount',
+    'startDate',
+  ])
+  assert.deepEqual(labels, [
+    'Event Title',
+    'Department',
+    'Category',
+    'Level',
+    'Status',
+    'Registered',
+    'Confirmed',
+    'Attended',
+    'Absent',
+    'Pending',
+    'Cancelled',
+    'Winners',
+    'Start Date',
+  ])
+  assert.equal(labels.some((l) => /Confirmed\s*\/\s*Attended/i.test(l)), false)
+})
+
+test('A02: computeEventParticipationMetrics enforces mutually exclusive Attended + Absent + Pending = Registered', () => {
   const res = computeEventParticipationMetrics([
     { userId: 'u1', registrationStatus: 'CONFIRMED', attendanceStatus: 'PENDING', role: 'PARTICIPANT' },
     { userId: 'u2', registrationStatus: 'CONFIRMED', attendanceStatus: 'ABSENT', role: 'PARTICIPANT' },
@@ -26,14 +67,19 @@ test('Task 1: computeEventParticipationMetrics excludes ABSENT and CANCELLED and
 
   assert.equal(res.registrations, 7)
   assert.equal(res.confirmedParticipants, 4) // u1, u3, u4, u6 (u2/u5/u7 absent, u8 cancelled)
-  assert.equal(res.attendedParticipants, 3) // u3, u4, u6 (never u1 CONFIRMED+PENDING or u2/u7 ABSENT or u8 CANCELLED)
-  assert.equal(res.absentParticipants, 3) // u2, u5, u7
-  assert.equal(res.pendingParticipants, 2) // u1, u6
+  assert.equal(res.attendedParticipants, 3) // u3, u4, u6 (legacy ATTENDED fallback counts as attended)
+  assert.equal(res.absentParticipants, 3) // u2, u5, u7 (explicit ABSENT precedence)
+  assert.equal(res.pendingParticipants, 1) // u1 ONLY (u6 resolved by ATTENDED fallback)
   assert.equal(res.cancelledParticipants, 1) // u8
   assert.equal(res.winners, 1) // u3 only
+  assert.equal(
+    res.attendedParticipants + res.absentParticipants + res.pendingParticipants,
+    res.registrations,
+    'Effective attendance categories must be mutually exclusive and sum to active registrations',
+  )
 })
 
-test('Task 1 PG17: getEventReportsSummary counts all status combinations accurately with zero double counting', { skip: skipReason }, async () => {
+test('A01/A02 PG17: Event dashboard, Report Studio, and generated XLSX workbook agree with zero double counting', { skip: skipReason }, async () => {
   const adminUser = await prisma.user.findFirst({
     where: { email: 'admin@dypsem.attainly.demo', isActive: true },
     include: { role: { include: { rolePermissions: { include: { permission: true } } } } },
@@ -58,11 +104,12 @@ test('Task 1 PG17: getEventReportsSummary counts all status combinations accurat
 
   const adminPool = new Pool({ connectionString: ADMIN_URL, max: 1 })
   const adminPrisma = new PrismaClient({ adapter: new PrismaPg(adminPool) })
+  const evtTitle = `13D8E1B3B Attendance Matrix ${Date.now()}`
   const evt = await adminPrisma.event.create({
     data: {
       institutionId: adminUser.institutionId,
       departmentId: dept.id,
-      title: `13D8E1B3 Attendance Matrix ${Date.now()}`,
+      title: evtTitle,
       type: 'TECHNICAL',
       status: 'COMPLETED',
       startsAt: new Date('2026-11-10T10:00:00Z'),
@@ -97,29 +144,64 @@ test('Task 1 PG17: getEventReportsSummary counts all status combinations accurat
     const summary = await getEventReportsSummary(principal, { departmentId: dept.id })
     const row = summary.eventRows.find((r) => r.id === evt.id)
     assert.ok(row, 'Synthetic event must appear in getEventReportsSummary')
-    assert.equal(row.registeredCount, 7, 'Cancelled must be excluded from registeredCount')
-    assert.equal(row.confirmedCount, 4, 'Confirmed excludes ABSENT and CANCELLED')
-    assert.equal(row.attendedCount, 3, 'Only PRESENT or non-ABSENT ATTENDED count as attended')
-    assert.equal(row.absentCount, 3, 'All non-cancelled ABSENT rows must count as absent')
-    assert.equal(row.pendingCount, 2, 'All non-cancelled PENDING rows must count as pending')
-    assert.equal(row.cancelledCount, 1, 'Cancelled rows tracked separately')
-    assert.equal(row.winnersCount, 1, 'Cancelled WINNER must be excluded')
-    assert.equal(row.certificatesIssued, 2, 'Cancelled certificate must be excluded')
+    assert.equal(row.registeredCount, 7)
+    assert.equal(row.confirmedCount, 4)
+    assert.equal(row.attendedCount, 3)
+    assert.equal(row.absentCount, 3)
+    assert.equal(row.pendingCount, 1)
+    assert.equal(row.cancelledCount, 1)
+    assert.equal(row.winnersCount, 1)
+    assert.equal(row.certificatesIssued, 2)
+    assert.equal(row.attendedCount + row.absentCount + row.pendingCount, row.registeredCount)
 
     // Cross-consumer parity check against Report Studio EVENTS preset
     const studio = await runStudioReport(principal, 'EVENTS', { departmentId: dept.id })
-    const studioRow = studio.rows.find((r) => r.title === evt.title)
+    const studioRow = studio.rows.find((r) => r.title === evtTitle)
     assert.ok(studioRow, 'Synthetic event must appear in Report Studio EVENTS')
-    assert.equal(studioRow.registeredCount, row.registeredCount)
-    assert.equal(studioRow.confirmedCount, row.confirmedCount)
-    assert.equal(studioRow.attendedCount, row.attendedCount)
-    assert.equal(studioRow.absentCount, row.absentCount)
-    assert.equal(studioRow.pendingCount, row.pendingCount)
-    assert.equal(studioRow.cancelledCount, row.cancelledCount)
-    assert.equal(studioRow.winnersCount, row.winnersCount)
+    assert.equal(studioRow.registeredCount, 7)
+    assert.equal(studioRow.confirmedCount, 4)
+    assert.equal(studioRow.attendedCount, 3)
+    assert.equal(studioRow.absentCount, 3)
+    assert.equal(studioRow.pendingCount, 1)
+    assert.equal(studioRow.cancelledCount, 1)
+    assert.equal(studioRow.winnersCount, 1)
     assert.ok(studio.summaryMetrics?.some((m) => m.label === 'Confirmed'))
     assert.ok(studio.summaryMetrics?.some((m) => m.label === 'Attended'))
-    assert.equal(studio.summaryMetrics?.some((m) => m.label === 'Confirmed / Attended'), false)
+    assert.equal(studio.summaryMetrics?.some((m) => /Confirmed\s*\/\s*Attended/i.test(m.label)), false)
+
+    // Real XLSX export & parse-back verification directly from Report Studio result
+    const cols = REPORT_REGISTRY.EVENTS.columns
+    const headers = cols.map((c) => c.label)
+    const buf = await buildNativeXlsxBuffer({
+      ...studio,
+      rows: [studioRow],
+    })
+    assert.ok(buf.length > 100)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(buf as unknown as ArrayBuffer)
+    const ws = wb.worksheets.find((s) => s.name === 'Data') ?? wb.worksheets[0]
+    assert.ok(ws)
+
+    // Find header row containing "Event Title"
+    let headerRowIdx = -1
+    ws.eachRow((r, idx) => {
+      const vals = r.values as Array<unknown>
+      if (vals.includes('Event Title')) headerRowIdx = idx
+    })
+    assert.ok(headerRowIdx > 0, 'XLSX workbook must contain EVENTS header row')
+    const actualHeaders = (ws.getRow(headerRowIdx).values as Array<unknown>).slice(1).map(String)
+    assert.deepEqual(actualHeaders, headers)
+
+    const dataVals = (ws.getRow(headerRowIdx + 1).values as Array<unknown>).slice(1)
+    const valByHeader = Object.fromEntries(actualHeaders.map((h, i) => [h, dataVals[i]]))
+    assert.equal(valByHeader['Event Title'], evtTitle)
+    assert.equal(Number(valByHeader['Registered']), 7)
+    assert.equal(Number(valByHeader['Confirmed']), 4)
+    assert.equal(Number(valByHeader['Attended']), 3)
+    assert.equal(Number(valByHeader['Absent']), 3)
+    assert.equal(Number(valByHeader['Pending']), 1)
+    assert.equal(Number(valByHeader['Cancelled']), 1)
+    assert.equal(Number(valByHeader['Winners']), 1)
   } finally {
     await adminPrisma.eventParticipation.deleteMany({ where: { institutionId: adminUser.institutionId, eventId: evt.id } })
     await adminPrisma.event.delete({ where: { institutionId_id: { institutionId: adminUser.institutionId, id: evt.id } } })
