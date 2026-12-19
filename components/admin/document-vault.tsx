@@ -112,7 +112,7 @@ export function DocumentVaultClient({
           className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground"
         >
           <Download size={13} />
-          Export {selectedIds.length ? `Selected (${selectedIds.length})` : 'Index'} CSV
+          Export {selectedIds.length ? `Selected (${selectedIds.length})` : 'Current Page'} CSV
         </button>
       </div>
 
@@ -149,7 +149,8 @@ export function DocumentVaultClient({
           <option value="">All Roles</option>
           <option value="STUDENT">Students</option>
           <option value="FACULTY">Faculty</option>
-          <option value="ADMIN">Admin</option>
+          <option value="DEPARTMENT_COORDINATOR">Department Coordinators</option>
+          <option value="INSTITUTION_ADMIN">Institution Admin</option>
         </select>
         {entityType && (
           <button

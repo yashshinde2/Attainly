@@ -15,6 +15,7 @@
     "db:seed": "prisma generate && prisma db seed",
     "worker:export": "tsx scripts/export-worker.ts",
     "worker:import": "tsx scripts/import-worker.ts",
+    "schema:check": "tsx --import ./tests/server-only-stub.mjs scripts/check-schema-readiness.ts",
     "test": "tsx --import ./tests/server-only-stub.mjs --test tests/*.test.ts"
   },
   "dependencies": {

@@ -2,28 +2,41 @@ import { PortalDashboard } from '@/components/portal-dashboard'
 import { DocumentVaultClient } from '@/components/admin/document-vault'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { listAuthorizedScopedDepartments } from '@/lib/server/services/admin-command'
-import { listDocumentVault } from '@/lib/server/services/document-vault'
-
-const VALID_OWNER_ROLES = new Set(['STUDENT', 'FACULTY', 'ADMIN'])
+import {
+  VALID_DOCUMENT_OWNER_ROLES,
+  listDocumentVault,
+  type DocumentVaultOwnerRole,
+} from '@/lib/server/services/document-vault'
+import { parseBoundedPage, parseStringParam } from '@/lib/url-params'
 
 export default async function AdminDocumentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ search?: string; departmentId?: string; ownerRole?: string; entityType?: string; page?: string }>
+  searchParams: Promise<{
+    search?: string | string[]
+    departmentId?: string | string[]
+    ownerRole?: string | string[]
+    entityType?: string | string[]
+    page?: string | string[]
+  }>
 }) {
   const params = await searchParams
-  const rawRole = params.ownerRole?.trim() ?? ''
-  const ownerRole = VALID_OWNER_ROLES.has(rawRole) ? (rawRole as 'STUDENT' | 'FACULTY' | 'ADMIN') : ''
-  const parsedPage = Number.parseInt(params.page ?? '1', 10)
-  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
+  const search = parseStringParam(params.search)?.slice(0, 120) ?? ''
+  const departmentId = parseStringParam(params.departmentId)?.slice(0, 80) ?? ''
+  const rawRole = parseStringParam(params.ownerRole) ?? ''
+  const ownerRole: DocumentVaultOwnerRole = VALID_DOCUMENT_OWNER_ROLES.has(rawRole)
+    ? (rawRole as DocumentVaultOwnerRole)
+    : ''
+  const entityType = parseStringParam(params.entityType)?.slice(0, 80) ?? ''
+  const page = parseBoundedPage(params.page)
 
   const principal = await getCurrentPrincipal()
   const [vault, departments] = await Promise.all([
     listDocumentVault(principal, {
-      search: params.search,
-      departmentId: params.departmentId,
+      search: search || undefined,
+      departmentId: departmentId || undefined,
       ownerRole,
-      entityType: params.entityType,
+      entityType: entityType || undefined,
       page,
     }),
     listAuthorizedScopedDepartments(principal),
@@ -37,10 +50,10 @@ export default async function AdminDocumentsPage({
           vault={vault}
           departments={departments}
           initialFilters={{
-            search: params.search?.trim() ?? '',
-            departmentId: params.departmentId?.trim() ?? '',
+            search,
+            departmentId,
             ownerRole,
-            entityType: params.entityType?.trim() ?? '',
+            entityType,
           }}
         />
       }

@@ -4,10 +4,24 @@ import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 
+export type DocumentVaultOwnerRole =
+  | 'STUDENT'
+  | 'FACULTY'
+  | 'INSTITUTION_ADMIN'
+  | 'DEPARTMENT_COORDINATOR'
+  | ''
+
+export const VALID_DOCUMENT_OWNER_ROLES = new Set<string>([
+  'STUDENT',
+  'FACULTY',
+  'INSTITUTION_ADMIN',
+  'DEPARTMENT_COORDINATOR',
+])
+
 export interface DocumentVaultFilters {
   search?: string
   departmentId?: string
-  ownerRole?: 'STUDENT' | 'FACULTY' | 'ADMIN' | ''
+  ownerRole?: DocumentVaultOwnerRole
   entityType?: string
   page?: number
   pageSize?: number
@@ -54,7 +68,7 @@ export async function listDocumentVault(
   const search = filters.search?.trim().slice(0, 120) || undefined
   const entityType = filters.entityType?.trim().slice(0, 80) || undefined
   const ownerRole =
-    filters.ownerRole === 'STUDENT' || filters.ownerRole === 'FACULTY' || filters.ownerRole === 'ADMIN'
+    filters.ownerRole && VALID_DOCUMENT_OWNER_ROLES.has(filters.ownerRole)
       ? filters.ownerRole
       : undefined
 
