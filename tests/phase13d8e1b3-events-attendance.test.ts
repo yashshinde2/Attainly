@@ -6,6 +6,7 @@ import { PrismaClient } from '../generated/prisma/client'
 import { prisma } from '../lib/server/db'
 import { getEventReportsSummary } from '../lib/server/services/event'
 import { computeEventParticipationMetrics } from '../lib/server/services/reporting-math'
+import { runStudioReport } from '../lib/server/services/report-studio'
 
 const PG17_URL = process.env.ATTAINLY_PG17_TEST_URL
 const ADMIN_URL = process.env.ATTAINLY_PG17_ADMIN_URL
@@ -26,6 +27,9 @@ test('Task 1: computeEventParticipationMetrics excludes ABSENT and CANCELLED and
   assert.equal(res.registrations, 7)
   assert.equal(res.confirmedParticipants, 4) // u1, u3, u4, u6 (u2/u5/u7 absent, u8 cancelled)
   assert.equal(res.attendedParticipants, 3) // u3, u4, u6 (never u1 CONFIRMED+PENDING or u2/u7 ABSENT or u8 CANCELLED)
+  assert.equal(res.absentParticipants, 3) // u2, u5, u7
+  assert.equal(res.pendingParticipants, 2) // u1, u6
+  assert.equal(res.cancelledParticipants, 1) // u8
   assert.equal(res.winners, 1) // u3 only
 })
 
@@ -94,10 +98,28 @@ test('Task 1 PG17: getEventReportsSummary counts all status combinations accurat
     const row = summary.eventRows.find((r) => r.id === evt.id)
     assert.ok(row, 'Synthetic event must appear in getEventReportsSummary')
     assert.equal(row.registeredCount, 7, 'Cancelled must be excluded from registeredCount')
+    assert.equal(row.confirmedCount, 4, 'Confirmed excludes ABSENT and CANCELLED')
     assert.equal(row.attendedCount, 3, 'Only PRESENT or non-ABSENT ATTENDED count as attended')
     assert.equal(row.absentCount, 3, 'All non-cancelled ABSENT rows must count as absent')
+    assert.equal(row.pendingCount, 2, 'All non-cancelled PENDING rows must count as pending')
+    assert.equal(row.cancelledCount, 1, 'Cancelled rows tracked separately')
     assert.equal(row.winnersCount, 1, 'Cancelled WINNER must be excluded')
     assert.equal(row.certificatesIssued, 2, 'Cancelled certificate must be excluded')
+
+    // Cross-consumer parity check against Report Studio EVENTS preset
+    const studio = await runStudioReport(principal, 'EVENTS', { departmentId: dept.id })
+    const studioRow = studio.rows.find((r) => r.title === evt.title)
+    assert.ok(studioRow, 'Synthetic event must appear in Report Studio EVENTS')
+    assert.equal(studioRow.registeredCount, row.registeredCount)
+    assert.equal(studioRow.confirmedCount, row.confirmedCount)
+    assert.equal(studioRow.attendedCount, row.attendedCount)
+    assert.equal(studioRow.absentCount, row.absentCount)
+    assert.equal(studioRow.pendingCount, row.pendingCount)
+    assert.equal(studioRow.cancelledCount, row.cancelledCount)
+    assert.equal(studioRow.winnersCount, row.winnersCount)
+    assert.ok(studio.summaryMetrics?.some((m) => m.label === 'Confirmed'))
+    assert.ok(studio.summaryMetrics?.some((m) => m.label === 'Attended'))
+    assert.equal(studio.summaryMetrics?.some((m) => m.label === 'Confirmed / Attended'), false)
   } finally {
     await adminPrisma.eventParticipation.deleteMany({ where: { institutionId: adminUser.institutionId, eventId: evt.id } })
     await adminPrisma.event.delete({ where: { institutionId_id: { institutionId: adminUser.institutionId, id: evt.id } } })

@@ -1063,8 +1063,11 @@ export async function getEventReportsSummary(
           Array<{
             event_id: string
             active_count: number
+            confirmed_count: number
             attended_count: number
             absent_count: number
+            pending_count: number
+            cancelled_count: number
             winners_count: number
             certs_count: number
             synced_count: number
@@ -1075,6 +1078,11 @@ export async function getEventReportsSummary(
             COUNT(*) FILTER (WHERE "registrationStatus" <> 'CANCELLED')::int AS active_count,
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'
+                AND "attendanceStatus" <> 'ABSENT'
+                AND ("registrationStatus" IN ('CONFIRMED', 'ATTENDED') OR "attendanceStatus" = 'PRESENT')
+            )::int AS confirmed_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED'
                 AND (
                   "attendanceStatus" = 'PRESENT'
                   OR ("attendanceStatus" <> 'ABSENT' AND "registrationStatus" = 'ATTENDED')
@@ -1083,6 +1091,12 @@ export async function getEventReportsSummary(
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED' AND "attendanceStatus" = 'ABSENT'
             )::int AS absent_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" <> 'CANCELLED' AND "attendanceStatus" = 'PENDING'
+            )::int AS pending_count,
+            COUNT(*) FILTER (
+              WHERE "registrationStatus" = 'CANCELLED'
+            )::int AS cancelled_count,
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED' AND "role" = 'WINNER'
             )::int AS winners_count,
@@ -1103,12 +1117,29 @@ export async function getEventReportsSummary(
 
   const deptStatsMap = new Map<
     string,
-    { departmentId: string; code: string; name: string; events: number; completed: number; registrations: number; attended: number; winners: number }
+    {
+      departmentId: string
+      code: string
+      name: string
+      events: number
+      completed: number
+      registrations: number
+      confirmed: number
+      attended: number
+      absent: number
+      pending: number
+      cancelled: number
+      winners: number
+    }
   >()
   const categoryMap = new Map<string, { category: string; events: number; participants: number }>()
 
   let totalRegistrations = 0
-  let totalConfirmedOrAttended = 0
+  let totalConfirmed = 0
+  let totalAttended = 0
+  let totalAbsent = 0
+  let totalPending = 0
+  let totalCancelled = 0
   let totalWinners = 0
   let certificatesIssued = 0
   let syncedRecords = 0
@@ -1116,14 +1147,21 @@ export async function getEventReportsSummary(
   const eventRows = events.map((evt) => {
     const agg = aggByEventId.get(evt.id)
     const activeCount = agg?.active_count ?? 0
+    const confirmedCount = agg?.confirmed_count ?? 0
     const attendedCount = agg?.attended_count ?? 0
     const absentCount = agg?.absent_count ?? 0
+    const pendingCount = agg?.pending_count ?? 0
+    const cancelledCount = agg?.cancelled_count ?? 0
     const winnersCount = agg?.winners_count ?? 0
     const certsCount = agg?.certs_count ?? 0
     const syncedCount = agg?.synced_count ?? 0
 
     totalRegistrations += activeCount
-    totalConfirmedOrAttended += attendedCount
+    totalConfirmed += confirmedCount
+    totalAttended += attendedCount
+    totalAbsent += absentCount
+    totalPending += pendingCount
+    totalCancelled += cancelledCount
     totalWinners += winnersCount
     certificatesIssued += certsCount
     syncedRecords += syncedCount
@@ -1135,13 +1173,21 @@ export async function getEventReportsSummary(
       events: 0,
       completed: 0,
       registrations: 0,
+      confirmed: 0,
       attended: 0,
+      absent: 0,
+      pending: 0,
+      cancelled: 0,
       winners: 0,
     }
     deptEntry.events += 1
     if (evt.status === 'COMPLETED') deptEntry.completed += 1
     deptEntry.registrations += activeCount
+    deptEntry.confirmed += confirmedCount
     deptEntry.attended += attendedCount
+    deptEntry.absent += absentCount
+    deptEntry.pending += pendingCount
+    deptEntry.cancelled += cancelledCount
     deptEntry.winners += winnersCount
     deptStatsMap.set(evt.departmentId, deptEntry)
 
@@ -1164,8 +1210,11 @@ export async function getEventReportsSummary(
       startsAt: evt.startsAt,
       endsAt: evt.endsAt,
       registeredCount: activeCount,
+      confirmedCount,
       attendedCount,
       absentCount,
+      pendingCount,
+      cancelledCount,
       winnersCount,
       certificatesIssued: certsCount,
       hasCompletionSummary: Boolean(evt.completionSummary),
@@ -1179,7 +1228,11 @@ export async function getEventReportsSummary(
       completedEvents: events.filter((e) => e.status === 'COMPLETED').length,
       draftEvents: events.filter((e) => e.status === 'DRAFT').length,
       totalRegistrations,
-      totalConfirmedOrAttended,
+      totalConfirmed,
+      totalAttended,
+      totalAbsent,
+      totalPending,
+      totalCancelled,
       totalWinners,
       certificatesIssued,
       syncedRecords,

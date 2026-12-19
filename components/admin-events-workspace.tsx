@@ -68,7 +68,11 @@ export interface EventReportData {
     completedEvents: number
     draftEvents: number
     totalRegistrations: number
-    totalConfirmedOrAttended: number
+    totalConfirmed: number
+    totalAttended: number
+    totalAbsent: number
+    totalPending: number
+    totalCancelled: number
     totalWinners: number
     certificatesIssued: number
     syncedRecords: number
@@ -80,7 +84,11 @@ export interface EventReportData {
     events: number
     completed: number
     registrations: number
+    confirmed: number
     attended: number
+    absent: number
+    pending: number
+    cancelled: number
     winners: number
   }>
   categoryStats: Array<{ category: string; events: number; participants: number }>
@@ -97,8 +105,11 @@ export interface EventReportData {
     startsAt: Date | string
     endsAt: Date | string
     registeredCount: number
+    confirmedCount: number
     attendedCount: number
     absentCount: number
+    pendingCount: number
+    cancelledCount: number
     winnersCount: number
     certificatesIssued: number
     hasCompletionSummary: boolean
@@ -558,7 +569,7 @@ export function AdminEventsWorkspace({
   }
 
   const exportReportsCsv = () => {
-    const header = ['Title', 'Department', 'Category', 'Level', 'Mode', 'Status', 'Registered', 'Attended', 'Absent', 'Winners', 'Certificates']
+    const header = ['Title', 'Department', 'Category', 'Level', 'Mode', 'Status', 'Registered', 'Confirmed', 'Attended', 'Absent', 'Pending', 'Cancelled', 'Winners', 'Certificates']
     const rows = reports.eventRows.map((r) => [
       r.title,
       `${r.departmentName} (${r.departmentCode})`,
@@ -567,8 +578,11 @@ export function AdminEventsWorkspace({
       r.mode,
       r.status,
       String(r.registeredCount),
+      String(r.confirmedCount),
       String(r.attendedCount),
       String(r.absentCount),
+      String(r.pendingCount),
+      String(r.cancelledCount),
       String(r.winnersCount),
       String(r.certificatesIssued),
     ])
@@ -1226,7 +1240,7 @@ export function AdminEventsWorkspace({
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { label: 'Total Events', val: reports.kpis.totalEvents, sub: `${reports.kpis.completedEvents} completed` },
-              { label: 'Total Registrations', val: reports.kpis.totalRegistrations, sub: `${reports.kpis.totalConfirmedOrAttended} confirmed/attended` },
+              { label: 'Total Registrations', val: reports.kpis.totalRegistrations, sub: `${reports.kpis.totalConfirmed} confirmed · ${reports.kpis.totalAttended} attended` },
               { label: 'Winners & Awards', val: reports.kpis.totalWinners, sub: `${reports.kpis.certificatesIssued} certificates issued` },
               { label: 'Synced Profile Records', val: reports.kpis.syncedRecords, sub: 'Student & Faculty records' },
             ].map((k) => (
@@ -1249,6 +1263,7 @@ export function AdminEventsWorkspace({
                     <th className="pb-2.5 pr-4">Events</th>
                     <th className="pb-2.5 pr-4">Completed</th>
                     <th className="pb-2.5 pr-4">Registrations</th>
+                    <th className="pb-2.5 pr-4">Confirmed</th>
                     <th className="pb-2.5 pr-4">Attended</th>
                     <th className="pb-2.5">Winners</th>
                   </tr>
@@ -1260,6 +1275,7 @@ export function AdminEventsWorkspace({
                       <td className="py-2.5 pr-4">{d.events}</td>
                       <td className="py-2.5 pr-4">{d.completed}</td>
                       <td className="py-2.5 pr-4">{d.registrations}</td>
+                      <td className="py-2.5 pr-4">{d.confirmed}</td>
                       <td className="py-2.5 pr-4">{d.attended}</td>
                       <td className="py-2.5">{d.winners}</td>
                     </tr>
@@ -1281,8 +1297,11 @@ export function AdminEventsWorkspace({
                     <th className="pb-2.5 pr-4">Category</th>
                     <th className="pb-2.5 pr-4">Status</th>
                     <th className="pb-2.5 pr-4">Registered</th>
+                    <th className="pb-2.5 pr-4">Confirmed</th>
                     <th className="pb-2.5 pr-4">Attended</th>
                     <th className="pb-2.5 pr-4">Absent</th>
+                    <th className="pb-2.5 pr-4">Pending</th>
+                    <th className="pb-2.5 pr-4">Cancelled</th>
                     <th className="pb-2.5 pr-4">Winners</th>
                     <th className="pb-2.5">Summary</th>
                   </tr>
@@ -1295,8 +1314,11 @@ export function AdminEventsWorkspace({
                       <td className="py-2.5 pr-4">{r.category}</td>
                       <td className="py-2.5 pr-4">{r.status}</td>
                       <td className="py-2.5 pr-4">{r.registeredCount}</td>
+                      <td className="py-2.5 pr-4">{r.confirmedCount}</td>
                       <td className="py-2.5 pr-4">{r.attendedCount}</td>
                       <td className="py-2.5 pr-4">{r.absentCount}</td>
+                      <td className="py-2.5 pr-4">{r.pendingCount}</td>
+                      <td className="py-2.5 pr-4">{r.cancelledCount}</td>
                       <td className="py-2.5 pr-4">{r.winnersCount}</td>
                       <td className="py-2.5">{r.hasCompletionSummary ? 'Recorded' : 'Pending'}</td>
                     </tr>

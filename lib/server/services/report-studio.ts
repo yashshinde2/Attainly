@@ -1497,11 +1497,15 @@ export async function runStudioReport(
       const includeRow = (e: Awaited<ReturnType<typeof query>>[number]) => isWithinDateWindow(e.startsAt, istDateWindow)
       let totalRegs = 0
       let totalConfirmed = 0
+      let totalAttended = 0
+      let totalAbsent = 0
       let totalWinners = 0
       const formatRow = (e: Awaited<ReturnType<typeof query>>[number]) => {
         const m = computeEventParticipationMetrics(e.participation)
         totalRegs += m.registrations
         totalConfirmed += m.confirmedParticipants
+        totalAttended += m.attendedParticipants
+        totalAbsent += m.absentParticipants
         totalWinners += m.winners
         return {
           title: e.title,
@@ -1511,6 +1515,10 @@ export async function runStudioReport(
           status: e.status,
           registeredCount: m.registrations,
           confirmedCount: m.confirmedParticipants,
+          attendedCount: m.attendedParticipants,
+          absentCount: m.absentParticipants,
+          pendingCount: m.pendingParticipants,
+          cancelledCount: m.cancelledParticipants,
           winnersCount: m.winners,
           startDate: formatInstitutionIsoDate(e.startsAt),
         }
@@ -1524,7 +1532,9 @@ export async function runStudioReport(
       summaryMetrics = [
         { label: 'Total Events', value: filtered.length },
         { label: 'Registrations', value: totalRegs },
-        { label: 'Confirmed / Attended', value: totalConfirmed },
+        { label: 'Confirmed', value: totalConfirmed },
+        { label: 'Attended', value: totalAttended },
+        { label: 'Absent', value: totalAbsent },
         { label: 'Winners', value: totalWinners },
       ]
       break
