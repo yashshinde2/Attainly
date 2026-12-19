@@ -621,12 +621,13 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
       })
       assert.equal(achAfterRepeat?.verificationStatus, 'REJECTED', 'Repeat sync must not overwrite REJECTED with VERIFIED')
 
-      // R05: mark participant ABSENT -> revokes synced achievement & excluded from portfolio
+      // R05 / Phase 13D.8E.1B.3D A03: mark participant ABSENT -> non-destructively withdraws synced achievement (never deletes historical record)
       await updateEventAttendance(admin, { eventId: evtId, entries: [{ userId: stuId, attendanceStatus: 'ABSENT', confirmParticipation: false }] })
       const achAfterAbsent = await prisma.achievement.findUnique({
         where: { institutionId_studentProfileId_sourceEventId: { institutionId: instId, studentProfileId: spId, sourceEventId: evtId } },
       })
-      assert.equal(achAfterAbsent, null, 'Marking participant ABSENT must revoke synced Achievement')
+      assert.ok(achAfterAbsent, 'Marking participant ABSENT must preserve historical Achievement record non-destructively')
+      assert.equal(achAfterAbsent.verificationStatus, 'REJECTED', 'Withdrawn Achievement must be REJECTED')
 
       // R08: noncontiguous academic years (2023-24 & 2025-26) exclude 2024-25 achievement
       const [ay1, ay2, ay3] = await Promise.all([

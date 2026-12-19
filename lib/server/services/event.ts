@@ -4,11 +4,13 @@ import { prisma } from '@/lib/server/db'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import {
+  ATTENDANCE_WITHDRAWAL_REASON,
   DEFAULT_EVENT_CATEGORIES,
   checkEventEligibility,
   generateCertificateRef,
   mapCategoryToAchievementCategory,
   mapCategoryToLegacyType,
+  resolveAttendanceTransition,
 } from './event-rules'
 
 const eventTypeEnum = z.enum(['TECHNICAL', 'NON_TECHNICAL', 'SPORTS', 'CULTURAL'])
@@ -152,7 +154,20 @@ export async function listInstitutionEvents<TEvent, TParticipation>(input: {
   })
 }
 
-export async function getEventParticipantsForManagement(principal: AuthenticatedPrincipal, eventId: string) {
+export type ParticipantStatusFilter = 'ALL' | 'ACTIVE' | 'CANCELLED' | 'PENDING' | 'PRESENT' | 'ABSENT' | 'CONFIRMED'
+
+export interface EventParticipantsQueryOptions {
+  search?: string
+  status?: ParticipantStatusFilter
+  page?: number
+  pageSize?: number
+}
+
+export async function getEventParticipantsForManagement(
+  principal: AuthenticatedPrincipal,
+  eventId: string,
+  options?: EventParticipantsQueryOptions,
+) {
   const hasPerm =
     principal.permissions.includes('event:create') ||
     principal.permissions.includes('event:enter_results')
@@ -164,15 +179,91 @@ export async function getEventParticipantsForManagement(principal: Authenticated
     where: { institutionId_id: { institutionId: principal.institutionId, id: eventId } },
     select: { id: true, departmentId: true },
   })
-  if (!event) return []
+  if (!event) {
+    return {
+      items: [],
+      total: 0,
+      allCount: 0,
+      page: 1,
+      pageSize: Math.min(Math.max(1, Math.trunc(options?.pageSize ?? 25)), 100),
+      totalPages: 1,
+    }
+  }
   assertDepartmentAccess(allowedDepts, event.departmentId)
-  return prisma.eventParticipation.findMany({
-    where: { institutionId: principal.institutionId, eventId },
+
+  const pageSize = Math.min(Math.max(1, Math.trunc(options?.pageSize ?? 25)), 100)
+  const requestedPage = Math.max(1, Math.trunc(options?.page ?? 1))
+  const status: ParticipantStatusFilter = options?.status ?? 'ALL'
+  const q = (options?.search ?? '').trim()
+
+  const baseWhere = { institutionId: principal.institutionId, eventId }
+  const statusWhere =
+    status === 'ACTIVE'
+      ? { registrationStatus: { not: 'CANCELLED' } }
+      : status === 'CANCELLED'
+        ? { registrationStatus: 'CANCELLED' }
+        : status === 'CONFIRMED'
+          ? { registrationStatus: { in: ['CONFIRMED', 'ATTENDED'] }, attendanceStatus: { not: 'ABSENT' } }
+          : status === 'ABSENT'
+            ? { registrationStatus: { not: 'CANCELLED' }, attendanceStatus: 'ABSENT' }
+            : status === 'PRESENT'
+              ? {
+                  registrationStatus: { not: 'CANCELLED' },
+                  OR: [
+                    { attendanceStatus: { in: ['PRESENT', 'ATTENDED'] } },
+                    { registrationStatus: 'ATTENDED', attendanceStatus: { not: 'ABSENT' } },
+                  ],
+                }
+              : status === 'PENDING'
+                ? {
+                    registrationStatus: { notIn: ['CANCELLED', 'ATTENDED'] },
+                    attendanceStatus: { notIn: ['ABSENT', 'PRESENT', 'ATTENDED'] },
+                  }
+                : {}
+
+  const searchWhere = q
+    ? {
+        user: {
+          OR: [
+            { firstName: { contains: q, mode: 'insensitive' as const } },
+            { lastName: { contains: q, mode: 'insensitive' as const } },
+            { email: { contains: q, mode: 'insensitive' as const } },
+            { student: { enrollmentNumber: { contains: q, mode: 'insensitive' as const } } },
+            { faculty: { employeeId: { contains: q, mode: 'insensitive' as const } } },
+          ],
+        },
+      }
+    : {}
+
+  const where = { ...baseWhere, ...statusWhere, ...searchWhere }
+
+  const [allCount, total] = await Promise.all([
+    prisma.eventParticipation.count({ where: baseWhere }),
+    prisma.eventParticipation.count({ where }),
+  ])
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const page = Math.min(requestedPage, totalPages)
+
+  const items = await prisma.eventParticipation.findMany({
+    where,
     include: {
-      user: { select: { id: true, firstName: true, lastName: true, email: true } },
+      user: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          student: { select: { enrollmentNumber: true, department: { select: { code: true } } } },
+          faculty: { select: { employeeId: true, department: { select: { code: true } } } },
+        },
+      },
     },
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    skip: (page - 1) * pageSize,
+    take: pageSize,
   })
+
+  return { items, total, allCount, page, pageSize, totalPages }
 }
 
 export async function getInstitutionEvent<TEvent, TParticipation>(input: {
@@ -551,28 +642,29 @@ export async function registerForEventWithEligibility(
 
 export async function cancelEventRegistration(principal: AuthenticatedPrincipal, eventId: string) {
   requirePermission(principal, 'event:participate')
-  const existing = await prisma.eventParticipation.findUnique({
-    where: {
-      institutionId_eventId_userId: {
-        institutionId: principal.institutionId,
-        eventId,
-        userId: principal.userId,
+  const { institutionId, userId } = principal
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${eventId} FOR UPDATE`
+    const existing = await tx.eventParticipation.findUnique({
+      where: {
+        institutionId_eventId_userId: { institutionId, eventId, userId },
       },
-    },
-  })
-  if (!existing) throw new Error('Registration not found.')
-  if (['CONFIRMED', 'ATTENDED'].includes(existing.registrationStatus)) {
-    throw new Error('Cannot cancel after participation has been confirmed.')
-  }
-  return prisma.eventParticipation.update({
-    where: {
-      institutionId_eventId_userId: {
-        institutionId: principal.institutionId,
-        eventId,
-        userId: principal.userId,
+    })
+    if (!existing) throw new Error('Registration not found.')
+    if (['CONFIRMED', 'ATTENDED'].includes(existing.registrationStatus)) {
+      throw new Error('Cannot cancel after participation has been confirmed.')
+    }
+    return tx.eventParticipation.update({
+      where: {
+        institutionId_eventId_userId: { institutionId, eventId, userId },
       },
-    },
-    data: { registrationStatus: 'CANCELLED' },
+      data: {
+        registrationStatus: 'CANCELLED',
+        attendanceStatus: 'PENDING',
+        confirmedAt: null,
+        confirmedByUserId: null,
+      },
+    })
   })
 }
 
@@ -711,6 +803,8 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
 
   const toSync: string[] = []
   await prisma.$transaction(async (tx) => {
+    // A06: Serialize concurrent attendance updates, confirmations, and cancellations per event
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE institution_id = ${institutionId} AND id = ${data.eventId} FOR UPDATE`
     const lockedEvent = await tx.event.findUnique({
       where: { institutionId_id: { institutionId, id: data.eventId } },
       include: {
@@ -729,31 +823,34 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
             userId: entry.userId,
           },
         },
-        select: { registrationStatus: true },
+        select: {
+          id: true,
+          registrationStatus: true,
+          attendanceStatus: true,
+          role: true,
+          position: true,
+          certificateRef: true,
+          certificateUrl: true,
+          confirmedAt: true,
+          confirmedByUserId: true,
+          syncedAchievementId: true,
+          syncedContributionId: true,
+        },
       })
       if (!existingPart) {
         throw new Error('Participant record not found for this event.')
       }
-      if (existingPart.registrationStatus === 'CANCELLED') {
-        throw new Error('Cannot modify attendance or confirm a cancelled registration. Re-register explicitly first.')
+
+      const transition = resolveAttendanceTransition({
+        existing: existingPart,
+        attendanceStatus: entry.attendanceStatus,
+        confirmParticipation: entry.confirmParticipation,
+        actorUserId: principal.userId,
+      })
+
+      if (transition.shouldSync && lockedEvent.status !== 'COMPLETED') {
+        throw new Error('Event must be marked COMPLETED before confirming and syncing participations.')
       }
-
-      const isConfirming = entry.attendanceStatus === 'PRESENT' && entry.confirmParticipation
-      const regStatus =
-        isConfirming
-          ? 'CONFIRMED'
-          : entry.attendanceStatus === 'ABSENT'
-            ? 'ABSENT'
-            : entry.attendanceStatus === 'PENDING'
-              ? 'REGISTERED'
-              : !entry.confirmParticipation && existingPart.registrationStatus === 'CONFIRMED'
-                ? 'REGISTERED'
-                : undefined
-
-      const clearConfirmation =
-        entry.attendanceStatus === 'ABSENT' ||
-        entry.attendanceStatus === 'PENDING' ||
-        !entry.confirmParticipation
 
       const updatedPart = await tx.eventParticipation.update({
         where: {
@@ -764,29 +861,111 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
           },
         },
         data: {
-          attendanceStatus: entry.attendanceStatus,
-          ...(regStatus ? { registrationStatus: regStatus } : {}),
-          ...(isConfirming
-            ? { confirmedAt: new Date(), confirmedByUserId: principal.userId }
-            : clearConfirmation
-              ? { confirmedAt: null, confirmedByUserId: null }
-              : {}),
-          ...(entry.attendanceStatus === 'ABSENT'
+          attendanceStatus: transition.attendanceStatus,
+          registrationStatus: transition.registrationStatus,
+          confirmedAt: transition.confirmedAt,
+          confirmedByUserId: transition.confirmedByUserId,
+          ...(transition.shouldClearCertificateRef ? { certificateRef: null } : {}),
+          ...(transition.shouldClearResultDetails ? { certificateUrl: null, position: null } : {}),
+          ...(transition.downgradeWinnerToParticipant ? { role: 'PARTICIPANT' } : {}),
+          ...(transition.shouldWithdrawSyncedRecord
             ? { syncedAchievementId: null, syncedContributionId: null }
             : {}),
         },
       })
 
-      if (entry.attendanceStatus === 'ABSENT') {
-        await tx.achievement.deleteMany({
-          where: { institutionId, sourceEventId: data.eventId, studentProfile: { userId: entry.userId } },
-        })
-        await tx.facultyContribution.deleteMany({
-          where: { institutionId, sourceEventId: data.eventId, facultyProfile: { userId: entry.userId } },
+      // A03: Non-destructive withdrawal of linked event-synced records (never deleteMany!)
+      if (transition.shouldWithdrawSyncedRecord) {
+        const now = new Date()
+        if (existingPart.syncedAchievementId) {
+          await tx.achievement.updateMany({
+            where: {
+              institutionId,
+              id: existingPart.syncedAchievementId,
+              sourceEventId: data.eventId,
+              studentProfile: { userId: entry.userId },
+              verificationStatus: { not: 'REJECTED' },
+            },
+            data: {
+              verificationStatus: 'REJECTED',
+              rejectionReason: ATTENDANCE_WITHDRAWAL_REASON,
+              verifiedByUserId: principal.userId,
+              verifiedAt: now,
+              version: { increment: 1 },
+            },
+          })
+        } else {
+          await tx.achievement.updateMany({
+            where: {
+              institutionId,
+              sourceEventId: data.eventId,
+              studentProfile: { userId: entry.userId },
+              verificationStatus: { not: 'REJECTED' },
+            },
+            data: {
+              verificationStatus: 'REJECTED',
+              rejectionReason: ATTENDANCE_WITHDRAWAL_REASON,
+              verifiedByUserId: principal.userId,
+              verifiedAt: now,
+              version: { increment: 1 },
+            },
+          })
+        }
+
+        if (existingPart.syncedContributionId) {
+          await tx.facultyContribution.updateMany({
+            where: {
+              institutionId,
+              id: existingPart.syncedContributionId,
+              sourceEventId: data.eventId,
+              facultyProfile: { userId: entry.userId },
+              verificationStatus: { not: 'REJECTED' },
+            },
+            data: {
+              verificationStatus: 'REJECTED',
+              rejectionReason: ATTENDANCE_WITHDRAWAL_REASON,
+              verifiedByUserId: principal.userId,
+              verifiedAt: now,
+              version: { increment: 1 },
+            },
+          })
+        } else {
+          await tx.facultyContribution.updateMany({
+            where: {
+              institutionId,
+              sourceEventId: data.eventId,
+              facultyProfile: { userId: entry.userId },
+              verificationStatus: { not: 'REJECTED' },
+            },
+            data: {
+              verificationStatus: 'REJECTED',
+              rejectionReason: ATTENDANCE_WITHDRAWAL_REASON,
+              verifiedByUserId: principal.userId,
+              verifiedAt: now,
+              version: { increment: 1 },
+            },
+          })
+        }
+      }
+
+      if (
+        transition.shouldWithdrawSyncedRecord ||
+        transition.shouldClearCertificateRef ||
+        transition.downgradeWinnerToParticipant
+      ) {
+        await tx.verificationAuditLog.create({
+          data: {
+            institutionId,
+            itemType: 'EVENT_PARTICIPATION',
+            itemId: existingPart.id,
+            action: 'EVENT_ATTENDANCE_CORRECTION',
+            actorUserId: principal.userId,
+            comment: `${existingPart.registrationStatus}/${existingPart.attendanceStatus} -> ${transition.registrationStatus}/${transition.attendanceStatus}; certCleared=${transition.shouldClearCertificateRef}; winnerDowngraded=${transition.downgradeWinnerToParticipant}; syncedWithdrawn=${transition.shouldWithdrawSyncedRecord}`,
+          },
         })
       }
 
-      if (entry.confirmParticipation && entry.attendanceStatus === 'PRESENT' && updatedPart.registrationStatus === 'CONFIRMED') {
+      if (transition.shouldSync && updatedPart.registrationStatus === 'CONFIRMED') {
         toSync.push(entry.userId)
       }
     }
@@ -872,9 +1051,12 @@ async function syncEventParticipationsInTx(
             sourceEventId: event.id,
           },
         },
-        select: { verificationStatus: true },
+        select: { verificationStatus: true, rejectionReason: true },
       })
-      const preserveRejected = existingAch?.verificationStatus === 'REJECTED'
+      // Preserve manual human rejections; allow re-verification when previously auto-withdrawn by attendance correction
+      const preserveRejected =
+        existingAch?.verificationStatus === 'REJECTED' &&
+        existingAch.rejectionReason !== ATTENDANCE_WITHDRAWAL_REASON
 
       const achievement = await tx.achievement.upsert({
         where: {
@@ -921,7 +1103,7 @@ async function syncEventParticipationsInTx(
           ...(part.certificateUrl ? { documentUrls: [part.certificateUrl] } : {}),
           ...(preserveRejected
             ? {}
-            : { verificationStatus: 'VERIFIED', verifiedByUserId: principal.userId, verifiedAt: new Date() }),
+            : { verificationStatus: 'VERIFIED', rejectionReason: null, verifiedByUserId: principal.userId, verifiedAt: new Date() }),
           awardedAt: event.endsAt,
         },
       })
@@ -944,9 +1126,12 @@ async function syncEventParticipationsInTx(
             sourceEventId: event.id,
           },
         },
-        select: { verificationStatus: true },
+        select: { verificationStatus: true, rejectionReason: true },
       })
-      const preserveRejectedContrib = existingContrib?.verificationStatus === 'REJECTED'
+      // Preserve manual human rejections; allow re-verification when previously auto-withdrawn by attendance correction
+      const preserveRejectedContrib =
+        existingContrib?.verificationStatus === 'REJECTED' &&
+        existingContrib.rejectionReason !== ATTENDANCE_WITHDRAWAL_REASON
 
       const contribution = await tx.facultyContribution.upsert({
         where: {
@@ -982,7 +1167,7 @@ async function syncEventParticipationsInTx(
           ...(part.certificateUrl ? { documentUrl: part.certificateUrl } : {}),
           ...(preserveRejectedContrib
             ? {}
-            : { verificationStatus: 'VERIFIED', verifiedByUserId: principal.userId, verifiedAt: new Date() }),
+            : { verificationStatus: 'VERIFIED', rejectionReason: null, verifiedByUserId: principal.userId, verifiedAt: new Date() }),
         },
       })
       syncedContributionId = contribution.id
@@ -1108,7 +1293,7 @@ export async function getEventReportsSummary(
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'
                 AND "attendanceStatus" <> 'ABSENT'
-                AND ("registrationStatus" IN ('CONFIRMED', 'ATTENDED') OR "attendanceStatus" IN ('PRESENT', 'ATTENDED'))
+                AND "registrationStatus" IN ('CONFIRMED', 'ATTENDED')
             )::int AS confirmed_count,
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'

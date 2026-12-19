@@ -144,3 +144,119 @@ export function generateCertificateRef(eventId: string, userId: string, year: nu
   const usrCode = userId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()
   return `ATT-${year}-${evtCode}-${usrCode}`
 }
+
+export const ATTENDANCE_WITHDRAWAL_REASON =
+  'Withdrawn automatically: event attendance corrected or confirmation revoked.'
+
+export type EffectiveAttendanceTarget = 'PENDING' | 'PRESENT' | 'ABSENT'
+
+export interface ExistingParticipationForTransition {
+  registrationStatus: string
+  attendanceStatus: string
+  role: string
+  position: string | null
+  certificateRef: string | null
+  certificateUrl: string | null
+  confirmedAt: Date | null
+  confirmedByUserId: string | null
+  syncedAchievementId: string | null
+  syncedContributionId: string | null
+}
+
+export interface AttendanceTransitionResult {
+  registrationStatus: 'REGISTERED' | 'CONFIRMED' | 'ABSENT'
+  attendanceStatus: EffectiveAttendanceTarget
+  confirmedAt: Date | null
+  confirmedByUserId: string | null
+  shouldClearCertificateRef: boolean
+  shouldClearResultDetails: boolean
+  shouldWithdrawSyncedRecord: boolean
+  shouldSync: boolean
+  downgradeWinnerToParticipant: boolean
+}
+
+/**
+ * Single authoritative attendance transition matrix (Phase 13D.8E.1B.3D A01/A02/A03).
+ *
+ * Guarantees that registrationStatus, attendanceStatus, confirmation metadata,
+ * certificate refs, and downstream profile sync are always mutually consistent:
+ *  - CANCELLED -> any update rejected (must re-register explicitly first)
+ *  - Any active -> PENDING: registrationStatus=REGISTERED, attendanceStatus=PENDING, clears confirmation & certRef, withdraws synced record
+ *  - Any active -> PRESENT (confirm=false): registrationStatus=REGISTERED, attendanceStatus=PRESENT, clears confirmation & certRef, withdraws synced record
+ *  - Any active -> PRESENT (confirm=true, requires event COMPLETED): registrationStatus=CONFIRMED, attendanceStatus=PRESENT, sets confirmation, syncs profile
+ *  - Any active -> ABSENT: registrationStatus=ABSENT, attendanceStatus=ABSENT, clears confirmation, certRef, certUrl, position, downgrades WINNER -> PARTICIPANT, withdraws synced record
+ */
+export function resolveAttendanceTransition(input: {
+  existing: ExistingParticipationForTransition
+  attendanceStatus: EffectiveAttendanceTarget
+  confirmParticipation: boolean
+  actorUserId: string
+  now?: Date
+}): AttendanceTransitionResult {
+  const { existing, attendanceStatus, confirmParticipation, actorUserId } = input
+  const now = input.now ?? new Date()
+
+  if (existing.registrationStatus === 'CANCELLED') {
+    throw new Error('Cannot modify attendance or confirm a cancelled registration. Re-register explicitly first.')
+  }
+
+  const wasConfirmed = existing.registrationStatus === 'CONFIRMED' || existing.registrationStatus === 'ATTENDED'
+  const isConfirming = attendanceStatus === 'PRESENT' && confirmParticipation
+
+  if (isConfirming) {
+    return {
+      registrationStatus: 'CONFIRMED',
+      attendanceStatus: 'PRESENT',
+      confirmedAt: existing.confirmedAt ?? now,
+      confirmedByUserId: existing.confirmedByUserId ?? actorUserId,
+      shouldClearCertificateRef: false,
+      shouldClearResultDetails: false,
+      shouldWithdrawSyncedRecord: false,
+      shouldSync: true,
+      downgradeWinnerToParticipant: false,
+    }
+  }
+
+  if (attendanceStatus === 'ABSENT') {
+    return {
+      registrationStatus: 'ABSENT',
+      attendanceStatus: 'ABSENT',
+      confirmedAt: null,
+      confirmedByUserId: null,
+      shouldClearCertificateRef: Boolean(existing.certificateRef),
+      shouldClearResultDetails: Boolean(existing.certificateUrl || existing.position),
+      shouldWithdrawSyncedRecord: Boolean(existing.syncedAchievementId || existing.syncedContributionId || wasConfirmed),
+      shouldSync: false,
+      downgradeWinnerToParticipant: existing.role === 'WINNER',
+    }
+  }
+
+  if (attendanceStatus === 'PENDING') {
+    return {
+      registrationStatus: 'REGISTERED',
+      attendanceStatus: 'PENDING',
+      confirmedAt: null,
+      confirmedByUserId: null,
+      shouldClearCertificateRef: Boolean(existing.certificateRef),
+      shouldClearResultDetails: false,
+      shouldWithdrawSyncedRecord: Boolean(existing.syncedAchievementId || existing.syncedContributionId || wasConfirmed),
+      shouldSync: false,
+      downgradeWinnerToParticipant: false,
+    }
+  }
+
+  // attendanceStatus === 'PRESENT' && !confirmParticipation
+  // Explicitly separates physical attendance (PRESENT) from administrative confirmation (CONFIRMED).
+  // Also fixes ABSENT -> PRESENT without confirmation leaving registrationStatus=ABSENT.
+  return {
+    registrationStatus: 'REGISTERED',
+    attendanceStatus: 'PRESENT',
+    confirmedAt: null,
+    confirmedByUserId: null,
+    shouldClearCertificateRef: Boolean(existing.certificateRef),
+    shouldClearResultDetails: false,
+    shouldWithdrawSyncedRecord: Boolean(existing.syncedAchievementId || existing.syncedContributionId || wasConfirmed),
+    shouldSync: false,
+    downgradeWinnerToParticipant: false,
+  }
+}

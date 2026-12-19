@@ -463,32 +463,88 @@ export function AdminEventsWorkspace({
     () => users.filter((u) => u.isActive && u.role.key !== 'STUDENT'),
     [users],
   )
-  const [loadedParticipantsMap, setLoadedParticipantsMap] = useState<
-    Record<string, NonNullable<EventWithDetails['participation']>>
-  >({})
+  type ParticipantRow = NonNullable<EventWithDetails['participation']>[number] & {
+    user: {
+      id: string
+      firstName: string
+      lastName: string
+      email: string
+      student?: { enrollmentNumber: string | null; department: { code: string } | null } | null
+      faculty?: { employeeId: string | null; department: { code: string } | null } | null
+    }
+  }
+  type PagedParticipantState = {
+    eventId: string
+    items: ParticipantRow[]
+    total: number
+    allCount: number
+    page: number
+    pageSize: number
+    totalPages: number
+  }
+  const PARTICIPANTS_PAGE_SIZE = 25
+  const ATTENDANCE_BATCH_SIZE = 250
+
+  const [participantPageState, setParticipantPageState] = useState<PagedParticipantState | null>(null)
+  const [participantsLoading, setParticipantsLoading] = useState(false)
   const [participantsError, setParticipantsError] = useState<string>('')
   const participantSeqRef = useRef(0)
+
+  const [attendanceDraft, setAttendanceDraft] = useState<Record<string, { attendanceStatus: string; confirmParticipation: boolean }>>({})
+  const [attSaving, setAttSaving] = useState(false)
+  const [attSaveProgress, setAttSaveProgress] = useState('')
+  const [attCustomState, setAttCustomState] = useState<EventActionState>(initialState)
+
+  const [participantSearch, setParticipantSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [participantStatusFilter, setParticipantStatusFilter] = useState<'ALL' | 'ACTIVE' | 'CONFIRMED' | 'CANCELLED' | 'PENDING' | 'PRESENT' | 'ABSENT'>('ALL')
+  const [participantPage, setParticipantPage] = useState(1)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(participantSearch), 250)
+    return () => clearTimeout(timer)
+  }, [participantSearch])
 
   const selectedEvent = useMemo(() => {
     const base = events.find((e) => e.id === selectedEventId) ?? events[0] ?? null
     if (!base) return null
-    return {
-      ...base,
-      participation: loadedParticipantsMap[base.id] ?? base.participation ?? [],
-    }
-  }, [events, selectedEventId, loadedParticipantsMap])
+    return base
+  }, [events, selectedEventId])
 
-  const refreshParticipants = (eventId: string) => {
+  const currentParticipants =
+    participantPageState && selectedEvent && participantPageState.eventId === selectedEvent.id
+      ? participantPageState
+      : null
+
+  const refreshParticipants = (
+    eventId: string,
+    opts?: { search?: string; status?: typeof participantStatusFilter; page?: number },
+  ) => {
     const seq = ++participantSeqRef.current
+    setParticipantsLoading(true)
     setParticipantsError('')
-    void loadEventParticipantsAction(eventId)
+    const search = opts?.search ?? debouncedSearch
+    const status = opts?.status ?? participantStatusFilter
+    const page = opts?.page ?? participantPage
+    void loadEventParticipantsAction(eventId, {
+      search,
+      status,
+      page,
+      pageSize: PARTICIPANTS_PAGE_SIZE,
+    })
       .then((res) => {
         if (seq !== participantSeqRef.current) return
         if (res.status === 'success') {
-          setLoadedParticipantsMap((prev) => ({
-            ...prev,
-            [eventId]: res.items as NonNullable<EventWithDetails['participation']>,
-          }))
+          setParticipantPageState({
+            eventId,
+            items: res.items as unknown as ParticipantRow[],
+            total: res.total,
+            allCount: res.allCount,
+            page: res.page,
+            pageSize: res.pageSize,
+            totalPages: res.totalPages,
+          })
+          if (res.page !== page) setParticipantPage(res.page)
         } else {
           setParticipantsError(res.message || 'Could not refresh event participants.')
         }
@@ -498,14 +554,19 @@ export function AdminEventsWorkspace({
           setParticipantsError('Network error while loading event participants.')
         }
       })
+      .finally(() => {
+        if (seq === participantSeqRef.current) setParticipantsLoading(false)
+      })
   }
 
   useEffect(() => {
     if (activeTab !== 'manage' || !selectedEvent?.id) return
-    if (loadedParticipantsMap[selectedEvent.id] !== undefined) return
-    if (selectedEvent.participation && selectedEvent.participation.length > 0) return
-    refreshParticipants(selectedEvent.id)
-  }, [activeTab, selectedEvent?.id])
+    refreshParticipants(selectedEvent.id, {
+      search: debouncedSearch,
+      status: participantStatusFilter,
+      page: participantPage,
+    })
+  }, [activeTab, selectedEvent?.id, debouncedSearch, participantStatusFilter, participantPage])
 
   const filteredEvents = useMemo(
     () => events.filter((e) => statusFilter === 'ALL' || e.status === statusFilter),
@@ -514,39 +575,114 @@ export function AdminEventsWorkspace({
 
   // Manage tab states
   const [importState, importAction, importPending] = useActionState(bulkImportParticipantsAction, initialState)
-  const [attState, attAction, attPending] = useActionState(updateAttendanceAction, initialState)
   const [resState, resAction, resPending] = useActionState(bulkEnterEventResultsAction, initialState)
   const [syncState, syncAction, syncPending] = useActionState(syncEventToProfilesAction, initialState)
   const [compState, compAction, compPending] = useActionState(saveEventCompletionAction, initialState)
   const [catState, catAction, catPending] = useActionState(upsertEventCategoryAction, initialState)
 
-  // G06: Invalidate and reload cached participant data after any mutation
-  useEffect(() => {
-    if (!selectedEventId) return
-    if (
-      importState.status === 'success' ||
-      attState.status === 'success' ||
-      resState.status === 'success' ||
-      syncState.status === 'success'
-    ) {
-      setLoadedParticipantsMap((prev) => {
-        if (!(selectedEventId in prev)) return prev
-        const next = { ...prev }
-        delete next[selectedEventId]
-        return next
-      })
-      if (attState.status === 'success') {
-        setAttendanceDraft({})
-      }
-      refreshParticipants(selectedEventId)
-    }
-  }, [importState, attState, resState, syncState, selectedEventId])
+  // A06: Process each action response EXACTLY ONCE so stale success states never wipe new attendance drafts
+  const lastImportRef = useRef<EventActionState>(importState)
+  const lastResRef = useRef<EventActionState>(resState)
+  const lastSyncRef = useRef<EventActionState>(syncState)
 
-  const [attendanceDraft, setAttendanceDraft] = useState<Record<string, { attendanceStatus: string; confirmParticipation: boolean }>>({})
-  const [participantSearch, setParticipantSearch] = useState('')
-  const [participantStatusFilter, setParticipantStatusFilter] = useState<'ALL' | 'ACTIVE' | 'CANCELLED' | 'PENDING' | 'PRESENT' | 'ABSENT'>('ALL')
-  const [participantPage, setParticipantPage] = useState(1)
-  const PARTICIPANTS_PAGE_SIZE = 25
+  useEffect(() => {
+    if (!selectedEvent?.id) return
+    let shouldRefresh = false
+    if (importState !== lastImportRef.current) {
+      lastImportRef.current = importState
+      if (importState.status === 'success') shouldRefresh = true
+    }
+    if (resState !== lastResRef.current) {
+      lastResRef.current = resState
+      if (resState.status === 'success') shouldRefresh = true
+    }
+    if (syncState !== lastSyncRef.current) {
+      lastSyncRef.current = syncState
+      if (syncState.status === 'success') shouldRefresh = true
+    }
+    if (shouldRefresh) {
+      refreshParticipants(selectedEvent.id)
+    }
+  }, [importState, resState, syncState, selectedEvent?.id])
+
+  const handleSaveAttendance = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!selectedEvent?.id || attSaving) return
+    const targetEventId = selectedEvent.id
+    const entries = Object.entries(attendanceDraft).map(([userId, d]) => ({
+      userId,
+      attendanceStatus: d.attendanceStatus,
+      confirmParticipation: d.confirmParticipation,
+    }))
+    if (entries.length === 0) return
+
+    setAttSaving(true)
+    setAttCustomState(initialState)
+    const totalBatches = Math.ceil(entries.length / ATTENDANCE_BATCH_SIZE)
+    let savedCount = 0
+
+    try {
+      for (let i = 0; i < totalBatches; i++) {
+        const chunk = entries.slice(i * ATTENDANCE_BATCH_SIZE, (i + 1) * ATTENDANCE_BATCH_SIZE)
+        setAttSaveProgress(
+          totalBatches > 1
+            ? `Saving batch ${i + 1} of ${totalBatches} (${savedCount}/${entries.length})…`
+            : 'Saving…',
+        )
+        const fd = new FormData()
+        fd.set('eventId', targetEventId)
+        fd.set('entriesJson', JSON.stringify(chunk))
+        const result = await updateAttendanceAction(initialState, fd)
+        if (result.status !== 'success') {
+          setAttCustomState({
+            status: 'error',
+            message:
+              savedCount > 0
+                ? `Saved ${savedCount}/${entries.length} before failure in batch ${i + 1}: ${result.message}`
+                : result.message,
+          })
+          refreshParticipants(targetEventId)
+          return
+        }
+        savedCount += chunk.length
+        // A06: Only clear draft entries whose value still matches what was actually submitted in this batch
+        setAttendanceDraft((prev) => {
+          const next = { ...prev }
+          for (const item of chunk) {
+            const cur = next[item.userId]
+            if (
+              cur &&
+              cur.attendanceStatus === item.attendanceStatus &&
+              cur.confirmParticipation === item.confirmParticipation
+            ) {
+              delete next[item.userId]
+            }
+          }
+          return next
+        })
+      }
+      setAttCustomState({
+        status: 'success',
+        message:
+          totalBatches > 1
+            ? `Saved ${savedCount} participant change(s) across ${totalBatches} batches.`
+            : `Updated ${savedCount} participant record(s).`,
+      })
+      refreshParticipants(targetEventId)
+    } catch {
+      setAttCustomState({
+        status: 'error',
+        message:
+          savedCount > 0
+            ? `Saved ${savedCount}/${entries.length} before a network error. Remaining changes are preserved for retry.`
+            : 'Network error while saving attendance. Your changes are preserved for retry.',
+      })
+    } finally {
+      setAttSaving(false)
+      setAttSaveProgress('')
+    }
+  }
+
   const makeEmptyResultRow = () => ({
     rowId: `row-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
     userId: '',
@@ -561,15 +697,18 @@ export function AdminEventsWorkspace({
   const handleSelectEvent = (nextEventId: string) => {
     if (nextEventId === selectedEventId) return
     const hasUnsavedResults = resultRows.some((r) => r.userId || r.position.trim() || r.certificateUrl.trim())
-    if (hasUnsavedResults && typeof window !== 'undefined') {
-      const ok = window.confirm('Switch active event? Unsaved result entries for the current event will be cleared.')
+    const hasUnsavedAttendance = Object.keys(attendanceDraft).length > 0
+    if ((hasUnsavedResults || hasUnsavedAttendance) && typeof window !== 'undefined') {
+      const ok = window.confirm('Switch active event? Unsaved attendance or result changes for the current event will be cleared.')
       if (!ok) return
     }
     participantSeqRef.current += 1
     setParticipantsError('')
+    setAttCustomState(initialState)
     setSelectedEventId(nextEventId)
     setAttendanceDraft({})
     setParticipantSearch('')
+    setDebouncedSearch('')
     setParticipantStatusFilter('ALL')
     setParticipantPage(1)
     setResultRows([makeEmptyResultRow()])
@@ -836,43 +975,22 @@ export function AdminEventsWorkspace({
                   </div>
                 </div>
 
-                {selectedEvent.participation && selectedEvent.participation.length > 0 ? (() => {
-                  const allParticipants = selectedEvent.participation
-                  const q = participantSearch.trim().toLowerCase()
-                  const filteredParticipants = allParticipants.filter((p) => {
-                    if (participantStatusFilter === 'ACTIVE' && p.registrationStatus === 'CANCELLED') return false
-                    if (participantStatusFilter === 'CANCELLED' && p.registrationStatus !== 'CANCELLED') return false
-                    if (participantStatusFilter === 'PENDING' && (p.registrationStatus === 'CANCELLED' || p.attendanceStatus !== 'PENDING')) return false
-                    if (participantStatusFilter === 'PRESENT' && (p.registrationStatus === 'CANCELLED' || !['PRESENT', 'ATTENDED'].includes(p.attendanceStatus))) return false
-                    if (participantStatusFilter === 'ABSENT' && (p.registrationStatus === 'CANCELLED' || p.attendanceStatus !== 'ABSENT')) return false
-                    if (q) {
-                      const hay = `${p.user.firstName} ${p.user.lastName} ${p.user.email}`.toLowerCase()
-                      if (!hay.includes(q)) return false
-                    }
-                    return true
-                  })
-                  const totalParticipantPages = Math.max(1, Math.ceil(filteredParticipants.length / PARTICIPANTS_PAGE_SIZE))
-                  const safePage = Math.min(participantPage, totalParticipantPages)
-                  const pagedParticipants = filteredParticipants.slice(
-                    (safePage - 1) * PARTICIPANTS_PAGE_SIZE,
-                    safePage * PARTICIPANTS_PAGE_SIZE,
-                  )
-                  const changedEntries = Object.entries(attendanceDraft)
-                    .filter(([userId]) => {
-                      const row = allParticipants.find((p) => p.userId === userId)
-                      return Boolean(row && row.registrationStatus !== 'CANCELLED')
-                    })
-                    .map(([userId, d]) => ({
-                      userId,
-                      attendanceStatus: d.attendanceStatus,
-                      confirmParticipation: d.confirmParticipation,
-                    }))
+                {participantsError && (
+                  <p role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {participantsError}
+                  </p>
+                )}
+
+                {(() => {
+                  const pagedParticipants = currentParticipants?.items ?? []
+                  const totalFiltered = currentParticipants?.total ?? 0
+                  const allCount = currentParticipants?.allCount ?? 0
+                  const safePage = currentParticipants?.page ?? participantPage
+                  const totalParticipantPages = currentParticipants?.totalPages ?? 1
+                  const draftCount = Object.keys(attendanceDraft).length
 
                   return (
-                  <form action={attAction} className="space-y-4">
-                    <input type="hidden" name="eventId" value={selectedEvent.id} />
-                    <input type="hidden" name="entriesJson" value={JSON.stringify(changedEntries)} />
-
+                  <form onSubmit={handleSaveAttendance} className="space-y-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="search"
@@ -881,7 +999,7 @@ export function AdminEventsWorkspace({
                           setParticipantSearch(e.target.value)
                           setParticipantPage(1)
                         }}
-                        placeholder="Search participant name or email…"
+                        placeholder="Search name, email, enrollment or employee ID…"
                         aria-label="Search registered participants"
                         className="min-h-[38px] min-w-[220px] flex-1 rounded-lg border border-input bg-background px-3 py-1.5 text-xs"
                       />
@@ -894,120 +1012,141 @@ export function AdminEventsWorkspace({
                         aria-label="Filter participants by status"
                         className="min-h-[38px] rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
                       >
-                        <option value="ALL">All ({allParticipants.length})</option>
+                        <option value="ALL">All ({allCount})</option>
                         <option value="ACTIVE">Active only</option>
+                        <option value="CONFIRMED">Confirmed</option>
                         <option value="PENDING">Pending attendance</option>
                         <option value="PRESENT">Present / Attended</option>
                         <option value="ABSENT">Absent</option>
                         <option value="CANCELLED">Cancelled (historical)</option>
                       </select>
-                      {changedEntries.length > 0 && (
+                      {draftCount > 0 && (
                         <button
                           type="button"
                           onClick={() => setAttendanceDraft({})}
-                          className="min-h-[38px] rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted"
+                          disabled={attSaving}
+                          className="min-h-[38px] rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted disabled:opacity-50"
                         >
-                          Discard {changedEntries.length} change(s)
+                          Discard {draftCount} change(s)
                         </button>
                       )}
                     </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-border font-semibold uppercase tracking-wider text-muted-foreground">
-                            <th className="pb-2.5 pr-4">Participant</th>
-                            <th className="pb-2.5 pr-4">Role / Team</th>
-                            <th className="pb-2.5 pr-4">Reg Status</th>
-                            <th className="pb-2.5 pr-4">Attendance</th>
-                            <th className="pb-2.5 pr-4">Confirm &amp; Sync</th>
-                            <th className="pb-2.5">Profile / Cert</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                          {pagedParticipants.map((p) => {
-                            const isCancelled = p.registrationStatus === 'CANCELLED'
-                            const draft = attendanceDraft[p.userId] ?? {
-                              attendanceStatus: p.attendanceStatus === 'ATTENDED' ? 'PRESENT' : (p.attendanceStatus ?? 'PENDING'),
-                              confirmParticipation: p.registrationStatus === 'CONFIRMED',
-                            }
-                            return (
-                              <tr key={p.id} className={isCancelled ? 'opacity-60' : undefined}>
-                                <td className="py-2.5 pr-4 font-medium text-foreground">
-                                  {p.user.firstName} {p.user.lastName}
-                                  <div className="text-[11px] text-muted-foreground">{p.user.email}</div>
-                                </td>
-                                <td className="py-2.5 pr-4">
-                                  {p.role}{p.position ? ` (${p.position})` : ''}
-                                  {p.teamName && <div className="text-[11px] text-muted-foreground">Team: {p.teamName}</div>}
-                                </td>
-                                <td className="py-2.5 pr-4">
-                                  <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold">
-                                    {isCancelled ? 'CANCELLED (read-only)' : p.registrationStatus}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 pr-4">
-                                  <select
-                                    disabled={isCancelled}
-                                    value={draft.attendanceStatus}
-                                    onChange={(e) =>
-                                      setAttendanceDraft((prev) => ({
-                                        ...prev,
-                                        [p.userId]: { ...draft, attendanceStatus: e.target.value },
-                                      }))
-                                    }
-                                    className="rounded-lg border border-input bg-background px-2 py-1 text-xs disabled:cursor-not-allowed"
-                                  >
-                                    <option value="PENDING">Pending</option>
-                                    <option value="PRESENT">Present</option>
-                                    <option value="ABSENT">Absent</option>
-                                  </select>
-                                </td>
-                                <td className="py-2.5 pr-4">
-                                  <input
-                                    type="checkbox"
-                                    disabled={isCancelled}
-                                    checked={draft.confirmParticipation}
-                                    onChange={(e) =>
-                                      setAttendanceDraft((prev) => ({
-                                        ...prev,
-                                        [p.userId]: { ...draft, confirmParticipation: e.target.checked },
-                                      }))
-                                    }
-                                  />
-                                </td>
-                                <td className="py-2.5 font-mono text-[11px] text-muted-foreground">
-                                  {p.certificateRef ?? (p.syncedAchievementId || p.syncedContributionId ? 'Synced' : '—')}
-                                </td>
-                              </tr>
-                            )
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                    {participantsLoading && !currentParticipants ? (
+                      <p className="py-6 text-center text-xs text-muted-foreground">Loading participants…</p>
+                    ) : pagedParticipants.length === 0 ? (
+                      <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+                        {allCount === 0
+                          ? 'No participants registered yet. Use Bulk Import below or wait for registrations.'
+                          : 'No participants match the current search or filter.'}
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-border font-semibold uppercase tracking-wider text-muted-foreground">
+                              <th className="pb-2.5 pr-4">Participant</th>
+                              <th className="pb-2.5 pr-4">Role / Team</th>
+                              <th className="pb-2.5 pr-4">Reg Status</th>
+                              <th className="pb-2.5 pr-4">Attendance</th>
+                              <th className="pb-2.5 pr-4">Confirm &amp; Sync</th>
+                              <th className="pb-2.5">Profile / Cert</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {pagedParticipants.map((p) => {
+                              const isCancelled = p.registrationStatus === 'CANCELLED'
+                              const institutionalId = p.user.student?.enrollmentNumber ?? p.user.faculty?.employeeId ?? null
+                              const deptCode = p.user.student?.department?.code ?? p.user.faculty?.department?.code ?? null
+                              const draft = attendanceDraft[p.userId] ?? {
+                                attendanceStatus: p.attendanceStatus === 'ATTENDED' ? 'PRESENT' : (p.attendanceStatus ?? 'PENDING'),
+                                confirmParticipation: p.registrationStatus === 'CONFIRMED',
+                              }
+                              return (
+                                <tr key={p.id} className={isCancelled ? 'opacity-60' : undefined}>
+                                  <td className="py-2.5 pr-4 font-medium text-foreground">
+                                    {p.user.firstName} {p.user.lastName}
+                                    <div className="text-[11px] text-muted-foreground">
+                                      {p.user.email}
+                                      {institutionalId ? ` · ${institutionalId}` : ''}
+                                      {deptCode ? ` (${deptCode})` : ''}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 pr-4">
+                                    {p.role}{p.position ? ` (${p.position})` : ''}
+                                    {p.teamName && <div className="text-[11px] text-muted-foreground">Team: {p.teamName}</div>}
+                                  </td>
+                                  <td className="py-2.5 pr-4">
+                                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold">
+                                      {isCancelled ? 'CANCELLED (read-only)' : p.registrationStatus}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 pr-4">
+                                    <select
+                                      disabled={isCancelled || attSaving}
+                                      value={draft.attendanceStatus}
+                                      aria-label={`Attendance for ${p.user.firstName} ${p.user.lastName}`}
+                                      onChange={(e) =>
+                                        setAttendanceDraft((prev) => ({
+                                          ...prev,
+                                          [p.userId]: { ...draft, attendanceStatus: e.target.value },
+                                        }))
+                                      }
+                                      className="rounded-lg border border-input bg-background px-2 py-1 text-xs disabled:cursor-not-allowed"
+                                    >
+                                      <option value="PENDING">Pending</option>
+                                      <option value="PRESENT">Present</option>
+                                      <option value="ABSENT">Absent</option>
+                                    </select>
+                                  </td>
+                                  <td className="py-2.5 pr-4">
+                                    <input
+                                      type="checkbox"
+                                      disabled={isCancelled || attSaving}
+                                      checked={draft.confirmParticipation}
+                                      aria-label={`Confirm participation for ${p.user.firstName} ${p.user.lastName}`}
+                                      onChange={(e) =>
+                                        setAttendanceDraft((prev) => ({
+                                          ...prev,
+                                          [p.userId]: { ...draft, confirmParticipation: e.target.checked },
+                                        }))
+                                      }
+                                    />
+                                  </td>
+                                  <td className="py-2.5 font-mono text-[11px] text-muted-foreground">
+                                    {p.certificateRef ?? (p.syncedAchievementId || p.syncedContributionId ? 'Synced' : '—')}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <button
                           type="submit"
-                          disabled={attPending || changedEntries.length === 0}
+                          disabled={attSaving || draftCount === 0}
                           className="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
                         >
-                          {attPending
-                            ? 'Saving…'
-                            : changedEntries.length > 0
-                              ? `Save ${changedEntries.length} Change(s)`
+                          {attSaving
+                            ? (attSaveProgress || 'Saving…')
+                            : draftCount > 0
+                              ? `Save ${draftCount} Change(s)`
                               : 'Save Attendance & Confirm'}
                         </button>
-                        <ActionMessage state={attState} />
+                        <ActionMessage state={attCustomState} />
                       </div>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <span>
-                          Page {safePage} of {totalParticipantPages} ({filteredParticipants.length} shown)
+                          {participantsLoading ? 'Loading… · ' : ''}
+                          Page {safePage} of {totalParticipantPages} ({totalFiltered} matching)
                         </span>
                         <button
                           type="button"
-                          disabled={safePage <= 1}
+                          disabled={safePage <= 1 || participantsLoading}
                           onClick={() => setParticipantPage((n) => Math.max(1, n - 1))}
                           className="rounded-lg border border-border px-2.5 py-1 disabled:opacity-40"
                         >
@@ -1015,7 +1154,7 @@ export function AdminEventsWorkspace({
                         </button>
                         <button
                           type="button"
-                          disabled={safePage >= totalParticipantPages}
+                          disabled={safePage >= totalParticipantPages || participantsLoading}
                           onClick={() => setParticipantPage((n) => Math.min(totalParticipantPages, n + 1))}
                           className="rounded-lg border border-border px-2.5 py-1 disabled:opacity-40"
                         >
@@ -1025,9 +1164,7 @@ export function AdminEventsWorkspace({
                     </div>
                   </form>
                   )
-                })() : (
-                  <p className="text-xs text-muted-foreground">No participants registered yet. Use Bulk Import below or wait for registrations.</p>
-                )}
+                })()}
               </section>
 
               {/* Bulk Import Participants */}

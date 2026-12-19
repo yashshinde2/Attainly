@@ -21,16 +21,20 @@ import {
   updateEvent,
   updateEventAttendance,
   upsertEventCategory,
+  type EventParticipantsQueryOptions,
   type ParticipationResultItem,
 } from '@/lib/server/services/event'
 
 export type EventActionState = { status: 'idle' | 'success' | 'error'; message: string }
 
-export async function loadEventParticipantsAction(eventId: string) {
+export async function loadEventParticipantsAction(
+  eventId: string,
+  options?: EventParticipantsQueryOptions,
+) {
   try {
     const principal = await getCurrentPrincipal()
-    const items = await getEventParticipantsForManagement(principal, eventId)
-    return { status: 'success' as const, items }
+    const result = await getEventParticipantsForManagement(principal, eventId, options)
+    return { status: 'success' as const, ...result }
   } catch (error) {
     return { status: 'error' as const, message: sanitizeActionError(error, 'Failed to load event participants.') }
   }

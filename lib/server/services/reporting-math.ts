@@ -176,13 +176,12 @@ export interface EventParticipationMetricRow {
 export function computeEventParticipationMetrics(rows: EventParticipationMetricRow[]) {
   const active = rows.filter((r) => r.registrationStatus !== 'CANCELLED')
   const cancelled = rows.filter((r) => r.registrationStatus === 'CANCELLED')
+  // A02: Explicit administrative confirmation is distinct from physical attendance.
+  // Intentional legacy exception: registrationStatus === 'ATTENDED' (when not ABSENT) counts as confirmed.
   const confirmed = active.filter(
     (r) =>
       r.attendanceStatus !== 'ABSENT' &&
-      (r.registrationStatus === 'CONFIRMED' ||
-        r.registrationStatus === 'ATTENDED' ||
-        r.attendanceStatus === 'PRESENT' ||
-        r.attendanceStatus === 'ATTENDED'),
+      (r.registrationStatus === 'CONFIRMED' || r.registrationStatus === 'ATTENDED'),
   )
   const attended = active.filter(
     (r) =>
