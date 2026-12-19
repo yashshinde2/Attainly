@@ -31,6 +31,7 @@ async function main() {
       targetFingerprint: target.targetFingerprint,
       targetHost: target.host,
       targetDatabase: target.database,
+      ...(process.env.ATTAINLY_DEMO_MANIFEST_PATH ? { manifestPath: process.env.ATTAINLY_DEMO_MANIFEST_PATH } : {}),
     })
     if (target.dryRun) {
       console.log(JSON.stringify({ dryRun: true, target: { host: target.host, database: target.database }, counts: res.manifest.counts }, null, 2))
