@@ -12,23 +12,35 @@ import { SESSION_ABSOLUTE_LIMIT_MS, SESSION_INACTIVITY_LIMIT_MS, evaluateSession
 const PG17_URL = process.env.ATTAINLY_PG17_TEST_URL
 const skipReason = PG17_URL ? false : 'ATTAINLY_PG17_TEST_URL not set'
 
-test('A07: deterministic 60-minute absolute session limit ignores continued activity', () => {
+test('A07: deterministic 60-minute absolute & 15-minute inactivity boundaries', () => {
   const issuedAt = Date.UTC(2026, 11, 19, 9, 0, 0)
-  const at59m = issuedAt + 59 * 60 * 1000
-  const at60m = issuedAt + SESSION_ABSOLUTE_LIMIT_MS
-
-  const okCheck = evaluateSessionTimeouts(
-    { sessionId: 'sess-test-0001', issuedAt, lastActivityAt: at59m },
-    at59m + 1000,
+  const validJustBeforeAbs = evaluateSessionTimeouts(
+    { sessionId: 'sess-test-0001', issuedAt, lastActivityAt: issuedAt + SESSION_ABSOLUTE_LIMIT_MS - 2000 },
+    issuedAt + SESSION_ABSOLUTE_LIMIT_MS - 1000,
   )
-  assert.equal(okCheck.valid, true)
+  assert.equal(validJustBeforeAbs.valid, true)
 
-  const expiredCheck = evaluateSessionTimeouts(
-    { sessionId: 'sess-test-0001', issuedAt, lastActivityAt: at60m - 1000 },
-    at60m,
+  const exactAbs = evaluateSessionTimeouts(
+    { sessionId: 'sess-test-0001', issuedAt, lastActivityAt: issuedAt + SESSION_ABSOLUTE_LIMIT_MS - 1000 },
+    issuedAt + SESSION_ABSOLUTE_LIMIT_MS,
   )
-  assert.equal(expiredCheck.valid, false)
-  assert.equal(expiredCheck.reason, 'ABSOLUTE_TIMEOUT')
+  assert.equal(exactAbs.valid, false)
+  assert.equal(exactAbs.reason, 'ABSOLUTE_TIMEOUT')
+
+  const afterAbs = evaluateSessionTimeouts(
+    { sessionId: 'sess-test-0001', issuedAt, lastActivityAt: issuedAt + SESSION_ABSOLUTE_LIMIT_MS - 500 },
+    issuedAt + SESSION_ABSOLUTE_LIMIT_MS + 5000,
+  )
+  assert.equal(afterAbs.valid, false)
+  assert.equal(afterAbs.reason, 'ABSOLUTE_TIMEOUT')
+
+  // Independent 15-minute inactivity boundary (well before 60-minute absolute limit)
+  const exactIdle = evaluateSessionTimeouts(
+    { sessionId: 'sess-test-0001', issuedAt, lastActivityAt: issuedAt + 60_000 },
+    issuedAt + 60_000 + SESSION_INACTIVITY_LIMIT_MS,
+  )
+  assert.equal(exactIdle.valid, false)
+  assert.equal(exactIdle.reason, 'INACTIVITY_TIMEOUT')
 })
 
 test('A06 PG17: GREATEST heartbeat monotonic ordering, concurrency, revocation & expiry', { skip: skipReason }, async () => {
