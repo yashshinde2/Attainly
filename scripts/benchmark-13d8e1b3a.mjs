@@ -50,7 +50,6 @@ function csvCell(v) {
 
 async function waitForPageReady(page) {
   await page.locator('main h1, main h2').first().waitFor({ state: 'visible', timeout: 15000 })
-  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {})
 }
 
 async function login(page, email, pw) {
@@ -107,6 +106,9 @@ async function runChromiumMatrix() {
         let fails = 0
 
         for (let i = 0; i < SAMPLES; i++) {
+          if (i % 25 === 0) {
+            process.stderr.write(`[chromium] ${t.name} ${i}/${SAMPLES}\n`)
+          }
           if (new URL(page.url()).pathname !== t.start) {
             await page.goto(`${BASE_URL}${t.start}`, { waitUntil: 'domcontentloaded' })
           }
