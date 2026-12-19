@@ -721,12 +721,39 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
     if (!lockedEvent) throw new Error('Event not found.')
 
     for (const entry of data.entries) {
+      const existingPart = await tx.eventParticipation.findUnique({
+        where: {
+          institutionId_eventId_userId: {
+            institutionId,
+            eventId: data.eventId,
+            userId: entry.userId,
+          },
+        },
+        select: { registrationStatus: true },
+      })
+      if (!existingPart) {
+        throw new Error('Participant record not found for this event.')
+      }
+      if (existingPart.registrationStatus === 'CANCELLED') {
+        throw new Error('Cannot modify attendance or confirm a cancelled registration. Re-register explicitly first.')
+      }
+
+      const isConfirming = entry.attendanceStatus === 'PRESENT' && entry.confirmParticipation
       const regStatus =
-        entry.attendanceStatus === 'PRESENT' && entry.confirmParticipation
+        isConfirming
           ? 'CONFIRMED'
           : entry.attendanceStatus === 'ABSENT'
             ? 'ABSENT'
-            : undefined
+            : entry.attendanceStatus === 'PENDING'
+              ? 'REGISTERED'
+              : !entry.confirmParticipation && existingPart.registrationStatus === 'CONFIRMED'
+                ? 'REGISTERED'
+                : undefined
+
+      const clearConfirmation =
+        entry.attendanceStatus === 'ABSENT' ||
+        entry.attendanceStatus === 'PENDING' ||
+        !entry.confirmParticipation
 
       const updatedPart = await tx.eventParticipation.update({
         where: {
@@ -739,9 +766,11 @@ export async function updateEventAttendance(principal: AuthenticatedPrincipal, r
         data: {
           attendanceStatus: entry.attendanceStatus,
           ...(regStatus ? { registrationStatus: regStatus } : {}),
-          ...(entry.confirmParticipation && entry.attendanceStatus === 'PRESENT'
+          ...(isConfirming
             ? { confirmedAt: new Date(), confirmedByUserId: principal.userId }
-            : {}),
+            : clearConfirmation
+              ? { confirmedAt: null, confirmedByUserId: null }
+              : {}),
           ...(entry.attendanceStatus === 'ABSENT'
             ? { syncedAchievementId: null, syncedContributionId: null }
             : {}),
@@ -1079,12 +1108,12 @@ export async function getEventReportsSummary(
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'
                 AND "attendanceStatus" <> 'ABSENT'
-                AND ("registrationStatus" IN ('CONFIRMED', 'ATTENDED') OR "attendanceStatus" = 'PRESENT')
+                AND ("registrationStatus" IN ('CONFIRMED', 'ATTENDED') OR "attendanceStatus" IN ('PRESENT', 'ATTENDED'))
             )::int AS confirmed_count,
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'
                 AND (
-                  "attendanceStatus" = 'PRESENT'
+                  "attendanceStatus" IN ('PRESENT', 'ATTENDED')
                   OR ("attendanceStatus" <> 'ABSENT' AND "registrationStatus" = 'ATTENDED')
                 )
             )::int AS attended_count,
@@ -1094,7 +1123,7 @@ export async function getEventReportsSummary(
             COUNT(*) FILTER (
               WHERE "registrationStatus" <> 'CANCELLED'
                 AND "attendanceStatus" <> 'ABSENT'
-                AND "attendanceStatus" <> 'PRESENT'
+                AND "attendanceStatus" NOT IN ('PRESENT', 'ATTENDED')
                 AND "registrationStatus" <> 'ATTENDED'
             )::int AS pending_count,
             COUNT(*) FILTER (

@@ -181,11 +181,13 @@ export function computeEventParticipationMetrics(rows: EventParticipationMetricR
       r.attendanceStatus !== 'ABSENT' &&
       (r.registrationStatus === 'CONFIRMED' ||
         r.registrationStatus === 'ATTENDED' ||
-        r.attendanceStatus === 'PRESENT'),
+        r.attendanceStatus === 'PRESENT' ||
+        r.attendanceStatus === 'ATTENDED'),
   )
   const attended = active.filter(
     (r) =>
       r.attendanceStatus === 'PRESENT' ||
+      r.attendanceStatus === 'ATTENDED' ||
       (r.attendanceStatus !== 'ABSENT' && r.registrationStatus === 'ATTENDED'),
   )
   const absent = active.filter((r) => r.attendanceStatus === 'ABSENT')
@@ -194,6 +196,7 @@ export function computeEventParticipationMetrics(rows: EventParticipationMetricR
     (r) =>
       r.attendanceStatus !== 'ABSENT' &&
       r.attendanceStatus !== 'PRESENT' &&
+      r.attendanceStatus !== 'ATTENDED' &&
       r.registrationStatus !== 'ATTENDED',
   )
   const winners = active.filter((r) => r.role === 'WINNER')
