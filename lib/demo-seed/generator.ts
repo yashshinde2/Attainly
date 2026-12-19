@@ -153,14 +153,17 @@ export async function generateDypsemDemoDataset(
 
   const startedAt = Date.now()
   const refDate = new Date(`${config.referenceDate}T12:00:00.000Z`)
-  const allowlistedSet = new Set(config.allowlistedEmails)
+  const includeControlTenant = isLiveMode ? false : (options?.includeControlTenant ?? true)
+  const effectiveAllowlistedEmails = includeControlTenant
+    ? config.allowlistedEmails
+    : config.allowlistedEmails.filter((email) => !email.endsWith(`@${config.controlInstitution.emailDomain}`))
+  const allowlistedSet = new Set(effectiveAllowlistedEmails)
   const requireExternal = isLiveMode || isDemoFlag
   const allowlistedCreds = resolveDemoSeedCredentials({
-    allowlistedEmails: config.allowlistedEmails,
+    allowlistedEmails: effectiveAllowlistedEmails,
     overrides: config.allowlistedCredentials,
     requireExternal,
   })
-  const includeControlTenant = isLiveMode ? false : (options?.includeControlTenant ?? true)
   const instId = config.institution.id
 
   const checkFreshInstitutionCollisions = async (db: PrismaClient) => {
@@ -174,7 +177,7 @@ export async function generateDypsemDemoDataset(
       )
     }
     const existingUsers = await db.user.count({
-      where: { email: { in: config.allowlistedEmails } },
+      where: { email: { in: effectiveAllowlistedEmails } },
     })
     if (existingUsers > 0) {
       throw new Error('Live seed aborted: one or more allowlisted demo emails already exist in target database.')
