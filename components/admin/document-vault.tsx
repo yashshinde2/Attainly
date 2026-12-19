@@ -37,16 +37,24 @@ export function DocumentVaultClient({
   const [search, setSearch] = useState(initialFilters.search)
   const [departmentId, setDepartmentId] = useState(initialFilters.departmentId)
   const [ownerRole, setOwnerRole] = useState(initialFilters.ownerRole)
+  const [entityType, setEntityType] = useState(initialFilters.entityType)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
   const [previewDoc, setPreviewDoc] = useState<VaultItem | null>(null)
   const [isPending, startTransition] = useTransition()
 
+  // Reset stale selections whenever page or displayed document items change
+  useEffect(() => {
+    setSelectedIds([])
+  }, [vault.page, vault.items])
+
   const applyFilters = (page = 1, nextSearch = search) => {
+    setSelectedIds([])
     const p = new URLSearchParams()
     if (nextSearch.trim()) p.set('search', nextSearch.trim())
     if (departmentId) p.set('departmentId', departmentId)
     if (ownerRole) p.set('ownerRole', ownerRole)
+    if (entityType) p.set('entityType', entityType)
     if (page > 1) p.set('page', String(page))
     startTransition(() => {
       router.push(`/admin/documents?${p.toString()}`)
@@ -141,7 +149,26 @@ export function DocumentVaultClient({
           <option value="">All Roles</option>
           <option value="STUDENT">Students</option>
           <option value="FACULTY">Faculty</option>
+          <option value="ADMIN">Admin</option>
         </select>
+        {entityType && (
+          <button
+            type="button"
+            onClick={() => {
+              setEntityType('')
+              const p = new URLSearchParams()
+              if (search.trim()) p.set('search', search.trim())
+              if (departmentId) p.set('departmentId', departmentId)
+              if (ownerRole) p.set('ownerRole', ownerRole)
+              startTransition(() => {
+                router.push(`/admin/documents?${p.toString()}`)
+              })
+            }}
+            className="inline-flex min-h-[46px] items-center gap-1.5 rounded-[11px] border border-border px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            Type: {entityType} ×
+          </button>
+        )}
         <button
           type="button"
           disabled={isPending}
