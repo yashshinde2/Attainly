@@ -70,12 +70,13 @@ export async function touchAuthSessionRecord(params: {
 }) {
   const now = params.now ?? new Date()
   const idleCutoff = new Date(now.getTime() - SESSION_INACTIVITY_LIMIT_MS)
-  // Single atomic UPDATE ... RETURNING avoids an extra SELECT round-trip on every heartbeat
+  // Single atomic UPDATE ... RETURNING avoids an extra SELECT round-trip on every heartbeat.
+  // A06: GREATEST prevents out-of-order older heartbeats from moving lastActivityAt backwards.
   const rows = await prisma.$queryRaw<
     Array<{ id: string; issuedAt: Date; lastActivityAt: Date; expiresAt: Date }>
   >`
     UPDATE "AuthSession"
-    SET "lastActivityAt" = ${now}
+    SET "lastActivityAt" = GREATEST("lastActivityAt", ${now})
     WHERE "id" = ${params.sessionId}
       AND "institution_id" = ${params.institutionId}
       AND "userId" = ${params.userId}
