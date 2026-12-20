@@ -23,32 +23,40 @@ export class PrismaCredentialAuthenticator implements CredentialAuthenticator {
       roleId: string
       passwordHash: string | null
       mustChangePassword: boolean
-      role: { key: string; rolePermissions: Array<{ permission: { key: string } }> }
+      roleKey: string
+      permissionKeys: string[] | null
     }>
 
     try {
+      // Part D optimization: collapse Prisma's 4 sequential nested-select queries into 1 single SQL query
       ;[rate, matches] = await Promise.all([
         checkSharedRateLimit(rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS),
-        prisma.user.findMany({
-          where: { email: normalizedEmail, isActive: true },
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-            institutionId: true,
-            roleId: true,
-            passwordHash: true,
-            mustChangePassword: true,
-            role: {
-              select: {
-                key: true,
-                rolePermissions: { select: { permission: { select: { key: true } } } },
-              },
-            },
-          },
-          take: 2,
-        }),
+        prisma.$queryRaw<typeof matches>`
+          SELECT
+            u."id",
+            u."email",
+            u."firstName",
+            u."lastName",
+            u."institution_id" AS "institutionId",
+            u."roleId",
+            u."passwordHash",
+            u."mustChangePassword",
+            r."key" AS "roleKey",
+            ARRAY_REMOVE(ARRAY_AGG(DISTINCT p."key"), NULL) AS "permissionKeys"
+          FROM "User" u
+          INNER JOIN "Role" r
+            ON r."institution_id" = u."institution_id" AND r."id" = u."roleId"
+          LEFT JOIN "RolePermission" rp
+            ON rp."institution_id" = r."institution_id" AND rp."roleId" = r."id"
+          LEFT JOIN "Permission" p
+            ON p."institution_id" = rp."institution_id" AND p."id" = rp."permissionId"
+          WHERE u."email" = ${normalizedEmail}
+            AND u."isActive" = true
+          GROUP BY
+            u."id", u."email", u."firstName", u."lastName",
+            u."institution_id", u."roleId", u."passwordHash", u."mustChangePassword", r."key"
+          LIMIT 2
+        `,
       ])
     } catch (err) {
       logOperationalEvent('error', 'auth.db_unavailable', {
@@ -75,8 +83,8 @@ export class PrismaCredentialAuthenticator implements CredentialAuthenticator {
       name: `${user.firstName} ${user.lastName}`,
       institutionId: user.institutionId,
       roleId: user.roleId,
-      roleKey: user.role.key,
-      permissions: user.role.rolePermissions.map(({ permission }) => permission.key),
+      roleKey: user.roleKey,
+      permissions: user.permissionKeys ?? [],
       mustChangePassword: user.mustChangePassword,
     }
   }

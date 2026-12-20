@@ -148,4 +148,36 @@ test('A06 PG17: GREATEST heartbeat monotonic ordering, concurrency, revocation &
     now: new Date(t0.getTime() + 10_000),
   })
   assert.equal(afterRace, null, 'Session revoked concurrently with heartbeat must remain revoked')
+
+  // Part A6: Recent activity just before exact 60-minute absolute deadline must be rejected AT 60m
+  const createdAbs = await createAuthSessionRecord({
+    institutionId: adminUser.institutionId,
+    userId: adminUser.id,
+    now: t0,
+  })
+  // Keep session active within 15m idle windows up to 59m50s
+  for (const mins of [14, 28, 42, 56]) {
+    const keep = await touchAuthSessionRecord({
+      sessionId: createdAbs.sessionId,
+      institutionId: adminUser.institutionId,
+      userId: adminUser.id,
+      now: new Date(t0.getTime() + mins * 60_000),
+    })
+    assert.ok(keep, `Heartbeat at +${mins}m must succeed`)
+  }
+  const recentBeforeAbs = new Date(t0.getTime() + SESSION_ABSOLUTE_LIMIT_MS - 10_000)
+  const validJustBefore = await touchAuthSessionRecord({
+    sessionId: createdAbs.sessionId,
+    institutionId: adminUser.institutionId,
+    userId: adminUser.id,
+    now: recentBeforeAbs,
+  })
+  assert.ok(validJustBefore, 'Heartbeat 10s before 60m absolute deadline must succeed')
+  const rejectedAtExactAbs = await touchAuthSessionRecord({
+    sessionId: createdAbs.sessionId,
+    institutionId: adminUser.institutionId,
+    userId: adminUser.id,
+    now: new Date(t0.getTime() + SESSION_ABSOLUTE_LIMIT_MS),
+  })
+  assert.equal(rejectedAtExactAbs, null, 'Heartbeat exactly at 60m absolute deadline must be rejected despite recent activity')
 })

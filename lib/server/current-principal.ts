@@ -68,50 +68,104 @@ const getCachedDbUserContext = cache(async () => {
   const sessionId = session?.sessionId
   if (!user?.id || !user.institutionId || !sessionId) throw new AuthenticationRequiredError()
 
-  return prisma.user.findUnique({
-    where: {
-      institutionId_id: {
-        institutionId: user.institutionId,
-        id: user.id,
-      },
-    },
-    select: {
-      id: true,
-      institutionId: true,
-      roleId: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      isActive: true,
-      mustChangePassword: true,
-      authSessions: {
-        where: { id: sessionId },
-        select: { id: true, revokedAt: true, expiresAt: true, lastActivityAt: true },
-        take: 1,
-      },
-      role: {
-        select: {
-          key: true,
-          name: true,
-          rolePermissions: {
-            select: {
-              permission: { select: { key: true } },
-            },
+  // Part D optimization: collapse Prisma's 7 sequential nested-select queries into 1 single SQL query
+  const rows = await prisma.$queryRaw<
+    Array<{
+      id: string
+      institutionId: string
+      roleId: string
+      firstName: string
+      lastName: string
+      email: string
+      isActive: boolean
+      mustChangePassword: boolean
+      roleKey: string
+      roleName: string
+      permissionKeys: string[] | null
+      institutionName: string | null
+      academicYearLabel: string | null
+      sessionDbId: string | null
+      sessionRevokedAt: Date | null
+      sessionExpiresAt: Date | null
+      sessionLastActivityAt: Date | null
+    }>
+  >`
+    SELECT
+      u."id",
+      u."institution_id" AS "institutionId",
+      u."roleId",
+      u."firstName",
+      u."lastName",
+      u."email",
+      u."isActive",
+      u."mustChangePassword",
+      r."key" AS "roleKey",
+      r."name" AS "roleName",
+      ARRAY_REMOVE(ARRAY_AGG(DISTINCT p."key"), NULL) AS "permissionKeys",
+      i."name" AS "institutionName",
+      ay."label" AS "academicYearLabel",
+      s."id" AS "sessionDbId",
+      s."revokedAt" AS "sessionRevokedAt",
+      s."expiresAt" AS "sessionExpiresAt",
+      s."lastActivityAt" AS "sessionLastActivityAt"
+    FROM "User" u
+    INNER JOIN "Role" r
+      ON r."institution_id" = u."institution_id" AND r."id" = u."roleId"
+    LEFT JOIN "RolePermission" rp
+      ON rp."institution_id" = r."institution_id" AND rp."roleId" = r."id"
+    LEFT JOIN "Permission" p
+      ON p."institution_id" = rp."institution_id" AND p."id" = rp."permissionId"
+    LEFT JOIN "Institution" i
+      ON i."id" = u."institution_id"
+    LEFT JOIN LATERAL (
+      SELECT "label" FROM "AcademicYear"
+      WHERE "institution_id" = u."institution_id" AND "isCurrent" = true
+      LIMIT 1
+    ) ay ON true
+    LEFT JOIN "AuthSession" s
+      ON s."id" = ${sessionId}
+      AND s."institution_id" = u."institution_id"
+      AND s."userId" = u."id"
+    WHERE u."institution_id" = ${user.institutionId}
+      AND u."id" = ${user.id}
+    GROUP BY
+      u."id", u."institution_id", u."roleId", u."firstName", u."lastName", u."email",
+      u."isActive", u."mustChangePassword", r."key", r."name", i."name", ay."label",
+      s."id", s."revokedAt", s."expiresAt", s."lastActivityAt"
+    LIMIT 1
+  `
+
+  const row = rows[0]
+  if (!row) return null
+  return {
+    id: row.id,
+    institutionId: row.institutionId,
+    roleId: row.roleId,
+    firstName: row.firstName,
+    lastName: row.lastName,
+    email: row.email,
+    isActive: row.isActive,
+    mustChangePassword: row.mustChangePassword,
+    authSessions: row.sessionDbId
+      ? [
+          {
+            id: row.sessionDbId,
+            revokedAt: row.sessionRevokedAt,
+            expiresAt: row.sessionExpiresAt ?? new Date(0),
+            lastActivityAt: row.sessionLastActivityAt ?? new Date(0),
           },
-        },
-      },
-      institution: {
-        select: {
-          name: true,
-          academicYears: {
-            where: { isCurrent: true },
-            select: { label: true },
-            take: 1,
-          },
-        },
-      },
+        ]
+      : [],
+    role: {
+      key: row.roleKey,
+      name: row.roleName,
+      rolePermissions: (row.permissionKeys ?? []).map((key) => ({ permission: { key } })),
     },
-  })
+    institution: {
+      name: row.institutionName ?? 'Attainly Institution',
+      academicYears: row.academicYearLabel ? [{ label: row.academicYearLabel }] : [],
+    },
+  }
 })
 
 const getCachedPrincipalInner = cache(async (allowMustChangePassword: boolean): Promise<AuthenticatedPrincipal> => {
