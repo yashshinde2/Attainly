@@ -62,9 +62,9 @@ export const REPORT_REGISTRY: Record<ReportEntityType, ReportRegistryEntry> = {
     description: 'Semester-wise SGPA, CGPA, credits earned, and backlog summary per student.',
     category: 'STUDENT',
     countingUnit: 'Semester academic records & unique students',
-    dateFieldSemantics: 'Academic year & semester',
+    dateFieldSemantics: 'No academic-year column on semester records (filter by batch year or semester)',
     requiredPermission: 'report:view',
-    allowedFilters: ['departmentId', 'courseId', 'batchYear', 'semester', 'academicYearId'],
+    allowedFilters: ['departmentId', 'courseId', 'batchYear', 'semester'],
     columns: [
       { key: 'studentName', label: 'Student Name', defaultVisible: true },
       { key: 'enrollmentNumber', label: 'Enrollment No', defaultVisible: true },

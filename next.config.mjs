@@ -3,6 +3,7 @@ import withPWAInit, { runtimeCaching as defaultRuntimeCaching } from '@ducanh291
 const withPWA = withPWAInit({
   dest: 'public',
   register: false,
+  reloadOnOnline: false,
   disable: process.env.NODE_ENV !== 'production',
   fallbacks: { document: '/offline.html' },
   // Never cache authenticated institutional portals, private documents, or API responses offline

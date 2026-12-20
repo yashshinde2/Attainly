@@ -553,9 +553,53 @@ export function AdminReportsWorkspace({
                 </p>
               )}
             </div>
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-              Immutable Package Snapshot (read-only)
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                Immutable Package Snapshot (read-only)
+              </span>
+              {(pkg.sections ?? []).some((s) => Array.isArray(s.rows) && s.rows.length > 0 && Array.isArray(s.columns) && s.columns.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const combinedColumns: Array<{ key: string; label: string }> = [{ key: '__section', label: 'Section' }]
+                    const seenKeys = new Set<string>()
+                    for (const s of pkg.sections ?? []) {
+                      for (const c of s.columns ?? []) {
+                        if (!seenKeys.has(c.key)) {
+                          seenKeys.add(c.key)
+                          combinedColumns.push({ key: c.key, label: c.label })
+                        }
+                      }
+                    }
+                    const orderedKeys = Array.from(seenKeys)
+                    const allRows: Array<Record<string, string | number>> = []
+                    for (const s of pkg.sections ?? []) {
+                      if (!Array.isArray(s.rows) || s.rows.length === 0) continue
+                      const sLabel = s.title ?? s.key ?? 'Section'
+                      for (const row of s.rows) {
+                        const out: Record<string, string | number> = { __section: sLabel }
+                        for (const k of orderedKeys) {
+                          const v = row[k]
+                          out[k] = v === undefined || v === null ? '' : typeof v === 'number' ? v : String(v)
+                        }
+                        allRows.push(out)
+                      }
+                    }
+                    const csv = buildCsvContent({ columns: combinedColumns, rows: allRows } as ReportTableResult)
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = `${(pkg.title ?? 'package-snapshot').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}.csv`
+                    a.click()
+                    URL.revokeObjectURL(url)
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                >
+                  <Download size={13} aria-hidden="true" /> Export Snapshot CSV
+                </button>
+              )}
+            </div>
           </div>
           {warnings.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
@@ -568,9 +612,38 @@ export function AdminReportsWorkspace({
                 <h3 className="text-sm font-semibold text-foreground">
                   {sec.title ?? sec.key ?? `Section ${idx + 1}`}
                 </h3>
-                <span className="text-xs text-muted-foreground">
-                  {Array.isArray(sec.rows) ? `${sec.rows.length} stored row(s)` : 'Summary section'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    {Array.isArray(sec.rows) ? `${sec.rows.length} stored row(s)` : 'Summary section'}
+                  </span>
+                  {Array.isArray(sec.rows) && sec.rows.length > 0 && Array.isArray(sec.columns) && sec.columns.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const columns = sec.columns!.map((c) => ({ key: c.key, label: c.label }))
+                        const rows = sec.rows!.map((row) => {
+                          const out: Record<string, string | number> = {}
+                          for (const c of columns) {
+                            const v = row[c.key]
+                            out[c.key] = v === undefined || v === null ? '' : typeof v === 'number' ? v : String(v)
+                          }
+                          return out
+                        })
+                        const csv = buildCsvContent({ columns, rows } as ReportTableResult)
+                        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+                        const url = URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = `${(sec.key ?? sec.title ?? `section-${idx + 1}`).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}.csv`
+                        a.click()
+                        URL.revokeObjectURL(url)
+                      }}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-semibold text-foreground hover:bg-muted"
+                    >
+                      <Download size={11} aria-hidden="true" /> CSV
+                    </button>
+                  )}
+                </div>
               </div>
               {sec.subtitle && <p className="text-xs text-muted-foreground">{sec.subtitle}</p>}
               {Array.isArray(sec.summaryMetrics) && sec.summaryMetrics.length > 0 && (

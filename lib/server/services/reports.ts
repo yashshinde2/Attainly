@@ -230,11 +230,21 @@ export async function certificationResearchPatentStats(input: {
       : input.verificationStatus === 'ALL' || includeUnverified
         ? {}
         : { verificationStatus: 'VERIFIED' as const }
-  const dateFilter = createdAtFilter ? { createdAt: createdAtFilter } : {}
-  const studentWhere = {
+  const activityOrCreatedFilter = (field: 'issuedAt' | 'publishedAt' | 'filedAt') =>
+    createdAtFilter
+      ? {
+          OR: [
+            { [field]: createdAtFilter },
+            { [field]: null, createdAt: createdAtFilter },
+          ],
+        }
+      : {}
+  const certDateFilter = activityOrCreatedFilter('issuedAt')
+  const paperDateFilter = activityOrCreatedFilter('publishedAt')
+  const patentDateFilter = activityOrCreatedFilter('filedAt')
+  const studentBaseWhere = {
     institutionId,
     ...verificationFilter,
-    ...dateFilter,
     ...(hasStudentFilter ? { studentProfile: studentProfileFilter } : {}),
   }
 
@@ -243,28 +253,28 @@ export async function certificationResearchPatentStats(input: {
       ? Promise.resolve([])
       : prisma.facultyCertification.groupBy({
           by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...dateFilter },
+          where: { institutionId, ...verificationFilter, ...certDateFilter },
           _count: { _all: true },
         }),
     hasStudentFilter
       ? Promise.resolve([])
       : prisma.facultyResearchPaper.groupBy({
           by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...dateFilter },
+          where: { institutionId, ...verificationFilter, ...paperDateFilter },
           _count: { _all: true },
         }),
     hasStudentFilter
       ? Promise.resolve([])
       : prisma.canonicalPublication.groupBy({
           by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...dateFilter },
+          where: { institutionId, ...verificationFilter, ...paperDateFilter },
           _count: { _all: true },
         }),
     hasStudentFilter
       ? Promise.resolve([])
       : prisma.facultyPatent.groupBy({
           by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...dateFilter },
+          where: { institutionId, ...verificationFilter, ...patentDateFilter },
           _count: { _all: true },
         }),
   ])
@@ -303,11 +313,11 @@ export async function certificationResearchPatentStats(input: {
     if (!profiles.length) break
     profileCursor = profiles[profiles.length - 1].id
     const meta = new Map(profiles.map((profile) => [profile.id, profile]))
-    const where = { ...studentWhere, studentProfileId: { in: profiles.map((profile) => profile.id) } }
+    const baseWhere = { ...studentBaseWhere, studentProfileId: { in: profiles.map((profile) => profile.id) } }
     const [certs, papers, patents] = await Promise.all([
-      prisma.studentCertification.groupBy({ by: ['studentProfileId', 'verificationStatus'], where, _count: { _all: true } }),
-      prisma.studentResearchPaper.groupBy({ by: ['studentProfileId', 'verificationStatus'], where, _count: { _all: true } }),
-      prisma.studentPatent.groupBy({ by: ['studentProfileId', 'verificationStatus'], where, _count: { _all: true } }),
+      prisma.studentCertification.groupBy({ by: ['studentProfileId', 'verificationStatus'], where: { ...baseWhere, ...certDateFilter }, _count: { _all: true } }),
+      prisma.studentResearchPaper.groupBy({ by: ['studentProfileId', 'verificationStatus'], where: { ...baseWhere, ...paperDateFilter }, _count: { _all: true } }),
+      prisma.studentPatent.groupBy({ by: ['studentProfileId', 'verificationStatus'], where: { ...baseWhere, ...patentDateFilter }, _count: { _all: true } }),
     ])
     for (const [recordType, rows] of [
       ['Student Certification', certs],
