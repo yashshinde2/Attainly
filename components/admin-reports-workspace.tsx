@@ -204,6 +204,9 @@ export function AdminReportsWorkspace({
     }
   }
 
+  const allowedSet = new Set(registry.allowedFilters)
+  const canFilter = (key: string) => allowedSet.has(key as never)
+
   const totalPages = result?.totalRows && result?.pageSize ? Math.max(1, Math.ceil(result.totalRows / result.pageSize)) : 1
 
   const isPackageSnapshot = Boolean(
@@ -236,7 +239,9 @@ export function AdminReportsWorkspace({
               onChange={(e) => {
                 const next = e.target.value as ReportEntityType
                 setSelectedType(next)
-                setFilters((f) => ({ ...f, page: 1, departmentIds: undefined, groupBy: undefined, selectedColumns: undefined }))
+                // Reset ALL filters when switching presets so stale filters never leak across reports
+                setFilters({ page: 1 })
+                setErrorMsg('')
               }}
               className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
             >
@@ -254,22 +259,24 @@ export function AdminReportsWorkspace({
             </p>
           </div>
 
-          <div>
-            <label htmlFor="rep-ay" className="text-xs font-medium text-foreground">Academic Year</label>
-            <select
-              id="rep-ay"
-              value={filters.academicYearId ?? ''}
-              onChange={(e) => setFilters((f) => ({ ...f, academicYearId: e.target.value || undefined }))}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">All Academic Years</option>
-              {academicYears.map((ay) => (
-                <option key={ay.id} value={ay.id}>{ay.label}</option>
-              ))}
-            </select>
-          </div>
+          {canFilter('academicYearId') && (
+            <div>
+              <label htmlFor="rep-ay" className="text-xs font-medium text-foreground">Academic Year</label>
+              <select
+                id="rep-ay"
+                value={filters.academicYearId ?? ''}
+                onChange={(e) => setFilters((f) => ({ ...f, academicYearId: e.target.value || undefined, page: 1 }))}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
+              >
+                <option value="">All Academic Years</option>
+                {academicYears.map((ay) => (
+                  <option key={ay.id} value={ay.id}>{ay.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
-          {selectedType === 'ACHIEVEMENTS' || selectedType === 'SPORTS_CULTURAL' ? (
+          {canFilter('departmentId') && (selectedType === 'ACHIEVEMENTS' || selectedType === 'SPORTS_CULTURAL' ? (
             <fieldset className="min-w-0">
               <legend className="text-xs font-medium">Departments</legend>
               <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
@@ -289,97 +296,150 @@ export function AdminReportsWorkspace({
               <p className="text-xs text-muted-foreground">Leave empty to include all permitted departments.</p>
             </fieldset>
           ) : (
-          <div>
-            <label htmlFor="rep-dept" className="text-xs font-medium text-foreground">Department</label>
-            <select
-              id="rep-dept"
-              value={filters.departmentId ?? ''}
-              onChange={(e) => setFilters((f) => ({ ...f, departmentId: e.target.value || undefined }))}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
-              ))}
-            </select>
-          </div>
-          )}
+            <div>
+              <label htmlFor="rep-dept" className="text-xs font-medium text-foreground">Department</label>
+              <select
+                id="rep-dept"
+                value={filters.departmentId ?? ''}
+                onChange={(e) => setFilters((f) => ({ ...f, departmentId: e.target.value || undefined, page: 1 }))}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
+              >
+                <option value="">All Departments</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                ))}
+              </select>
+            </div>
+          ))}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-5">
-          <div>
-            <label htmlFor="rep-from" className="text-xs font-medium text-foreground">From Date</label>
-            <input
-              id="rep-from"
-              type="date"
-              value={filters.dateFrom ?? ''}
-              onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value || undefined }))}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="rep-to" className="text-xs font-medium text-foreground">To Date</label>
-            <input
-              id="rep-to"
-              type="date"
-              value={filters.dateTo ?? ''}
-              onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value || undefined }))}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="rep-batch" className="text-xs font-medium text-foreground">Batch Year</label>
-            <input
-              id="rep-batch"
-              type="number"
-              placeholder="e.g. 2023"
-              value={filters.batchYear ?? ''}
-              onChange={(e) => setFilters((f) => ({ ...f, batchYear: e.target.value ? Number(e.target.value) : null }))}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="rep-verif" className="text-xs font-medium text-foreground">Verification Scope</label>
-            <select
-              id="rep-verif"
-              value={filters.verificationStatus ?? 'VERIFIED'}
-              onChange={(e) => {
-                const v = e.target.value as ReportFilterValues['verificationStatus']
-                setFilters((f) => ({ ...f, verificationStatus: v, includeUnverified: v === 'ALL' }))
-              }}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            >
-              <option value="VERIFIED">Verified Only (Official)</option>
-              <option value="ALL">All (Include Provisional/Pending)</option>
-              <option value="PENDING">Pending Only</option>
-              <option value="REJECTED">Rejected Only</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="rep-group" className="text-xs font-medium text-foreground">Group By</label>
-            <select
-              id="rep-group"
-              value={filters.groupBy ?? ''}
-              onChange={(e) => setFilters((f) => ({ ...f, groupBy: e.target.value || undefined, drillDownValue: undefined }))}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            >
-              <option value="">Detailed Rows (No Grouping)</option>
-              {registry.groupingDimensions.map((g) => (
-                <option key={g.key} value={g.key}>{g.label}</option>
-              ))}
-            </select>
-          </div>
+          {canFilter('dateRange') && (
+            <>
+              <div>
+                <label htmlFor="rep-from" className="text-xs font-medium text-foreground">From Date</label>
+                <input
+                  id="rep-from"
+                  type="date"
+                  value={filters.dateFrom ?? ''}
+                  onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value || undefined, page: 1 }))}
+                  className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="rep-to" className="text-xs font-medium text-foreground">To Date</label>
+                <input
+                  id="rep-to"
+                  type="date"
+                  value={filters.dateTo ?? ''}
+                  onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value || undefined, page: 1 }))}
+                  className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                />
+              </div>
+            </>
+          )}
+          {canFilter('batchYear') && (
+            <div>
+              <label htmlFor="rep-batch" className="text-xs font-medium text-foreground">Batch Year (Students)</label>
+              <input
+                id="rep-batch"
+                type="number"
+                placeholder="e.g. 2023"
+                value={filters.batchYear ?? ''}
+                onChange={(e) => setFilters((f) => ({ ...f, batchYear: e.target.value ? Number(e.target.value) : null, page: 1 }))}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+          {canFilter('semester') && (
+            <div>
+              <label htmlFor="rep-semester" className="text-xs font-medium text-foreground">Semester</label>
+              <select
+                id="rep-semester"
+                value={filters.semester ?? ''}
+                onChange={(e) => setFilters((f) => ({ ...f, semester: e.target.value ? Number(e.target.value) : null, page: 1 }))}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">All Semesters</option>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
+                  <option key={sem} value={sem}>Semester {sem}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {canFilter('threshold') && (
+            <div>
+              <label htmlFor="rep-threshold" className="text-xs font-medium text-foreground">Completeness &lt; (%)</label>
+              <input
+                id="rep-threshold"
+                type="number"
+                min={1}
+                max={100}
+                placeholder="50"
+                value={filters.threshold ?? ''}
+                onChange={(e) => setFilters((f) => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined, page: 1 }))}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+          {canFilter('includeUnverified') && (
+            <div>
+              <label htmlFor="rep-verif" className="text-xs font-medium text-foreground">Verification Scope</label>
+              <select
+                id="rep-verif"
+                value={filters.verificationStatus ?? 'VERIFIED'}
+                onChange={(e) => {
+                  const v = e.target.value as ReportFilterValues['verificationStatus']
+                  setFilters((f) => ({ ...f, verificationStatus: v, includeUnverified: v === 'ALL', page: 1 }))
+                }}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="VERIFIED">Verified Only (Official)</option>
+                <option value="ALL">All (Include Provisional/Pending)</option>
+                <option value="PENDING">Pending Only</option>
+                <option value="REJECTED">Rejected Only</option>
+              </select>
+            </div>
+          )}
+          {registry.groupingDimensions.length > 0 && (
+            <div>
+              <label htmlFor="rep-group" className="text-xs font-medium text-foreground">Group By</label>
+              <select
+                id="rep-group"
+                value={filters.groupBy ?? ''}
+                onChange={(e) => setFilters((f) => ({ ...f, groupBy: e.target.value || undefined, drillDownValue: undefined, page: 1 }))}
+                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">Detailed Rows (No Grouping)</option>
+                {registry.groupingDimensions.map((g) => (
+                  <option key={g.key} value={g.key}>{g.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={Boolean(filters.includeMissingActivityDates)}
-              onChange={(e) => setFilters((f) => ({ ...f, includeMissingActivityDates: e.target.checked }))}
-            />
-            Include records with missing actual activity dates (Provisional mode)
-          </label>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {canFilter('academicYearId') || canFilter('dateRange') ? (
+            <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={Boolean(filters.includeMissingActivityDates)}
+                onChange={(e) => setFilters((f) => ({ ...f, includeMissingActivityDates: e.target.checked, page: 1 }))}
+              />
+              Include records with missing actual activity dates (Provisional mode)
+            </label>
+          ) : <span />}
+          <button
+            type="button"
+            onClick={() => {
+              setFilters({ page: 1 })
+              setErrorMsg('')
+            }}
+            className="min-h-[36px] rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            Clear Filters
+          </button>
         </div>
 
         {/* Selectable Output Columns */}
