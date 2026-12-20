@@ -206,6 +206,12 @@ export function AdminReportsWorkspace({
 
   const totalPages = result?.totalRows && result?.pageSize ? Math.max(1, Math.ceil(result.totalRows / result.pageSize)) : 1
 
+  const isPackageSnapshot = Boolean(
+    result &&
+      !Array.isArray((result as unknown as { rows?: unknown }).rows) &&
+      Array.isArray((result as unknown as { sections?: unknown }).sections),
+  )
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -533,7 +539,19 @@ export function AdminReportsWorkspace({
             </div>
           )}
 
-          {result.rows.length ? (
+          {isPackageSnapshot ? (
+            <div className="space-y-4">
+              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                Immutable Report Package snapshot (read-only). Stored sections are displayed directly without regenerating live data.
+              </p>
+              {((result as unknown as { sections?: Array<{ key?: string; title?: string; rows?: Array<unknown> }> }).sections ?? []).map((sec, idx) => (
+                <div key={sec.key ?? idx} className="rounded-xl border border-border bg-background p-4">
+                  <h3 className="text-sm font-semibold text-foreground">{sec.title ?? sec.key ?? `Section ${idx + 1}`}</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">{Array.isArray(sec.rows) ? `${sec.rows.length} stored row(s)` : 'Summary section'}</p>
+                </div>
+              ))}
+            </div>
+          ) : result.rows && result.rows.length ? (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">

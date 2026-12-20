@@ -206,18 +206,30 @@ export async function certificationResearchPatentStats(input: {
   batchYear?: number | null
   dateRange?: DateRangeFilter | null
   includeUnverified?: boolean
+  verificationStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
 }): Promise<CertResearchPatentStatRow[]> {
   requirePermission(input.principal, 'report:view')
   const { institutionId } = input.principal
+  const allowedDepts = await resolveDepartmentScope(input.principal)
+  if (input.departmentId) assertDepartmentAccess(allowedDepts, input.departmentId)
   const includeUnverified = Boolean(input.includeUnverified)
   const createdAtFilter = buildDateRangeWhere(input.dateRange)
 
   const studentProfileFilter: Prisma.StudentProfileWhereInput = {}
-  if (input.departmentId) studentProfileFilter.departmentId = input.departmentId
+  if (input.departmentId) {
+    studentProfileFilter.departmentId = input.departmentId
+  } else if (allowedDepts) {
+    studentProfileFilter.departmentId = { in: allowedDepts }
+  }
   if (input.batchYear) studentProfileFilter.admissionYear = input.batchYear
   const hasStudentFilter = Object.keys(studentProfileFilter).length > 0
 
-  const verificationFilter = includeUnverified ? {} : { verificationStatus: 'VERIFIED' as const }
+  const verificationFilter =
+    input.verificationStatus === 'PENDING' || input.verificationStatus === 'VERIFIED' || input.verificationStatus === 'REJECTED'
+      ? { verificationStatus: input.verificationStatus }
+      : input.verificationStatus === 'ALL' || includeUnverified
+        ? {}
+        : { verificationStatus: 'VERIFIED' as const }
   const dateFilter = createdAtFilter ? { createdAt: createdAtFilter } : {}
   const studentWhere = {
     institutionId,
@@ -446,12 +458,19 @@ export async function* streamCompletenessLaggards(input: {
 }): AsyncGenerator<CompletenessLaggardRow> {
   requirePermission(input.principal, 'report:view')
   const { institutionId } = input.principal
+  const allowedDepts = await resolveDepartmentScope(input.principal)
+  if (input.departmentId) assertDepartmentAccess(allowedDepts, input.departmentId)
+  const effectiveDeptFilter = input.departmentId
+    ? input.departmentId
+    : allowedDepts
+      ? { in: allowedDepts }
+      : undefined
   const threshold = typeof input.threshold === 'number' && !Number.isNaN(input.threshold) ? input.threshold : 60
 
   const studentOptions = {
     where: {
       institutionId,
-      ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+      ...(effectiveDeptFilter !== undefined ? { departmentId: effectiveDeptFilter } : {}),
     },
     select: {
       id: true,
@@ -514,7 +533,7 @@ export async function* streamCompletenessLaggards(input: {
     ...studentOptions, take: 500, orderBy: { id: 'asc' },
     where: { ...studentOptions.where, ...(after ? { id: { gt: after } } : {}) },
   }))
-  const faculty = input.departmentId ? [] : readById((after) => prisma.facultyProfile.findMany({
+  const faculty = effectiveDeptFilter !== undefined ? [] : readById((after) => prisma.facultyProfile.findMany({
     ...facultyOptions, take: 500, orderBy: { id: 'asc' },
     where: { ...facultyOptions.where, ...(after ? { id: { gt: after } } : {}) },
   }))

@@ -84,7 +84,10 @@ export function ReportPdfDocument({ result }: { result: ReportTableResult }) {
           <Text style={styles.title}>{result.title}</Text>
           <Text style={styles.subtitle}>{result.subtitle}</Text>
           <Text style={styles.meta}>
-            Generated: {new Date(result.generatedAt).toLocaleString('en-GB', { timeZone: 'UTC' })} • Total rows: {result.rows.length}
+            Generated: {new Date(result.generatedAt).toLocaleString('en-GB', { timeZone: 'UTC' })} •{' '}
+            {typeof result.totalRows === 'number' && result.totalRows > result.rows.length
+              ? `Preview export: ${result.rows.length} of ${result.totalRows} matching rows`
+              : `Total matching rows: ${result.totalRows ?? result.rows.length}`}
           </Text>
         </View>
 

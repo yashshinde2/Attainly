@@ -703,7 +703,7 @@ export async function runStudioReport(
                 select: {
                   firstName: true,
                   lastName: true,
-                  student: { select: { id: true, department: { select: { code: true } } } },
+                  student: { select: { id: true, admissionYear: true, department: { select: { code: true } } } },
                 },
               },
             },
@@ -741,8 +741,19 @@ export async function runStudioReport(
           where: {
             institutionId,
             event: eventOptions.where,
-            user: { student: { isNot: null } },
+            user: {
+              student: filters.batchYear
+                ? { is: { admissionYear: filters.batchYear } }
+                : { isNot: null },
+            },
             registrationStatus: { not: 'CANCELLED' },
+            ...(filters.verificationStatus === 'VERIFIED'
+              ? { confirmedAt: { not: null } }
+              : filters.verificationStatus === 'PENDING'
+                ? { confirmedAt: null }
+                : filters.verificationStatus === 'REJECTED'
+                  ? { id: { in: [] } }
+                  : {}),
             OR: [
               { attendanceStatus: { in: ['PRESENT', 'ATTENDED'] } },
               { registrationStatus: 'CONFIRMED', attendanceStatus: { not: 'ABSENT' } },
@@ -821,6 +832,16 @@ export async function runStudioReport(
           if (p.registrationStatus === 'CANCELLED') continue
           // Filter internal hackathon reporting to students only
           if (!p.user.student) continue
+          // Part C fix: apply batchYear & verificationStatus filters to internal hackathon participants
+          if (filters.batchYear && p.user.student.admissionYear !== filters.batchYear) continue
+          const rowVerif = p.confirmedAt ? 'VERIFIED' : 'PENDING'
+          if (
+            filters.verificationStatus === 'VERIFIED' ||
+            filters.verificationStatus === 'PENDING' ||
+            filters.verificationStatus === 'REJECTED'
+          ) {
+            if (rowVerif !== filters.verificationStatus) continue
+          }
           totalRegistrations += 1
           const isPresent =
             p.attendanceStatus === 'PRESENT' ||
@@ -842,7 +863,7 @@ export async function runStudioReport(
             participationLevel: evt.level,
             status: p.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
             activityDate: formatInstitutionIsoDate(evt.startsAt),
-            verificationStatus: p.confirmedAt ? 'VERIFIED' : 'PENDING',
+            verificationStatus: rowVerif,
           })
         }
       }
@@ -1601,6 +1622,7 @@ export async function runStudioReport(
             ? { from: filters.dateFrom ?? null, to: filters.dateTo ?? null }
             : undefined,
         includeUnverified,
+        verificationStatus: filters.verificationStatus,
       })
       rawRows = stats.map((r) => ({ ...r }))
       summaryMetrics = [
