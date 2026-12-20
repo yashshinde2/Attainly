@@ -443,36 +443,66 @@ export function AdminReportsWorkspace({
       </section>
 
       {/* Report Results — A02: Discriminate Package Snapshots BEFORE touching any table fields */}
-      {result && isPackageSnapshot ? (
+      {result && isPackageSnapshot ? (() => {
+        const pkg = result as unknown as {
+          title?: string
+          institutionName?: string
+          generatedAt?: string
+          verificationScope?: string
+          metadata?: {
+            reportingPeriod?: string
+            generatedAt?: string
+            verificationScope?: string
+            appliedFilters?: Record<string, unknown>
+            countingUnits?: string
+            excludedMissingDateCount?: number
+            truncationWarnings?: string[]
+          }
+          sections?: Array<{
+            key?: string
+            title?: string
+            subtitle?: string
+            summaryMetrics?: Array<{ label: string; value: string | number }>
+            columns?: Array<{ key: string; label: string }>
+            rows?: Array<Record<string, unknown>>
+          }>
+        }
+        const meta = pkg.metadata ?? {}
+        const genAt = meta.generatedAt ?? pkg.generatedAt
+        const scope = meta.verificationScope ?? pkg.verificationScope
+        const warnings = meta.truncationWarnings ?? []
+        return (
         <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-foreground">
-                {(result as unknown as { title?: string }).title ?? 'Report Package Snapshot'}
+                {pkg.title ?? 'Report Package Snapshot'}
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                {(result as unknown as { institutionName?: string }).institutionName ?? ''}
-                {(result as unknown as { verificationScope?: string }).verificationScope
-                  ? ` · ${(result as unknown as { verificationScope?: string }).verificationScope}`
-                  : ''}
-                {(result as unknown as { generatedAt?: string }).generatedAt
-                  ? ` · Generated ${new Date((result as unknown as { generatedAt: string }).generatedAt).toLocaleString('en-GB', { timeZone: 'UTC' })}`
-                  : ''}
+                {pkg.institutionName ?? ''}
+                {meta.reportingPeriod ? ` · Period: ${meta.reportingPeriod}` : ''}
+                {scope ? ` · ${scope}` : ''}
+                {genAt ? ` · Generated ${new Date(genAt).toLocaleString('en-GB', { timeZone: 'UTC' })}` : ''}
               </p>
+              {meta.countingUnits && (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">Counting unit: {meta.countingUnits}</p>
+              )}
+              {(meta.excludedMissingDateCount ?? 0) > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Excluded (missing activity date): {meta.excludedMissingDateCount}
+                </p>
+              )}
             </div>
             <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
               Immutable Package Snapshot (read-only)
             </span>
           </div>
-          {((result as unknown as {
-            sections?: Array<{
-              key?: string
-              title?: string
-              subtitle?: string
-              columns?: Array<{ key: string; label: string }>
-              rows?: Array<Record<string, unknown>>
-            }>
-          }).sections ?? []).map((sec, idx) => (
+          {warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              {warnings.join(' · ')}
+            </div>
+          )}
+          {(pkg.sections ?? []).map((sec, idx) => (
             <div key={sec.key ?? idx} className="rounded-xl border border-border bg-background p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-foreground">
@@ -483,6 +513,15 @@ export function AdminReportsWorkspace({
                 </span>
               </div>
               {sec.subtitle && <p className="text-xs text-muted-foreground">{sec.subtitle}</p>}
+              {Array.isArray(sec.summaryMetrics) && sec.summaryMetrics.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {sec.summaryMetrics.map((m) => (
+                    <span key={m.label} className="rounded-lg bg-secondary px-2.5 py-1 text-[11px] font-medium text-secondary-foreground">
+                      {m.label}: <span className="font-bold">{m.value}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
               {Array.isArray(sec.rows) && sec.rows.length > 0 && Array.isArray(sec.columns) && sec.columns.length > 0 && (
                 <div className="overflow-x-auto pt-1">
                   <table className="w-full text-left text-xs">
@@ -515,7 +554,8 @@ export function AdminReportsWorkspace({
             </div>
           ))}
         </section>
-      ) : result && (
+        )
+      })() : result && (
         <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>

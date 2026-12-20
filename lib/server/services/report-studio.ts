@@ -736,59 +736,110 @@ export async function runStudioReport(
       const externalDateMatches = (row: Awaited<ReturnType<typeof readExternal>>[number]) =>
         isHackathonAchievement(row) && evaluateOfficialDateFilter(row.awardedAt, row.createdAt, dateWindow, includeMissing).included
 
-      // A01: Single shared effective verification policy for internal & external hackathon records
+      // A01: Single shared effective verification policy & deterministic comparator for preview + streaming XLSX
       const effectiveHackathonStatus =
         filters.verificationStatus ?? (includeUnverified ? 'ALL' : 'VERIFIED')
+      const compareHackathonRows = (
+        a: Record<string, string | number | boolean>,
+        b: Record<string, string | number | boolean>,
+      ) => {
+        const dCmp = String(b.activityDate ?? '').localeCompare(String(a.activityDate ?? ''))
+        if (dCmp !== 0) return dCmp
+        const tCmp = String(a.title ?? '').localeCompare(String(b.title ?? ''))
+        if (tCmp !== 0) return tCmp
+        const sCmp = String(a.studentName ?? '').localeCompare(String(b.studentName ?? ''))
+        if (sCmp !== 0) return sCmp
+        const depCmp = String(a.departmentCode ?? '').localeCompare(String(b.departmentCode ?? ''))
+        if (depCmp !== 0) return depCmp
+        const tmCmp = String(a.teamName ?? '').localeCompare(String(b.teamName ?? ''))
+        if (tmCmp !== 0) return tmCmp
+        const stCmp = String(a.status ?? '').localeCompare(String(b.status ?? ''))
+        if (stCmp !== 0) return stCmp
+        return String(a.verificationStatus ?? '').localeCompare(String(b.verificationStatus ?? ''))
+      }
 
       if (streamPlainExport) {
-        await streamPreset((after, take) => prisma.eventParticipation.findMany({
-          where: {
-            institutionId,
-            event: eventOptions.where,
-            user: {
-              student: filters.batchYear
-                ? { is: { admissionYear: filters.batchYear } }
-                : { isNot: null },
+        const hackExportRows: ReportTableResult['rows'] = []
+        let pCursor: string | undefined
+        while (true) {
+          const batch = await prisma.eventParticipation.findMany({
+            where: {
+              institutionId,
+              event: eventOptions.where,
+              user: {
+                student: filters.batchYear
+                  ? { is: { admissionYear: filters.batchYear } }
+                  : { isNot: null },
+              },
+              registrationStatus: { not: 'CANCELLED' },
+              ...(effectiveHackathonStatus === 'VERIFIED'
+                ? { confirmedAt: { not: null } }
+                : effectiveHackathonStatus === 'PENDING'
+                  ? { confirmedAt: null }
+                  : effectiveHackathonStatus === 'REJECTED'
+                    ? { id: { in: [] } }
+                    : {}),
+              OR: [
+                { attendanceStatus: { in: ['PRESENT', 'ATTENDED'] } },
+                { registrationStatus: 'CONFIRMED', attendanceStatus: { not: 'ABSENT' } },
+              ],
+              ...(pCursor ? { id: { gt: pCursor } } : {}),
             },
-            registrationStatus: { not: 'CANCELLED' },
-            ...(effectiveHackathonStatus === 'VERIFIED'
-              ? { confirmedAt: { not: null } }
-              : effectiveHackathonStatus === 'PENDING'
-                ? { confirmedAt: null }
-                : effectiveHackathonStatus === 'REJECTED'
-                  ? { id: { in: [] } }
-                  : {}),
-            OR: [
-              { attendanceStatus: { in: ['PRESENT', 'ATTENDED'] } },
-              { registrationStatus: 'CONFIRMED', attendanceStatus: { not: 'ABSENT' } },
-            ],
-            ...(after ? { id: { gt: after } } : {}),
-          },
-          orderBy: { id: 'asc' }, take,
-          include: {
-            event: { include: { department: { select: { code: true } } } },
-            user: eventOptions.include.participation.include.user,
-          },
-        }), (p) => ({
-          title: p.event.title,
-          studentName: `${p.user.firstName} ${p.user.lastName}`,
-          departmentCode: p.user.student?.department?.code ?? p.event.department.code,
-          teamName: p.teamName ?? 'Individual',
-          participationLevel: p.event.level,
-          status: p.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
-          activityDate: formatInstitutionIsoDate(p.event.startsAt),
-          verificationStatus: p.confirmedAt ? 'VERIFIED' : 'PENDING',
-        }), (p) => isWithinDateWindow(p.event.startsAt, istDateWindow))
-        await streamPreset(async (after, take) => {
-          const rows = await readExternal(after, take)
-          const sourceIds = [...new Set(rows.flatMap((row) => row.sourceEventId ? [row.sourceEventId] : []))]
-          const internal = sourceIds.length ? await prisma.event.findMany({
-            where: { ...eventOptions.where, id: { in: sourceIds } },
-            select: { id: true, startsAt: true },
-          }) : []
-          const synced = new Set(internal.filter((event) => isWithinDateWindow(event.startsAt, istDateWindow)).map((event) => event.id))
-          return rows.map((row) => ({ ...row, duplicate: !!row.sourceEventId && synced.has(row.sourceEventId) }))
-        }, formatExternal, (row) => !row.duplicate && externalDateMatches(row))
+            orderBy: { id: 'asc' },
+            take: 500,
+            include: {
+              event: { include: { department: { select: { code: true } } } },
+              user: eventOptions.include.participation.include.user,
+            },
+          })
+          if (!batch.length) break
+          pCursor = batch[batch.length - 1].id
+          for (const p of batch) {
+            if (!isWithinDateWindow(p.event.startsAt, istDateWindow)) continue
+            hackExportRows.push({
+              title: p.event.title,
+              studentName: `${p.user.firstName} ${p.user.lastName}`,
+              departmentCode: p.user.student?.department?.code ?? p.event.department.code,
+              teamName: p.teamName ?? 'Individual',
+              participationLevel: p.event.level,
+              status: p.role === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
+              activityDate: formatInstitutionIsoDate(p.event.startsAt),
+              verificationStatus: p.confirmedAt ? 'VERIFIED' : 'PENDING',
+            })
+          }
+          if (batch.length < 500) break
+        }
+
+        let eCursor: string | undefined
+        while (true) {
+          const rows = await readExternal(eCursor, 500)
+          if (!rows.length) break
+          eCursor = rows[rows.length - 1].id
+          const sourceIds = [...new Set(rows.flatMap((row) => (row.sourceEventId ? [row.sourceEventId] : [])))]
+          const internal = sourceIds.length
+            ? await prisma.event.findMany({
+                where: { ...eventOptions.where, id: { in: sourceIds } },
+                select: { id: true, startsAt: true },
+              })
+            : []
+          const synced = new Set(
+            internal.filter((event) => isWithinDateWindow(event.startsAt, istDateWindow)).map((event) => event.id),
+          )
+          for (const row of rows) {
+            const duplicate = Boolean(row.sourceEventId && synced.has(row.sourceEventId))
+            if (!duplicate && externalDateMatches(row)) {
+              hackExportRows.push(formatExternal(row))
+            }
+          }
+          if (rows.length < 500) break
+        }
+
+        hackExportRows.sort(compareHackathonRows)
+        for (let i = 0; i < hackExportRows.length; i += 500) {
+          await writeBatch!(columns, hackExportRows.slice(i, i + 500))
+        }
+        streamedRows = hackExportRows.length
+        sqlTotalRows = hackExportRows.length
         break
       }
 
@@ -886,21 +937,7 @@ export async function runStudioReport(
       rawRows = [
         ...internalRows,
         ...externalOnly.map(formatExternal),
-      ].sort((a, b) => {
-        const dCmp = String(b.activityDate ?? '').localeCompare(String(a.activityDate ?? ''))
-        if (dCmp !== 0) return dCmp
-        const tCmp = String(a.title ?? '').localeCompare(String(b.title ?? ''))
-        if (tCmp !== 0) return tCmp
-        const sCmp = String(a.studentName ?? '').localeCompare(String(b.studentName ?? ''))
-        if (sCmp !== 0) return sCmp
-        const depCmp = String(a.departmentCode ?? '').localeCompare(String(b.departmentCode ?? ''))
-        if (depCmp !== 0) return depCmp
-        const tmCmp = String(a.teamName ?? '').localeCompare(String(b.teamName ?? ''))
-        if (tmCmp !== 0) return tmCmp
-        const stCmp = String(a.status ?? '').localeCompare(String(b.status ?? ''))
-        if (stCmp !== 0) return stCmp
-        return String(a.verificationStatus ?? '').localeCompare(String(b.verificationStatus ?? ''))
-      })
+      ].sort(compareHackathonRows)
       break
     }
 
@@ -939,11 +976,15 @@ export async function runStudioReport(
           },
         },
       }
-      const queryFCerts = (after?: string, take?: number) => prisma.facultyCertification.findMany({
-        ...fCertsOptions,
-        orderBy: { id: 'asc' },
-        ...(take ? { take, where: { AND: [fCertsOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
-      })
+      const queryFCerts = (after?: string, take?: number) =>
+        // A05: Student admission batch filter excludes faculty certifications
+        filters.batchYear
+          ? Promise.resolve([])
+          : prisma.facultyCertification.findMany({
+              ...fCertsOptions,
+              orderBy: { id: 'asc' },
+              ...(take ? { take, where: { AND: [fCertsOptions.where, ...(after ? [{ id: { gt: after } }] : [])] } } : {}),
+            })
       const formatSCerts = (c: Awaited<ReturnType<typeof querySCerts>>[number]) => ({
         ownerKey: `S:${c.studentProfileId}`,
         name: c.name,

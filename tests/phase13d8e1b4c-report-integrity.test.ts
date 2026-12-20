@@ -135,4 +135,22 @@ test('Phase 4C.1 PG17: A01 default HACKATHONS verified, A03 aging/coverage scope
   ])
   for (const r of crpPending.rows) assert.notEqual(r.verificationStatus, 'VERIFIED')
   for (const r of crpRejected.rows) assert.notEqual(r.verificationStatus, 'VERIFIED')
+
+  // Phase 4C.2 A01: Streamed export rows MUST match full report rows in EXACT order (0 mismatches!)
+  const fullHack = await runStudioReport(admin, 'HACKATHONS', { exportAll: true })
+  const streamedHack: Array<Record<string, unknown>> = []
+  await runStudioReport(
+    admin,
+    'HACKATHONS',
+    { exportAll: true },
+    async (_cols, batch) => {
+      streamedHack.push(...batch)
+    },
+  )
+  assert.equal(streamedHack.length, fullHack.rows.length, 'Streamed and full Hackathon row counts must match')
+  assert.deepEqual(streamedHack, fullHack.rows, 'Every Hackathon row position must match between preview and streamed export')
+
+  // Phase 4C.2 A05: CERTIFICATIONS batchYear=1901 must exclude faculty certifications and return 0 rows
+  const cert1901 = await runStudioReport(admin, 'CERTIFICATIONS', { batchYear: 1901 })
+  assert.equal(cert1901.totalRows, 0, 'CERTIFICATIONS batchYear=1901 must exclude faculty certifications')
 })

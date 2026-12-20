@@ -506,13 +506,17 @@ export async function* streamCompletenessLaggards(input: {
     },
   } satisfies Prisma.StudentProfileFindManyArgs
   const facultyOptions = {
-    where: { institutionId },
+    where: {
+      institutionId,
+      ...(effectiveDeptFilter !== undefined ? { departmentId: effectiveDeptFilter } : {}),
+    },
     select: {
       id: true,
       phone: true,
       office: true,
       linkedinUrl: true,
       researchGateOrOrcidUrl: true,
+      department: { select: { name: true } },
       user: {
         select: {
           id: true,
@@ -536,7 +540,7 @@ export async function* streamCompletenessLaggards(input: {
     ...studentOptions, take: 500, orderBy: { id: 'asc' },
     where: { ...studentOptions.where, ...(after ? { id: { gt: after } } : {}) },
   }))
-  const faculty = effectiveDeptFilter !== undefined ? [] : readById((after) => prisma.facultyProfile.findMany({
+  const faculty = readById((after) => prisma.facultyProfile.findMany({
     ...facultyOptions, take: 500, orderBy: { id: 'asc' },
     where: { ...facultyOptions.where, ...(after ? { id: { gt: after } } : {}) },
   }))
@@ -583,7 +587,7 @@ export async function* streamCompletenessLaggards(input: {
         name: `${f.user.firstName} ${f.user.lastName}`.trim(),
         email: f.user.email,
         role: 'FACULTY',
-        departmentName: 'Faculty',
+        departmentName: f.department?.name ?? 'Faculty',
         completenessPercentage: result.percentage,
         missingSections: result.missingSections,
       }
