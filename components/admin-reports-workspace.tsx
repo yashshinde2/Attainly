@@ -442,8 +442,80 @@ export function AdminReportsWorkspace({
         </div>
       </section>
 
-      {/* Report Results */}
-      {result && (
+      {/* Report Results — A02: Discriminate Package Snapshots BEFORE touching any table fields */}
+      {result && isPackageSnapshot ? (
+        <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-foreground">
+                {(result as unknown as { title?: string }).title ?? 'Report Package Snapshot'}
+              </h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {(result as unknown as { institutionName?: string }).institutionName ?? ''}
+                {(result as unknown as { verificationScope?: string }).verificationScope
+                  ? ` · ${(result as unknown as { verificationScope?: string }).verificationScope}`
+                  : ''}
+                {(result as unknown as { generatedAt?: string }).generatedAt
+                  ? ` · Generated ${new Date((result as unknown as { generatedAt: string }).generatedAt).toLocaleString('en-GB', { timeZone: 'UTC' })}`
+                  : ''}
+              </p>
+            </div>
+            <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+              Immutable Package Snapshot (read-only)
+            </span>
+          </div>
+          {((result as unknown as {
+            sections?: Array<{
+              key?: string
+              title?: string
+              subtitle?: string
+              columns?: Array<{ key: string; label: string }>
+              rows?: Array<Record<string, unknown>>
+            }>
+          }).sections ?? []).map((sec, idx) => (
+            <div key={sec.key ?? idx} className="rounded-xl border border-border bg-background p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  {sec.title ?? sec.key ?? `Section ${idx + 1}`}
+                </h3>
+                <span className="text-xs text-muted-foreground">
+                  {Array.isArray(sec.rows) ? `${sec.rows.length} stored row(s)` : 'Summary section'}
+                </span>
+              </div>
+              {sec.subtitle && <p className="text-xs text-muted-foreground">{sec.subtitle}</p>}
+              {Array.isArray(sec.rows) && sec.rows.length > 0 && Array.isArray(sec.columns) && sec.columns.length > 0 && (
+                <div className="overflow-x-auto pt-1">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-border font-semibold uppercase tracking-wider text-muted-foreground">
+                        {sec.columns.map((c) => (
+                          <th key={c.key} className="pb-2 pr-4">{c.label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {sec.rows.slice(0, 50).map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {sec.columns!.map((c) => (
+                            <td key={c.key} className="py-1.5 pr-4 text-foreground">
+                              {row[c.key] !== undefined && row[c.key] !== null ? String(row[c.key]) : '—'}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {sec.rows.length > 50 && (
+                    <p className="mt-2 text-[11px] text-muted-foreground">
+                      Showing first 50 of {sec.rows.length} stored rows in snapshot viewer.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      ) : result && (
         <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>

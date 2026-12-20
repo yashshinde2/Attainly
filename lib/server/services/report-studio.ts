@@ -736,6 +736,10 @@ export async function runStudioReport(
       const externalDateMatches = (row: Awaited<ReturnType<typeof readExternal>>[number]) =>
         isHackathonAchievement(row) && evaluateOfficialDateFilter(row.awardedAt, row.createdAt, dateWindow, includeMissing).included
 
+      // A01: Single shared effective verification policy for internal & external hackathon records
+      const effectiveHackathonStatus =
+        filters.verificationStatus ?? (includeUnverified ? 'ALL' : 'VERIFIED')
+
       if (streamPlainExport) {
         await streamPreset((after, take) => prisma.eventParticipation.findMany({
           where: {
@@ -747,11 +751,11 @@ export async function runStudioReport(
                 : { isNot: null },
             },
             registrationStatus: { not: 'CANCELLED' },
-            ...(filters.verificationStatus === 'VERIFIED'
+            ...(effectiveHackathonStatus === 'VERIFIED'
               ? { confirmedAt: { not: null } }
-              : filters.verificationStatus === 'PENDING'
+              : effectiveHackathonStatus === 'PENDING'
                 ? { confirmedAt: null }
-                : filters.verificationStatus === 'REJECTED'
+                : effectiveHackathonStatus === 'REJECTED'
                   ? { id: { in: [] } }
                   : {}),
             OR: [
@@ -832,15 +836,15 @@ export async function runStudioReport(
           if (p.registrationStatus === 'CANCELLED') continue
           // Filter internal hackathon reporting to students only
           if (!p.user.student) continue
-          // Part C fix: apply batchYear & verificationStatus filters to internal hackathon participants
+          // A01: Apply identical shared effectiveHackathonStatus & batchYear filters
           if (filters.batchYear && p.user.student.admissionYear !== filters.batchYear) continue
           const rowVerif = p.confirmedAt ? 'VERIFIED' : 'PENDING'
           if (
-            filters.verificationStatus === 'VERIFIED' ||
-            filters.verificationStatus === 'PENDING' ||
-            filters.verificationStatus === 'REJECTED'
+            effectiveHackathonStatus === 'VERIFIED' ||
+            effectiveHackathonStatus === 'PENDING' ||
+            effectiveHackathonStatus === 'REJECTED'
           ) {
-            if (rowVerif !== filters.verificationStatus) continue
+            if (rowVerif !== effectiveHackathonStatus) continue
           }
           totalRegistrations += 1
           const isPresent =
@@ -878,10 +882,25 @@ export async function runStudioReport(
         ...(excludedMissingDateCount > 0 ? [{ label: 'Excluded (Missing Activity Date)', value: excludedMissingDateCount }] : []),
       ]
 
+      // A05: Deterministic tie-breaker ordering across preview, pagination, XLSX & snapshots
       rawRows = [
         ...internalRows,
         ...externalOnly.map(formatExternal),
-      ]
+      ].sort((a, b) => {
+        const dCmp = String(b.activityDate ?? '').localeCompare(String(a.activityDate ?? ''))
+        if (dCmp !== 0) return dCmp
+        const tCmp = String(a.title ?? '').localeCompare(String(b.title ?? ''))
+        if (tCmp !== 0) return tCmp
+        const sCmp = String(a.studentName ?? '').localeCompare(String(b.studentName ?? ''))
+        if (sCmp !== 0) return sCmp
+        const depCmp = String(a.departmentCode ?? '').localeCompare(String(b.departmentCode ?? ''))
+        if (depCmp !== 0) return depCmp
+        const tmCmp = String(a.teamName ?? '').localeCompare(String(b.teamName ?? ''))
+        if (tmCmp !== 0) return tmCmp
+        const stCmp = String(a.status ?? '').localeCompare(String(b.status ?? ''))
+        if (stCmp !== 0) return stCmp
+        return String(a.verificationStatus ?? '').localeCompare(String(b.verificationStatus ?? ''))
+      })
       break
     }
 

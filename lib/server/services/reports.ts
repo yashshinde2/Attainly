@@ -347,6 +347,9 @@ export async function verificationQueueAging(input: {
   principal: AuthenticatedPrincipal
 }): Promise<VerificationAgingRow[]> {
   requirePermission(input.principal, 'report:view')
+  const allowedDepts = await resolveDepartmentScope(input.principal)
+  // A03: Institution-wide governance report — never expose full-institution counts to department-scoped/unassigned coordinators
+  if (allowedDepts !== null) return []
   const { institutionId } = input.principal
 
   const now = Date.now()
@@ -594,6 +597,9 @@ export async function criterionCoverageReport(input: {
   includeUnverified?: boolean
 }): Promise<CriterionCoverageRow[]> {
   requirePermission(input.principal, 'report:view')
+  const allowedDepts = await resolveDepartmentScope(input.principal)
+  // A03: Institution-wide governance report — never expose full-institution counts to department-scoped/unassigned coordinators
+  if (allowedDepts !== null) return []
   const { institutionId } = input.principal
   const includeUnverified = Boolean(input.includeUnverified)
 
