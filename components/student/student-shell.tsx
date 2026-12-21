@@ -178,16 +178,6 @@ export function StudentShell({
   return (
     <StudentShellContext.Provider value={true}>
       <div className={styles.workspace}>
-        {showDemoBanner && (
-          <div
-            role="status"
-            data-testid="synthetic-demo-banner"
-            className="border-b border-amber-300/60 bg-amber-50 px-4 py-1.5 text-center text-xs font-semibold text-amber-950 dark:border-amber-700/40 dark:bg-amber-950/40 dark:text-amber-200"
-          >
-            Synthetic Demonstration — Not Official Institutional Data
-          </div>
-        )}
-
         <header className="sticky top-0 z-40 border-b border-[var(--stroke)] bg-[var(--surface)]">
           <div className="mx-auto flex h-[64px] w-[min(1176px,92%)] items-center gap-2 min-[871px]:h-[76px] min-[871px]:gap-6">
             <Link

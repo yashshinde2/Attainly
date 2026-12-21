@@ -102,7 +102,7 @@ DECLARE
     'StudentPlacementOffer', 'StudentGraduateOutcome', 'FacultyDevelopmentProgram',
     'FacultyTeachingLoad', 'CanonicalPublication', 'PublicationContributor',
     'FacultyResearchGrant', 'FacultyConsultancy', 'FacultyContribution',
-    'ReviewerAssignmentRule', 'DataCollectionTemplate', 'RateLimitBucket'
+    'ReviewerAssignmentRule', 'DataCollectionTemplate', 'RateLimitBucket', 'AuthSession'
   ];
   all_app_tables text[];
   all_expected_tables text[];
@@ -116,8 +116,8 @@ BEGIN
   all_app_tables := read_only_tables || append_only_tables || select_update_tables || no_delete_tables || full_dml_tables;
   all_expected_tables := all_app_tables || ARRAY['_prisma_migrations'];
 
-  IF array_length(all_app_tables, 1) <> 59 THEN
-    RAISE EXCEPTION 'Aborting CI P0.3: Expected 59 unique application tables, got %.', array_length(all_app_tables, 1);
+  IF array_length(all_app_tables, 1) <> 60 THEN
+    RAISE EXCEPTION 'Aborting CI P0.3: Expected 60 unique application tables, got %.', array_length(all_app_tables, 1);
   END IF;
 
   SELECT count(*) INTO missing_count
@@ -173,6 +173,12 @@ BEGIN
     EXECUTE format('DROP POLICY IF EXISTS attainly_runtime_delete ON public.%I;', t);
     EXECUTE format('DROP POLICY IF EXISTS user_tenant_isolation ON public.%I;', t);
     EXECUTE format('DROP POLICY IF EXISTS achievement_tenant_isolation ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_all ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_select ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_insert ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_update ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_delete ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS rate_limit_bucket_runtime_delete ON public.%I;', t);
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', t);
   END LOOP;
 
@@ -212,6 +218,20 @@ BEGIN
     EXECUTE format('CREATE POLICY attainly_runtime_update ON public.%I FOR UPDATE TO attainly_runtime USING (true) WITH CHECK (true);', t);
     EXECUTE format('CREATE POLICY attainly_runtime_delete ON public.%I FOR DELETE TO attainly_runtime USING (true);', t);
   END LOOP;
+
+  -- Step 0: Tighten DELETE policies strictly on AuthSession (>7d expired/revoked) and RateLimitBucket (past resetAt)
+  DROP POLICY IF EXISTS attainly_runtime_delete ON public."AuthSession";
+  CREATE POLICY auth_session_runtime_delete ON public."AuthSession"
+    FOR DELETE TO attainly_runtime
+    USING (
+      "expiresAt" < NOW() - INTERVAL '7 days'
+      OR ("revokedAt" IS NOT NULL AND "revokedAt" < NOW() - INTERVAL '7 days')
+    );
+
+  DROP POLICY IF EXISTS attainly_runtime_delete ON public."RateLimitBucket";
+  CREATE POLICY rate_limit_bucket_runtime_delete ON public."RateLimitBucket"
+    FOR DELETE TO attainly_runtime
+    USING ("resetAt" < NOW());
 END $$;
 
 -- 4. Transactional P0.1/P0.3 postcondition assertions
