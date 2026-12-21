@@ -21,8 +21,8 @@ test('Phase 13A.3 DEF-001: verification.ts uses canonicalPublicationId on Public
 test('Phase 13A.3 DEF-001/EMAXCONNSESSION: db.ts bounds pool size for serverless/Supabase Free', () => {
   const src = readFileSync(join(ROOT, 'lib/server/db.ts'), 'utf8')
   assert.ok(
-    src.includes('process.env.VERCEL ? 1 : 2'),
-    'Expected serverless pool max to be bounded to 1 on Vercel and 2 locally',
+    src.includes('process.env.PG_POOL_MAX ?? 3'),
+    'Expected pool max to be configurable via PG_POOL_MAX with default 3',
   )
 })
 
