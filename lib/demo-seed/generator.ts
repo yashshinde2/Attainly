@@ -91,7 +91,7 @@ async function createRealSyntheticEvidenceFile(
   scannedAt: Date | null
 }> {
   const bytes = await buildSyntheticPdfBytes(label)
-  const scan = scanDocumentBuffer(bytes)
+  const scan = await scanDocumentBuffer(bytes)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   let storedPath = pathname
   if (blobToken) {

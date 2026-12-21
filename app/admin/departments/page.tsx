@@ -17,7 +17,11 @@ export default async function AdminDepartmentsPage() {
   ])
 
   const coordinators = users
-    .filter((u) => u.isActive && u.role.key !== 'STUDENT')
+    .filter(
+      (u) =>
+        u.isActive &&
+        (u.role.key === 'DEPARTMENT_COORDINATOR' || u.role.key === 'INSTITUTION_ADMIN'),
+    )
     .map((u) => ({
       id: u.id,
       firstName: u.firstName,

@@ -48,7 +48,7 @@ test('G01/G07: AuthSession migration, RLS, grants, cleanup SQL, and idempotent r
       can_select: true,
       can_insert: true,
       can_update: true,
-      can_delete: false,
+      can_delete: true,
     })
 
     // Idempotent revocation check

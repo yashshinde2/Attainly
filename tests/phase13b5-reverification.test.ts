@@ -122,6 +122,8 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
   }
 
   it('P0.1, P1.4, P1.5, P1.6: enforces CLEAN-only evidence ZIP, IST event boundaries, and student package period/department scope on PG17', async () => {
+    const prevScanMode = process.env.ATTAINLY_SCAN_MODE
+    process.env.ATTAINLY_SCAN_MODE = 'clamav-http'
     const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? PG17_URL!
     const pool = new Pool({ connectionString: adminUrl, max: 3 })
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
@@ -311,6 +313,8 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
   })
 
   it('Cross-module: inspection ZIP enforces CLEAN binaries & import rollback preserves post-import modifications', async () => {
+    const prevScanModeX = process.env.ATTAINLY_SCAN_MODE
+    process.env.ATTAINLY_SCAN_MODE = 'clamav-http'
     const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? PG17_URL!
     const pool = new Pool({ connectionString: adminUrl, max: 3 })
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) })
@@ -769,15 +773,10 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
     }
   })
 
-  it('G01: uploadDocument blocks disabled/non-CLEAN scans in production with zero storage writes and accurate scannedAt', async () => {
-    const prevEnv = process.env.ATTAINLY_ENV
-    const prevClam = process.env.ATTAINLY_ENABLE_CLAMAV
-    const prevUnscanned = process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS
+  it('G01: uploadDocument enforces ATTAINLY_SCAN_MODE (off -> NOT_SCANNED, clamav-http -> blocks non-CLEAN with zero writes)', async () => {
+    const prevMode = process.env.ATTAINLY_SCAN_MODE
+    const prevUrl = process.env.ATTAINLY_CLAMAV_HTTP_URL
     try {
-      process.env.ATTAINLY_ENV = 'production'
-      delete process.env.ATTAINLY_ENABLE_CLAMAV
-      delete process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS
-
       let storageWrites = 0
       const storage = {
         async upload() {
@@ -799,6 +798,9 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
         departmentId: null,
         sessionVersion: 1,
       }
+
+      process.env.ATTAINLY_SCAN_MODE = 'clamav-http'
+      delete process.env.ATTAINLY_CLAMAV_HTTP_URL
       await assert.rejects(
         () =>
           uploadDocument({
@@ -806,41 +808,24 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
             file: new File([Buffer.from('%PDF-1.4\nhello')], 'doc.pdf', { type: 'application/pdf' }),
             storage,
           }),
-        /Uploads are disabled/i,
+        /SCAN_FAILED/i,
       )
       assert.equal(storageWrites, 0)
 
-      const prevPort = process.env.ATTAINLY_CLAMAV_PORT
-      process.env.ATTAINLY_ENABLE_CLAMAV = 'true'
-      process.env.ATTAINLY_CLAMAV_PORT = '1'
-      await assert.rejects(
-        () =>
-          uploadDocument({
-            principal: g01Principal as never,
-            file: new File([Buffer.from('%PDF-1.4\nhello')], 'doc.pdf', { type: 'application/pdf' }),
-            storage,
-          }),
-      )
-      assert.equal(storageWrites, 0)
-      if (prevPort === undefined) delete process.env.ATTAINLY_CLAMAV_PORT
-      else process.env.ATTAINLY_CLAMAV_PORT = prevPort
-
-      delete process.env.ATTAINLY_ENV
-      delete process.env.ATTAINLY_ENABLE_CLAMAV
-      process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS = 'true'
-      const devUnscanned = await uploadDocument({
+      process.env.ATTAINLY_SCAN_MODE = 'off'
+      const offUpload = await uploadDocument({
         principal: g01Principal as never,
         file: new File([Buffer.from('%PDF-1.4\nhello')], 'doc.pdf', { type: 'application/pdf' }),
         storage,
       })
-      assert.equal(devUnscanned.scannedAt, null)
+      assert.equal(offUpload.scanStatus, 'NOT_SCANNED')
+      assert.equal(offUpload.scannedAt, null)
+      assert.equal(storageWrites, 1)
     } finally {
-      if (prevEnv === undefined) delete process.env.ATTAINLY_ENV
-      else process.env.ATTAINLY_ENV = prevEnv
-      if (prevClam === undefined) delete process.env.ATTAINLY_ENABLE_CLAMAV
-      else process.env.ATTAINLY_ENABLE_CLAMAV = prevClam
-      if (prevUnscanned === undefined) delete process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS
-      else process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS = prevUnscanned
+      if (prevMode === undefined) delete process.env.ATTAINLY_SCAN_MODE
+      else process.env.ATTAINLY_SCAN_MODE = prevMode
+      if (prevUrl === undefined) delete process.env.ATTAINLY_CLAMAV_HTTP_URL
+      else process.env.ATTAINLY_CLAMAV_HTTP_URL = prevUrl
     }
   })
 
@@ -1226,7 +1211,7 @@ describe('Phase 13B.5 Independent Reverification — P0/P1/P2 Behavioral Regress
             repository: repo,
             data: { email: `unauth.${ts}@onb.test`, firstName: 'Un', lastName: 'Auth', roleKey: 'INSTITUTION_ADMIN' },
           }),
-        /Missing required permission/i,
+        /You do not have permission to perform this action/i,
       )
 
       // 2. Admin-created student & faculty -> transactional profile creation + safe DTO (no passwordHash)

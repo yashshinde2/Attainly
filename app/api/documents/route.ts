@@ -12,7 +12,7 @@ import { findOwnDocumentBySha256 } from '@/lib/server/services/document-intellig
 import { AuthorizationError } from '@/lib/server/authorization'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { apiErrorResponse } from '@/lib/server/api-error'
-import { isDocumentDownloadAllowed } from '@/lib/server/services/malware-scanner'
+import { isDocumentDownloadAllowed, resolveScanMode } from '@/lib/server/services/malware-scanner'
 import { resolveDepartmentScope } from '@/lib/server/services/admin-command'
 import { prisma } from '@/lib/server/db'
 
@@ -33,21 +33,13 @@ function extractLegacyOwnerUserId(pathname: string, institutionId: string): stri
 export async function POST(request: NextRequest) {
   try {
     const principal = await getCurrentPrincipal()
-    const isProdOrLive = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
-    if (
-      isProdOrLive &&
-      process.env.ATTAINLY_ENABLE_CLAMAV !== 'true' &&
-      process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS !== 'true'
-    ) {
-      return NextResponse.json(
-        { error: 'Document uploads are disabled in controlled live demo until malware scanning is active.' },
-        { status: 503 },
-      )
-    }
     const formData = await request.formData()
     const file = formData.get('file')
     const allowDuplicate = formData.get('allowDuplicate') === 'true'
     if (!(file instanceof File)) return NextResponse.json({ error: 'Choose a document to upload.' }, { status: 400 })
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Document must be between 1 byte and 10 MB.' }, { status: 400 })
+    }
 
     // AUD-13: Check duplicate checksum before uploading to storage to avoid orphan blobs
     if (!allowDuplicate) {
@@ -171,16 +163,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'You do not have permission to access this document.' }, { status: 403 })
     }
 
-    const requireScanned =
-      process.env.NODE_ENV === 'production' ||
-      process.env.ATTAINLY_ENV === 'production' ||
-      process.env.ATTAINLY_REQUIRE_SCANNED_DOWNLOADS === 'true'
-    if (!isDocumentDownloadAllowed(docRecord.scanStatus, requireScanned)) {
+    const scanMode = resolveScanMode()
+    if (!isDocumentDownloadAllowed(docRecord.scanStatus, scanMode)) {
       return NextResponse.json(
-        { error: 'This document is quarantined pending security review and cannot be downloaded.' },
+        { error: 'This document is blocked pending security review and cannot be downloaded.' },
         { status: 403 },
       )
     }
+    const forceAttachment = docRecord.scanStatus !== 'CLEAN'
 
     const blobToken = resolveBlobReadWriteToken()
     if (!blobToken) {
@@ -192,7 +182,7 @@ export async function GET(request: NextRequest) {
       }
       const contentType = docRecord?.mimeType ?? (pathname.endsWith('.png') ? 'image/png' : pathname.endsWith('.jpg') ? 'image/jpeg' : 'application/pdf')
       const requestedInline = request.nextUrl.searchParams.get('disposition') === 'inline'
-      const disposition = requestedInline && SAFE_INLINE_TYPES.has(contentType) ? 'inline' : 'attachment'
+      const disposition = !forceAttachment && requestedInline && SAFE_INLINE_TYPES.has(contentType) ? 'inline' : 'attachment'
       const filename = (docRecord?.originalFilename ?? pathname.split('/').pop() ?? 'document').replace(/[\r\n"\\]/g, '')
       const stream = Readable.toWeb(createReadStream(localPath)) as unknown as ReadableStream<Uint8Array>
       return new NextResponse(stream, {
@@ -219,7 +209,7 @@ export async function GET(request: NextRequest) {
     }
 
     const requestedInline = request.nextUrl.searchParams.get('disposition') === 'inline'
-    const disposition = requestedInline && SAFE_INLINE_TYPES.has(result.blob.contentType)
+    const disposition = !forceAttachment && requestedInline && SAFE_INLINE_TYPES.has(result.blob.contentType)
       ? 'inline'
       : 'attachment'
 

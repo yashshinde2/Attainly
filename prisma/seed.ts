@@ -165,7 +165,6 @@ const roleDefinitions = [
       'faculty_contribution:read_own',
       'faculty_contribution:edit_own',
       'faculty_contribution:delete_own',
-      'record:verify',
       'event:create',
       'event:archive',
       'event:enter_results',

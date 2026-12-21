@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { apiErrorResponse } from '@/lib/server/api-error'
+import { isAuthorizedCronRequest } from '@/lib/server/cron-auth'
 import { requirePermission } from '@/lib/server/authorization'
 import {
   claimNextQueuedExportJob,
@@ -10,19 +11,12 @@ import {
 
 export const maxDuration = 60
 
-function isAuthorizedCron(request: NextRequest): boolean {
-  const cronSecret = process.env.CRON_SECRET
-  if (!cronSecret) return false
-  const auth = request.headers.get('authorization')
-  return auth === `Bearer ${cronSecret}`
-}
-
 async function handleWorker(request: NextRequest) {
   try {
     let targetJobId: string | undefined = request.nextUrl.searchParams.get('jobId') || undefined
 
     let scopedInstitutionId: string | undefined
-    if (!isAuthorizedCron(request)) {
+    if (!isAuthorizedCronRequest(request)) {
       const principal = await getCurrentPrincipal()
       requirePermission(principal, 'report:view')
       scopedInstitutionId = principal.institutionId

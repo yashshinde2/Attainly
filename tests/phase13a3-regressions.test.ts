@@ -90,12 +90,14 @@ test('Phase 13A.3 Env: resolveBlobReadWriteToken supports both BLOB_READ_WRITE_T
   const prevDb = process.env.DATABASE_URL
   const prevSecret = process.env.NEXTAUTH_SECRET
   const prevUrl = process.env.NEXTAUTH_URL
+  const prevCron = process.env.CRON_SECRET
 
   try {
     process.env.ATTAINLY_ENV = 'production'
     process.env.DATABASE_URL = 'postgresql://user:pass@localhost:6543/postgres?pgbouncer=true'
-    process.env.NEXTAUTH_SECRET = 'test-secret'
+    process.env.NEXTAUTH_SECRET = 'test-secret-must-be-at-least-32-chars-long'
     process.env.NEXTAUTH_URL = 'https://attainly-recursa.vercel.app'
+    process.env.CRON_SECRET = 'test-cron-secret'
 
     // 1. Standard token
     process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_standard'
@@ -129,6 +131,8 @@ test('Phase 13A.3 Env: resolveBlobReadWriteToken supports both BLOB_READ_WRITE_T
     else process.env.NEXTAUTH_SECRET = prevSecret
     if (prevUrl === undefined) delete process.env.NEXTAUTH_URL
     else process.env.NEXTAUTH_URL = prevUrl
+    if (prevCron === undefined) delete process.env.CRON_SECRET
+    else process.env.CRON_SECRET = prevCron
   }
 })
 

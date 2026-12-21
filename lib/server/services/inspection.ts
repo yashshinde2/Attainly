@@ -9,7 +9,7 @@ import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { sanitizeActionError } from '@/lib/server/api-error'
-import { isDocumentDownloadAllowed } from './malware-scanner'
+import { isDocumentDownloadAllowed, resolveScanMode } from './malware-scanner'
 import type { ReportEntityType } from '@/lib/reporting-registry'
 import { addStudioReportToArchive } from './report-archive'
 import { StreamingZipWriter } from '../streaming-zip'
@@ -219,8 +219,8 @@ async function writeInspectionZip(
     let includedBinary = false
     let note: string | undefined
 
-    if (!isDocumentDownloadAllowed(d.scanStatus, true)) {
-      note = `Excluded: document scan status (${d.scanStatus}) is not CLEAN`
+    if (!isDocumentDownloadAllowed(d.scanStatus, resolveScanMode())) {
+      note = `Excluded: document scan status (${d.scanStatus}) is not allowed under ATTAINLY_SCAN_MODE=${resolveScanMode()}`
       omittedDocuments.push({ id: d.id, originalFilename: d.originalFilename, reason: note })
     } else {
       try {

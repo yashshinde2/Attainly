@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash } from 'node:crypto'
 import { requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { ClientError } from '../api-error'
-import { scanDocumentBuffer, type DocumentScanStatus } from './malware-scanner'
+import { resolveScanMode, scanDocumentBuffer, type DocumentScanStatus } from './malware-scanner'
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 const ALLOWED_TYPES: Record<string, string[]> = {
@@ -29,11 +29,7 @@ export async function uploadDocument(input: {
   scannedAt: Date | null
 }> {
   requirePermission(input.principal, 'document:upload')
-  const isProdOrLive = process.env.NODE_ENV === 'production' || process.env.ATTAINLY_ENV === 'production'
-  const allowUnscanned = process.env.ATTAINLY_ALLOW_UNSCANNED_UPLOADS === 'true'
-  if (isProdOrLive && process.env.ATTAINLY_ENABLE_CLAMAV !== 'true' && !allowUnscanned) {
-    throw new ClientError('Document uploads are disabled in controlled live demo until malware scanning is active.', 503)
-  }
+  const scanMode = resolveScanMode()
 
   if (input.file.size < 1 || input.file.size > MAX_DOCUMENT_BYTES) {
     throw new ClientError('Document must be between 1 byte and 10 MB.')
@@ -57,11 +53,11 @@ export async function uploadDocument(input: {
       : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff
   if (!validSignature) throw new ClientError('File contents do not match the declared document type.')
 
-  const scan = scanDocumentBuffer(buffer)
+  const scan = await scanDocumentBuffer(buffer, { mode: scanMode })
   if (scan.status === 'QUARANTINED') {
     throw new ClientError('Document failed security scan and was quarantined.', 422)
   }
-  if (isProdOrLive && !allowUnscanned && scan.status !== 'CLEAN') {
+  if (scanMode === 'clamav-http' && scan.status !== 'CLEAN') {
     throw new ClientError(`Document upload blocked: security scan status is ${scan.status}.`, 422)
   }
 

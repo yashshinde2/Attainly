@@ -1,19 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { apiErrorResponse } from '@/lib/server/api-error'
+import { isAuthorizedCronRequest } from '@/lib/server/cron-auth'
 import { requirePermission } from '@/lib/server/authorization'
 import { prisma } from '@/lib/server/db'
 import { runDurableRemindersForInstitution } from '@/lib/server/services/admin-action-center'
 
-function isAuthorizedCron(request: NextRequest): boolean {
-  const cronSecret = process.env.CRON_SECRET
-  if (!cronSecret) return false
-  return request.headers.get('authorization') === `Bearer ${cronSecret}`
-}
-
 async function handleReminders(request: NextRequest) {
   try {
-    if (isAuthorizedCron(request)) {
+    if (isAuthorizedCronRequest(request)) {
       const institutions = await prisma.institution.findMany({ select: { id: true } })
       let totalDispatched = 0
       for (const inst of institutions) {
