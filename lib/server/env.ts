@@ -27,8 +27,11 @@ export function validateServerEnv(): EnvValidationResult {
   if (!process.env.DATABASE_URL && !process.env.POSTGRES_PRISMA_URL) {
     missing.push('DATABASE_URL (or POSTGRES_PRISMA_URL)')
   }
-  if (!process.env.NEXTAUTH_SECRET && !process.env.AUTH_SECRET) {
+  const authSecret = process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET
+  if (!authSecret) {
     missing.push('NEXTAUTH_SECRET (or AUTH_SECRET)')
+  } else if (isProdLike && authSecret.trim().length < 32) {
+    missing.push('NEXTAUTH_SECRET (must be at least 32 characters in staging/production)')
   }
 
   if (isProdLike) {
@@ -40,8 +43,8 @@ export function validateServerEnv(): EnvValidationResult {
     if (!resolveBlobReadWriteToken()) {
       missing.push('BLOB_READ_WRITE_TOKEN (or ATTAINLY_READ_WRITE_TOKEN)')
     }
-    if (!process.env.CRON_SECRET) {
-      warnings.push('CRON_SECRET is not set; scheduled worker endpoints should be protected.')
+    if (!process.env.CRON_SECRET?.trim()) {
+      missing.push('CRON_SECRET')
     }
   } else {
     if (!resolveBlobReadWriteToken()) {

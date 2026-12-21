@@ -20,21 +20,24 @@ test('Phase 13A.5-C FND-004: next.config.mjs enforces Content-Security-Policy an
   assert.match(src, /url\.pathname\.startsWith\('\/api'\)/)
 })
 
-test('Phase 13A.5-C: malware-scanner never marks unscanned files CLEAN and enforces quarantine/strict download policy', () => {
+test('Phase 13A.5-C: malware-scanner never marks unscanned files CLEAN and enforces quarantine/strict download policy', async () => {
   const sample = Buffer.from('%PDF-1.4\n%test', 'utf8')
-  const disabled = scanDocumentBuffer(sample, { enableClamAv: false })
-  assert.equal(disabled.status, 'NOT_SCANNED')
-  assert.notEqual(disabled.status, 'CLEAN')
+  const offMode = await scanDocumentBuffer(sample, { mode: 'off' })
+  assert.equal(offMode.status, 'NOT_SCANNED')
+  assert.notEqual(offMode.status, 'CLEAN')
 
-  const missingBin = scanDocumentBuffer(sample, { enableClamAv: true, clamscanPath: 'nonexistent-clamscan-binary-13a5c' })
-  assert.equal(missingBin.status, 'NOT_SCANNED')
-  assert.notEqual(missingBin.status, 'CLEAN')
+  const missingUrl = await scanDocumentBuffer(sample, { mode: 'clamav-http', endpointUrl: '' })
+  assert.equal(missingUrl.status, 'SCAN_FAILED')
+  assert.notEqual(missingUrl.status, 'CLEAN')
 
   assert.equal(isDocumentDownloadAllowed('QUARANTINED', false), false)
   assert.equal(isDocumentDownloadAllowed('SCAN_FAILED', false), false)
   assert.equal(isDocumentDownloadAllowed('NOT_SCANNED', false), true)
   assert.equal(isDocumentDownloadAllowed('NOT_SCANNED', true), false)
   assert.equal(isDocumentDownloadAllowed('CLEAN', true), true)
+  assert.equal(isDocumentDownloadAllowed('NOT_SCANNED', 'off'), true)
+  assert.equal(isDocumentDownloadAllowed('NOT_SCANNED', 'clamav-http'), false)
+  assert.equal(isDocumentDownloadAllowed('CLEAN', 'clamav-http'), true)
 })
 
 test('Phase 13A.5-C: resolveLocalBlobPath neutralizes traversal and stays within root directory', () => {

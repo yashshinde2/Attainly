@@ -15,7 +15,7 @@ import { get as getBlob } from '@vercel/blob'
 import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { prisma } from '@/lib/server/db'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
-import { isDocumentDownloadAllowed } from './malware-scanner'
+import { isDocumentDownloadAllowed, resolveScanMode } from './malware-scanner'
 import {
   StreamingZipWriter,
   allocateUniqueArchivePath,
@@ -571,10 +571,10 @@ export async function buildReportPackageZipBuffer(
         })
         continue
       }
-      if (!isDocumentDownloadAllowed(doc.scanStatus, true)) {
+      if (!isDocumentDownloadAllowed(doc.scanStatus, resolveScanMode())) {
         skippedEvidence.push({
           sourcePath: rawPath,
-          reason: `Excluded: scan status ${doc.scanStatus} is not CLEAN`,
+          reason: `Excluded: scan status ${doc.scanStatus} is not allowed under ATTAINLY_SCAN_MODE=${resolveScanMode()}`,
         })
         continue
       }

@@ -1,3 +1,5 @@
+import { logOperationalEvent } from './logger'
+
 export type PermissionKey = string
 
 export interface AuthenticatedPrincipal {
@@ -16,7 +18,8 @@ export class AuthorizationError extends Error {
 
 export function requirePermission(principal: AuthenticatedPrincipal, permission: PermissionKey): void {
   if (!principal.permissions.includes(permission)) {
-    throw new AuthorizationError(`Missing required permission: ${permission}`)
+    logOperationalEvent('warn', 'authz.permission_denied', { permission })
+    throw new AuthorizationError('You do not have permission to perform this action.')
   }
 }
 

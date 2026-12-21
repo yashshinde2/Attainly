@@ -115,7 +115,7 @@ export const CANONICAL_ROLE_DEFINITIONS = [
       'faculty_grant:read_own', 'faculty_grant:edit_own', 'faculty_grant:delete_own',
       'faculty_consultancy:read_own', 'faculty_consultancy:edit_own', 'faculty_consultancy:delete_own',
       'faculty_contribution:read_own', 'faculty_contribution:edit_own', 'faculty_contribution:delete_own',
-      'record:verify', 'event:create', 'event:archive', 'event:enter_results', 'event:participate',
+      'event:create', 'event:archive', 'event:enter_results', 'event:participate',
       'document:upload', 'document:read_own',
     ],
   },

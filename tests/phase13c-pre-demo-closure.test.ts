@@ -224,7 +224,7 @@ describe('Phase 13C — Independent Pre-Demo QA Closure & Inventory Verification
         const buf = fs.readFileSync(localPath)
         assert.equal(buf.length, d.sizeBytes)
         assert.equal(createHash('sha256').update(buf).digest('hex'), d.sha256)
-        assert.equal(d.scanStatus, scanDocumentBuffer(buf).status)
+        assert.equal(d.scanStatus, (await scanDocumentBuffer(buf)).status)
       }
 
       const roles = await prisma.role.findMany({

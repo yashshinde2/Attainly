@@ -182,13 +182,28 @@ export class PrismaInstitutionUserRepository implements InstitutionUserRepositor
     const temporaryPassword = generateTemporaryPassword(14)
     const passwordHash = await hash(temporaryPassword, 12)
 
-    const updated = await prisma.user.update({
-      where: { institutionId_id: { institutionId: input.institutionId, id: input.userId } },
-      data: {
-        passwordHash,
-        mustChangePassword: true,
-      },
-      select: SAFE_USER_SELECT,
+    const updated = await prisma.$transaction(async (tx) => {
+      const nextUser = await tx.user.update({
+        where: { institutionId_id: { institutionId: input.institutionId, id: input.userId } },
+        data: {
+          passwordHash,
+          mustChangePassword: true,
+        },
+        select: SAFE_USER_SELECT,
+      })
+
+      await tx.authSession.updateMany({
+        where: {
+          institutionId: input.institutionId,
+          userId: input.userId,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: new Date(),
+        },
+      })
+
+      return nextUser
     })
 
     return { user: updated, temporaryPassword }

@@ -3,7 +3,7 @@ import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import { requirePermission, type AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
-import { isDocumentDownloadAllowed } from './malware-scanner'
+import { isDocumentDownloadAllowed, resolveScanMode } from './malware-scanner'
 import { getInstitutionConfigOrDefault } from './institution-config'
 import { runStudioReport } from './report-studio'
 import { formatInstitutionIsoDate, parseIstDateBound } from '@/lib/date-time'
@@ -649,7 +649,7 @@ export async function generateReportPackage(
   const evidenceVersions: EvidenceVersionRef[] = evidencePathList
     .filter((pathname) => {
       const doc = docByUrl.get(pathname)
-      if (!doc || !isDocumentDownloadAllowed(doc.scanStatus, true)) return false
+      if (!doc || !isDocumentDownloadAllowed(doc.scanStatus, resolveScanMode())) return false
       if (input.targetUserId && doc.ownerUserId !== input.targetUserId) return false
       return true
     })
