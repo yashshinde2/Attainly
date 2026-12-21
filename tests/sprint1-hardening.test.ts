@@ -218,3 +218,97 @@ test('Sprint 1 #12: HSTS header includes includeSubDomains', () => {
   const src = readFileSync(join(ROOT, 'next.config.mjs'), 'utf8')
   assert.match(src, /Strict-Transport-Security[\s\S]*max-age=63072000; includeSubDomains/)
 })
+
+test('Sprint 1 #5b: validateServerEnv reports unset ATTAINLY_SCAN_MODE and missing ATTAINLY_CLAMAV_HTTP_URL', () => {
+  const snap = {
+    ATTAINLY_ENV: process.env.ATTAINLY_ENV,
+    DATABASE_URL: process.env.DATABASE_URL,
+    NEXTAUTH_URL: process.env.NEXTAUTH_URL,
+    NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET,
+    BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
+    CRON_SECRET: process.env.CRON_SECRET,
+    ATTAINLY_SCAN_MODE: process.env.ATTAINLY_SCAN_MODE,
+    ATTAINLY_CLAMAV_HTTP_URL: process.env.ATTAINLY_CLAMAV_HTTP_URL,
+  }
+  try {
+    process.env.ATTAINLY_ENV = 'production'
+    process.env.DATABASE_URL = 'postgresql://x:y@127.0.0.1:5432/db'
+    process.env.NEXTAUTH_URL = 'https://app.example.edu'
+    process.env.NEXTAUTH_SECRET = 'a'.repeat(32)
+    process.env.BLOB_READ_WRITE_TOKEN = 'blob_test_token'
+    process.env.CRON_SECRET = 'cron-secret-value'
+    delete process.env.ATTAINLY_SCAN_MODE
+    delete process.env.ATTAINLY_CLAMAV_HTTP_URL
+
+    const unsetRes = validateServerEnv()
+    assert.ok(unsetRes.warnings.some((w) => w.includes('ATTAINLY_SCAN_MODE is unset')))
+
+    process.env.ATTAINLY_SCAN_MODE = 'clamav-http'
+    const missingUrlRes = validateServerEnv()
+    assert.equal(missingUrlRes.ok, false)
+    assert.ok(missingUrlRes.missing.some((m) => m.includes('ATTAINLY_CLAMAV_HTTP_URL')))
+  } finally {
+    for (const [k, v] of Object.entries(snap)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+})
+
+test('Sprint 1 #6 PG17: resetPassword revokes all AuthSessions for target user and leaves other user untouched', {
+  skip: !process.env.ATTAINLY_PG17_TEST_URL || !process.env.ATTAINLY_PG17_ADMIN_URL
+    ? 'ATTAINLY_PG17_TEST_URL/ADMIN_URL not set'
+    : false,
+}, async () => {
+  const { Pool } = await import('pg')
+  const { PrismaPg } = await import('@prisma/adapter-pg')
+  const { PrismaClient } = await import('../generated/prisma/client')
+  const { PrismaInstitutionUserRepository } = await import('../lib/server/repositories/institution-user-repository')
+
+  const adminPool = new Pool({ connectionString: process.env.ATTAINLY_PG17_ADMIN_URL, max: 2 })
+  const adminPrisma = new PrismaClient({ adapter: new PrismaPg(adminPool) })
+  const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`
+  const instId = `sp1_rst_${suffix}`
+  const roleId = `${instId}_role`
+  const userA = `${instId}_user_a`
+  const userB = `${instId}_user_b`
+  const sessA1 = `${instId}_sess_a1`
+  const sessA2 = `${instId}_sess_a2`
+  const sessB1 = `${instId}_sess_b1`
+
+  try {
+    await adminPrisma.institution.create({ data: { id: instId, name: 'Sprint1 Reset Test', slug: instId } })
+    await adminPrisma.role.create({ data: { id: roleId, institutionId: instId, key: 'STUDENT', name: 'Student' } })
+    await adminPrisma.user.createMany({
+      data: [
+        { id: userA, institutionId: instId, roleId, email: `a.${suffix}@test.local`, firstName: 'A', lastName: 'User', isActive: true },
+        { id: userB, institutionId: instId, roleId, email: `b.${suffix}@test.local`, firstName: 'B', lastName: 'User', isActive: true },
+      ],
+    })
+    const now = new Date()
+    const exp = new Date(now.getTime() + 60 * 60 * 1000)
+    await adminPrisma.authSession.createMany({
+      data: [
+        { id: sessA1, institutionId: instId, userId: userA, issuedAt: now, lastActivityAt: now, expiresAt: exp },
+        { id: sessA2, institutionId: instId, userId: userA, issuedAt: now, lastActivityAt: now, expiresAt: exp },
+        { id: sessB1, institutionId: instId, userId: userB, issuedAt: now, lastActivityAt: now, expiresAt: exp },
+      ],
+    })
+
+    const repo = new PrismaInstitutionUserRepository()
+    await repo.resetPassword({ institutionId: instId, userId: userA })
+
+    const sessions = await adminPrisma.authSession.findMany({
+      where: { institutionId: instId, id: { in: [sessA1, sessA2, sessB1] } },
+      select: { id: true, revokedAt: true },
+    })
+    const byId = new Map(sessions.map((s) => [s.id, s.revokedAt]))
+    assert.ok(byId.get(sessA1) !== null, 'userA session 1 must be revoked')
+    assert.ok(byId.get(sessA2) !== null, 'userA session 2 must be revoked')
+    assert.equal(byId.get(sessB1), null, 'userB session must remain untouched')
+  } finally {
+    await adminPrisma.institution.deleteMany({ where: { id: instId } }).catch(() => {})
+    await adminPrisma.$disconnect()
+    await adminPool.end()
+  }
+})

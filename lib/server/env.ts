@@ -46,6 +46,14 @@ export function validateServerEnv(): EnvValidationResult {
     if (!process.env.CRON_SECRET?.trim()) {
       missing.push('CRON_SECRET')
     }
+    const scanMode = process.env.ATTAINLY_SCAN_MODE?.trim().toLowerCase()
+    if (!scanMode) {
+      warnings.push('ATTAINLY_SCAN_MODE is unset; defaulting to "off" (uploads stored NOT_SCANNED, downloaded as attachment).')
+    } else if (scanMode === 'clamav-http' && !process.env.ATTAINLY_CLAMAV_HTTP_URL?.trim()) {
+      missing.push('ATTAINLY_CLAMAV_HTTP_URL (required when ATTAINLY_SCAN_MODE=clamav-http)')
+    } else if (scanMode !== 'off' && scanMode !== 'clamav-http') {
+      warnings.push(`ATTAINLY_SCAN_MODE="${scanMode}" is unrecognized; defaulting to "off".`)
+    }
   } else {
     if (!resolveBlobReadWriteToken()) {
       warnings.push('BLOB_READ_WRITE_TOKEN / ATTAINLY_READ_WRITE_TOKEN unset; using local tmp blob storage (dev/test only).')
