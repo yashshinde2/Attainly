@@ -17,7 +17,10 @@ function getPrismaClient(): PrismaClient {
     throw new Error('DATABASE_URL is required to connect to Postgres.')
   }
 
-  const poolMax = Number(process.env.PG_POOL_MAX ?? (process.env.VERCEL ? 1 : 2))
+  // Default pool size is 3 (configurable via PG_POOL_MAX).
+  // Recommended for Supabase transaction pooler (:6543?pgbouncer=true) in serverless;
+  // increase on long-lived containers (e.g. AWS ECS/Fargate) based on instance concurrency.
+  const poolMax = Number(process.env.PG_POOL_MAX ?? 3)
   const pgConfig = resolvePgConnectionConfig(connectionString)
   const pool =
     globalForPrisma.attainlyPool ??
