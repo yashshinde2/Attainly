@@ -104,7 +104,10 @@ export async function checkSharedRateLimit(
 export async function resetSharedRateLimit(key: string): Promise<void> {
   resetRateLimit(key)
   try {
-    await prisma.rateLimitBucket.deleteMany({ where: { key } })
+    await prisma.rateLimitBucket.updateMany({
+      where: { key },
+      data: { count: 0, resetAt: new Date(0), updatedAt: new Date() },
+    })
   } catch {
     // Ignore when DB is unavailable in fallback/offline mode
   }

@@ -950,8 +950,22 @@ export async function assignDepartmentCoordinator(
   if (coordinatorUserId) {
     const user = await prisma.user.findUnique({
       where: { institutionId_id: { institutionId, id: coordinatorUserId } },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            key: true,
+            rolePermissions: { select: { permission: { select: { key: true } } } },
+          },
+        },
+      },
     })
     if (!user || !user.isActive) throw new Error('Selected coordinator user is invalid or inactive.')
+    const hasVerifyPerm = user.role.rolePermissions.some((rp) => rp.permission.key === 'record:verify')
+    if (!hasVerifyPerm) {
+      throw new Error('Selected user must hold coordinator verification permissions (record:verify).')
+    }
   }
 
   return prisma.department.update({
