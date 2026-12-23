@@ -142,11 +142,15 @@ export function SmartSelect({
     [options, value],
   )
 
+  const baseOptions = useMemo(
+    () => searchClassifications(options, '', { includeInactive }),
+    [options, includeInactive],
+  )
+
   const allGroupsPopulated = useMemo(() => {
     if (!groups || groups.length === 0) return []
-    const base = searchClassifications(options, '', { includeInactive })
-    return groupClassifications(base, groups)
-  }, [options, groups, includeInactive])
+    return groupClassifications(baseOptions, groups)
+  }, [baseOptions, groups])
 
   const useProgressiveGroups =
     hierarchical !== undefined
@@ -177,19 +181,18 @@ export function SmartSelect({
   const flatListOptions = useMemo(() => {
     if (isSearching) return visibleSearchResults
     if (activeGroup) return activeGroup.options
-    const base = searchClassifications(options, '', { includeInactive })
     if (recentScopeKey) {
       const recentCodes = getRecentClassificationCodes(recentScopeKey)
       if (recentCodes.length > 0) {
         const recentSet = new Set(recentCodes)
         const recents = recentCodes
-          .map((code) => base.find((o) => o.code === code))
+          .map((code) => baseOptions.find((o) => o.code === code))
           .filter((o): o is ClassificationOption => Boolean(o))
-        return [...recents, ...base.filter((o) => !recentSet.has(o.code))]
+        return [...recents, ...baseOptions.filter((o) => !recentSet.has(o.code))]
       }
     }
-    return base
-  }, [isSearching, visibleSearchResults, activeGroup, options, includeInactive, recentScopeKey])
+    return baseOptions
+  }, [isSearching, visibleSearchResults, activeGroup, baseOptions, recentScopeKey])
 
   type NavItem =
     | { kind: 'all'; key: string; value: string; label: string }
@@ -225,16 +228,16 @@ export function SmartSelect({
       const spaceBelow = window.innerHeight - rect.bottom
       setOpenAbove(spaceBelow < 280 && rect.top > 280)
     }
-    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 10)
+    const raf = window.requestAnimationFrame(() => searchInputRef.current?.focus())
     if (isMobile) {
       const prevOverflow = document.body.style.overflow
       document.body.style.overflow = 'hidden'
       return () => {
-        window.clearTimeout(timer)
+        window.cancelAnimationFrame(raf)
         document.body.style.overflow = prevOverflow
       }
     }
-    return () => window.clearTimeout(timer)
+    return () => window.cancelAnimationFrame(raf)
   }, [open, isMobile])
 
   useEffect(() => {
@@ -256,7 +259,7 @@ export function SmartSelect({
     setQuery('')
     setActiveGroupCode(null)
     setShowAllSearch(false)
-    window.setTimeout(() => triggerRef.current?.focus(), 0)
+    triggerRef.current?.focus()
   }
 
   function handleSelectOption(nextValue: string, opt?: ClassificationOption) {
@@ -385,6 +388,7 @@ export function SmartSelect({
         <div className="flex min-h-[34px] items-center gap-1.5 border-b border-border/70 bg-muted/40 px-2 py-1">
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setActiveGroupCode(null)}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted"
           >
@@ -436,7 +440,8 @@ export function SmartSelect({
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => { if (activeIndex !== idx) setActiveIndex(idx) }}
                   onClick={() => handleSelectOption('')}
                   className={rowClass(active, selected)}
                 >
@@ -453,7 +458,8 @@ export function SmartSelect({
                   type="button"
                   role="option"
                   aria-selected={false}
-                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => { if (activeIndex !== idx) setActiveIndex(idx) }}
                   onClick={() => setActiveGroupCode(item.code)}
                   className={cn(rowClass(active, false), isMobile ? 'min-h-[44px]' : 'min-h-[36px]')}
                 >
@@ -484,7 +490,8 @@ export function SmartSelect({
                 role="option"
                 aria-selected={selected}
                 disabled={isDisabledOpt}
-                onMouseEnter={() => setActiveIndex(idx)}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => { if (activeIndex !== idx) setActiveIndex(idx) }}
                 onClick={() => handleSelectOption(item.value, opt)}
                 className={cn(rowClass(active, selected), isDisabledOpt && 'cursor-not-allowed opacity-50')}
               >
@@ -507,6 +514,7 @@ export function SmartSelect({
         {isSearching && !showAllSearch && searchResults.length > MAX_INITIAL_SEARCH_RESULTS && (
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setShowAllSearch(true)}
             className="w-full border-t border-border/70 px-3 py-1.5 text-center text-xs font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground"
           >

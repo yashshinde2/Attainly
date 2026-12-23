@@ -56,7 +56,7 @@ export function SmartMultiSelect({
 
   useEffect(() => {
     if (!open) return
-    const timer = window.setTimeout(() => searchRef.current?.focus(), 10)
+    const raf = window.requestAnimationFrame(() => searchRef.current?.focus())
     const onDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false)
@@ -72,7 +72,7 @@ export function SmartMultiSelect({
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
-      window.clearTimeout(timer)
+      window.cancelAnimationFrame(raf)
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
@@ -155,7 +155,20 @@ export function SmartMultiSelect({
               className="w-full bg-transparent text-sm focus:outline-none"
             />
           </div>
-          <div id={listboxId} role="listbox" aria-multiselectable="true" className="max-h-60 overflow-y-auto py-1">
+          <div id={listboxId} role="listbox" aria-multiselectable="true" className="max-h-[268px] overflow-y-auto py-1">
+            {values.length > 0 && !readOnly && !disabled && (
+              <div className="flex items-center justify-between border-b border-border/70 px-3 py-1">
+                <span className="text-[11px] text-muted-foreground">{values.length} selected</span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onChange([])}
+                  className="text-[11px] font-medium text-foreground hover:underline"
+                >
+                  Clear all
+                </button>
+              </div>
+            )}
             {filtered.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-muted-foreground">{emptyMessage}</p>
             ) : (
@@ -174,11 +187,12 @@ export function SmartMultiSelect({
                         type="button"
                         role="option"
                         aria-selected={checked}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => toggleValue(opt.businessValue)}
-                        className="flex min-h-[40px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-muted/60"
+                        className="flex min-h-[34px] w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted/70"
                       >
                         <span className="truncate">{opt.label}</span>
-                        {checked && <Check size={14} className="shrink-0 text-primary" aria-hidden="true" />}
+                        {checked && <Check size={14} className="shrink-0 text-foreground" aria-hidden="true" />}
                       </button>
                     )
                   })}

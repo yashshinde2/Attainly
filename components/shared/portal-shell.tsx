@@ -141,7 +141,7 @@ export function PortalShell({
       } catch {
         // Ignore aborted or transient search errors
       }
-    }, 220)
+    }, 150)
     return () => {
       clearTimeout(timer)
       controller.abort()
