@@ -123,6 +123,10 @@ export async function authorizeResourceAction(
   tx: Prisma.TransactionClient | typeof prisma = prisma,
   now: Date = new Date(),
 ): Promise<ResourceAccessDecision> {
+  // A03: Feature flag fails closed for ALL users (including administrators) on delegation-specific entry points.
+  if (!isDelegatedAccessEnabled()) {
+    return { allowed: false, source: 'DENIED', visibility: 'NONE', denialReason: 'FEATURE_DISABLED' }
+  }
   if (!isDelegatedCapabilityKey(req.capability)) {
     return { allowed: false, source: 'DENIED', visibility: 'NONE', denialReason: 'UNKNOWN_CAPABILITY' }
   }
@@ -135,10 +139,6 @@ export async function authorizeResourceAction(
     principal.permissions.includes('role:manage')
   if (hasInstitutionAdminRbac) {
     return { allowed: true, source: 'RBAC', visibility: 'FULL' }
-  }
-
-  if (!isDelegatedAccessEnabled()) {
-    return { allowed: false, source: 'DENIED', visibility: 'NONE', denialReason: 'FEATURE_DISABLED' }
   }
 
   try {
@@ -194,21 +194,36 @@ export async function requireResourceAccess(
   return decision
 }
 
+export type MyResponsibilityItem =
+  | {
+      resourceType: 'EVENT'
+      grantId: string
+      eventId: string
+      title: string
+      responsibilityName: string
+      capabilities: string[]
+      validFrom: Date
+      expiresAt: Date
+      state: DelegationEffectiveState
+    }
+  | {
+      resourceType: 'DEPARTMENT_REPORT'
+      grantId: string
+      departmentId: string
+      academicYearId: string
+      reportPreset: string
+      title: string
+      responsibilityName: string
+      capabilities: string[]
+      validFrom: Date
+      expiresAt: Date
+      state: DelegationEffectiveState
+    }
+
 export async function listMyActiveResponsibilities(
   principal: AuthenticatedPrincipal,
   now: Date = new Date(),
-): Promise<
-  Array<{
-    grantId: string
-    eventId: string
-    eventTitle: string
-    responsibilityName: string
-    capabilities: string[]
-    validFrom: Date
-    expiresAt: Date
-    state: DelegationEffectiveState
-  }>
-> {
+): Promise<MyResponsibilityItem[]> {
   if (!isDelegatedAccessEnabled()) return []
   const rows = await prisma.accessGrant.findMany({
     where: {
@@ -235,16 +250,32 @@ export async function listMyActiveResponsibilities(
     orderBy: [{ validFrom: 'asc' }, { id: 'asc' }],
     take: 50,
   })
-  return rows.map((r) => ({
-    grantId: r.id,
-    eventId: r.eventId ?? '',
-    eventTitle: r.event?.title ?? (r.reportPreset ? `${r.reportPreset} Report` : 'Assigned Resource'),
-    responsibilityName: r.responsibilityName,
-    capabilities: r.capabilities.map((c) => c.capability),
-    validFrom: r.validFrom,
-    expiresAt: r.expiresAt,
-    state: deriveGrantEffectiveState(r, now),
-  }))
+  return rows.map((r): MyResponsibilityItem => {
+    const base = {
+      grantId: r.id,
+      responsibilityName: r.responsibilityName,
+      capabilities: r.capabilities.map((c) => c.capability),
+      validFrom: r.validFrom,
+      expiresAt: r.expiresAt,
+      state: deriveGrantEffectiveState(r, now),
+    }
+    if (r.resourceType === 'DEPARTMENT_REPORT' && r.departmentId && r.academicYearId && r.reportPreset) {
+      return {
+        ...base,
+        resourceType: 'DEPARTMENT_REPORT',
+        departmentId: r.departmentId,
+        academicYearId: r.academicYearId,
+        reportPreset: r.reportPreset,
+        title: `${r.reportPreset.replace(/_/g, ' ')} Report`,
+      }
+    }
+    return {
+      ...base,
+      resourceType: 'EVENT',
+      eventId: r.eventId ?? '',
+      title: r.event?.title ?? 'Assigned Event',
+    }
+  })
 }
 
 export async function createEventAccessGrant(
@@ -534,10 +565,15 @@ export async function markDelegatedEventAttendance(
     }
     const decision = initialDecision
 
-    const evt = await tx.event.findUnique({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: input.eventId } },
-      select: { id: true, status: true },
-    })
+    // A06: Row-lock the Event row inside the transaction to serialize against concurrent completion/cancellation.
+    const lockedEvents = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status"
+      FROM public."Event"
+      WHERE "institution_id" = ${principal.institutionId}
+        AND "id" = ${input.eventId}
+      FOR UPDATE
+    `
+    const evt = lockedEvents[0]
     if (!evt) {
       throw new ClientError('Event not found.', 404)
     }
@@ -1042,8 +1078,49 @@ export async function renewAccessGrant(
       throw new ClientError('Recipient role is no longer eligible for delegated access.', 400)
     }
 
-    const lockKey = `grant:${principal.institutionId}:${existing.id}`
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+    const scopeLockKey =
+      existing.resourceType === 'EVENT'
+        ? `${principal.institutionId}:${existing.recipientUserId}:${existing.eventId}`
+        : `${principal.institutionId}:${existing.recipientUserId}:DEPT:${existing.departmentId}:${existing.academicYearId}:${existing.reportPreset}`
+    const grantLockKey = `grant:${principal.institutionId}:${existing.id}`
+    // Deterministic lock ordering: scope lock first, then grant lock.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${scopeLockKey}))`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${grantLockKey}))`
+
+    // A05: Active grant renewal preserves continuous access & prevents accidental shortening/gaps.
+    const existingState = deriveGrantEffectiveState(existing, now)
+    if (existingState === 'ACTIVE') {
+      if (input.expiresAt.getTime() <= existing.expiresAt.getTime()) {
+        throw new ClientError('Renewal expiry must extend beyond the current active expiry date.', 400)
+      }
+      if (input.validFrom.getTime() > existing.expiresAt.getTime()) {
+        throw new ClientError('Active grant renewal cannot introduce an access gap.', 400)
+      }
+    }
+
+    // A04: Shared overlap check excluding only the grant being replaced.
+    const overlap = await tx.accessGrant.findFirst({
+      where: {
+        institutionId: principal.institutionId,
+        recipientUserId: existing.recipientUserId,
+        id: { not: existing.id },
+        revokedAt: null,
+        resourceType: existing.resourceType,
+        ...(existing.resourceType === 'EVENT'
+          ? { eventId: existing.eventId }
+          : {
+              departmentId: existing.departmentId,
+              academicYearId: existing.academicYearId,
+              reportPreset: existing.reportPreset,
+            }),
+        validFrom: { lt: input.expiresAt },
+        expiresAt: { gt: input.validFrom },
+      },
+      select: { id: true },
+    })
+    if (overlap) {
+      throw new ClientError('An overlapping active or scheduled grant already exists for this scope.', 409)
+    }
 
     // Revalidate exact same capabilities for current recipient role (never expands permissions).
     const sameCaps = validateCapabilitySetForRecipient(
@@ -1304,8 +1381,11 @@ export async function getDelegatedDepartmentReport(
 
   const preset = grant.reportPreset as DelegatedDeptReportPreset
   let rawTotal = 0
-  let distinctStudents = 0
+  let distinctContributingStudents = 0
+  let secondaryCount = 0
   let secondaryLabel = 'Distinct Students'
+  let externalCount: number | undefined
+  let internalCount: number | undefined
 
   if (preset === 'PLACEMENTS') {
     const offers = await prisma.studentPlacementOffer.findMany({
@@ -1318,7 +1398,8 @@ export async function getDelegatedDepartmentReport(
       select: { studentProfileId: true, status: true },
     })
     rawTotal = offers.length
-    distinctStudents = new Set(offers.filter((o) => o.status === 'ACCEPTED').map((o) => o.studentProfileId)).size
+    distinctContributingStudents = new Set(offers.map((o) => o.studentProfileId)).size
+    secondaryCount = new Set(offers.filter((o) => o.status === 'ACCEPTED').map((o) => o.studentProfileId)).size
     secondaryLabel = 'Unique Placed Students (Accepted)'
   } else if (preset === 'INTERNSHIPS') {
     const rows = await prisma.studentInternship.findMany({
@@ -1331,23 +1412,57 @@ export async function getDelegatedDepartmentReport(
       select: { studentProfileId: true },
     })
     rawTotal = rows.length
-    distinctStudents = new Set(rows.map((r) => r.studentProfileId)).size
+    distinctContributingStudents = new Set(rows.map((r) => r.studentProfileId)).size
+    secondaryCount = distinctContributingStudents
   } else if (preset === 'HACKATHONS') {
-    const rows = await prisma.achievement.findMany({
-      where: {
-        institutionId: principal.institutionId,
-        verificationStatus: 'VERIFIED',
-        studentProfile: { departmentId: grant.departmentId },
-        awardedAt: { gte: ay.startDate, lte: ay.endDate },
-        OR: [
-          { categoryCode: 'HACKATHON' },
-          { subcategory: { contains: 'hackathon', mode: 'insensitive' } },
-        ],
-      },
-      select: { studentProfileId: true },
-    })
-    rawTotal = rows.length
-    distinctStudents = new Set(rows.map((r) => r.studentProfileId)).size
+    // A01: Include BOTH external verified hackathon achievements AND internal qualifying
+    // event participations, deduplicating internally synchronized achievements.
+    const [achRows, internalParts] = await Promise.all([
+      prisma.achievement.findMany({
+        where: {
+          institutionId: principal.institutionId,
+          verificationStatus: 'VERIFIED',
+          studentProfile: { departmentId: grant.departmentId },
+          awardedAt: { gte: ay.startDate, lte: ay.endDate },
+          OR: [
+            { categoryCode: 'HACKATHON' },
+            { subcategory: { contains: 'hackathon', mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, studentProfileId: true },
+      }),
+      prisma.eventParticipation.findMany({
+        where: {
+          institutionId: principal.institutionId,
+          registrationStatus: { not: 'CANCELLED' },
+          confirmedAt: { not: null },
+          attendanceStatus: { in: ['PRESENT', 'ATTENDED'] },
+          event: {
+            OR: [
+              { categoryCode: 'HACKATHON' },
+              { subcategory: { contains: 'hackathon', mode: 'insensitive' } },
+            ],
+            startsAt: { gte: ay.startDate, lte: ay.endDate },
+          },
+          user: { student: { departmentId: grant.departmentId } },
+        },
+        select: { syncedAchievementId: true, user: { select: { student: { select: { id: true } } } } },
+      }),
+    ])
+    const syncedAchIds = new Set(
+      internalParts.map((p) => p.syncedAchievementId).filter((id): id is string => Boolean(id)),
+    )
+    const externalOnly = achRows.filter((a) => !syncedAchIds.has(a.id))
+    const uniqueStudents = new Set<string>()
+    for (const a of externalOnly) uniqueStudents.add(a.studentProfileId)
+    for (const p of internalParts) {
+      if (p.user.student?.id) uniqueStudents.add(p.user.student.id)
+    }
+    externalCount = externalOnly.length
+    internalCount = internalParts.length
+    rawTotal = externalCount + internalCount
+    distinctContributingStudents = uniqueStudents.size
+    secondaryCount = distinctContributingStudents
   } else if (preset === 'SPORTS_CULTURAL') {
     const rows = await prisma.achievement.findMany({
       where: {
@@ -1360,10 +1475,14 @@ export async function getDelegatedDepartmentReport(
       select: { studentProfileId: true },
     })
     rawTotal = rows.length
-    distinctStudents = new Set(rows.map((r) => r.studentProfileId)).size
+    distinctContributingStudents = new Set(rows.map((r) => r.studentProfileId)).size
+    secondaryCount = distinctContributingStudents
   }
 
-  const suppressed = rawTotal > 0 && rawTotal < SMALL_GROUP_THRESHOLD
+  // A02: Small-group privacy protection is strictly based on DISTINCT contributing students (< 5),
+  // never raw record counts (prevents disclosure when 1 student has 10 records).
+  const primarySuppressed = rawTotal > 0 && distinctContributingStudents < SMALL_GROUP_THRESHOLD
+  const secondarySuppressed = secondaryCount > 0 && secondaryCount < SMALL_GROUP_THRESHOLD
   await prisma.accessGrantAuditLog.create({
     data: {
       institutionId: principal.institutionId,
@@ -1386,10 +1505,12 @@ export async function getDelegatedDepartmentReport(
     departmentName: dept.name,
     academicYearLabel: ay.label,
     expiresAt: grant.expiresAt,
-    smallGroupSuppressed: suppressed,
-    totalRecords: suppressed ? '<5' : rawTotal,
+    smallGroupSuppressed: primarySuppressed || secondarySuppressed,
+    totalRecords: primarySuppressed ? '<5' : rawTotal,
     secondaryMetricLabel: secondaryLabel,
-    secondaryMetricValue: suppressed ? '<5' : distinctStudents,
+    secondaryMetricValue: secondarySuppressed ? '<5' : secondaryCount,
+    ...(externalCount !== undefined ? { externalAchievements: primarySuppressed ? '<5' : externalCount } : {}),
+    ...(internalCount !== undefined ? { internalParticipations: primarySuppressed ? '<5' : internalCount } : {}),
   }
 }
 
