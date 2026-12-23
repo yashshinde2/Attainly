@@ -69,7 +69,7 @@ test('Sprint 2.1 A01/A02/A06 PG17: faculty dept scoping, batch exclusion, and HA
       select: { id: true, code: true, name: true },
     })
     for (const dept of depts) {
-      const dbCount = await prisma.facultyCertification.count({
+      const dbCount: number = await prisma.facultyCertification.count({
         where: {
           institutionId: inst.id,
           verificationStatus: 'VERIFIED',
