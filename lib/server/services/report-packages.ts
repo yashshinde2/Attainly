@@ -452,20 +452,22 @@ export async function generateReportPackage(
     }
 
     if (selectedIds.has('workload')) {
-      const filteredWorkload =
-        periodFrom || periodTo
-          ? faculty.teachingLoads.filter((w) => {
-              const m = /^(\d{4})(?:-(\d{2}|\d{4}))?$/.exec(String(w.academicYear ?? '').trim())
-              if (!m) return true
-              const startYr = Number(m[1])
-              const endYr = m[2] ? (m[2].length === 2 ? Math.floor(startYr / 100) * 100 + Number(m[2]) : Number(m[2])) : startYr + 1
-              const ayStart = new Date(Date.UTC(startYr, 5, 1))
-              const ayEnd = new Date(Date.UTC(endYr, 4, 31, 23, 59, 59, 999))
-              if (periodFrom && ayEnd < periodFrom) return false
-              if (periodTo && ayStart > periodTo) return false
-              return true
-            })
-          : faculty.teachingLoads
+      let filteredWorkload = faculty.teachingLoads
+      if (periodFrom || periodTo) {
+        // B02: Use actual institution AcademicYear boundaries (no hardcoded June–May assumption).
+        const instAcademicYears = await prisma.academicYear.findMany({
+          where: { institutionId },
+          select: { label: true, startDate: true, endDate: true },
+        })
+        const ayByLabel = new Map(instAcademicYears.map((a) => [a.label.trim().toLowerCase(), a]))
+        filteredWorkload = faculty.teachingLoads.filter((w) => {
+          const match = ayByLabel.get(String(w.academicYear ?? '').trim().toLowerCase())
+          if (!match) return false
+          if (periodFrom && match.endDate < periodFrom) return false
+          if (periodTo && match.startDate > periodTo) return false
+          return true
+        })
+      }
       sections.push({
         id: 'workload',
         title: 'Teaching Workload',
@@ -633,11 +635,15 @@ export async function generateReportPackage(
           }
         }
       }
+      const secAllowed = new Set<string>(REPORT_REGISTRY[sec.reportEntityType!].allowedFilters)
+      const isAllTimeBg = hasPeriodFilter && !secAllowed.has('academicYearId') && !secAllowed.has('dateRange')
       sections.push({
         id: sec.id,
         title: sec.label,
         countingUnit: studioRes.countingUnit ?? sec.label,
-        verificationScope: studioRes.verificationScope ?? verificationScope,
+        verificationScope: isAllTimeBg
+          ? 'All-time background — outside selected period totals'
+          : (studioRes.verificationScope ?? verificationScope),
         excludedMissingDateCount: studioRes.excludedMissingDateCount ?? 0,
         summaryMetrics: studioRes.summaryMetrics ?? [],
         columns: studioRes.columns,

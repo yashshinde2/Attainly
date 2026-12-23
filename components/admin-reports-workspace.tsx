@@ -960,24 +960,7 @@ export function AdminReportsWorkspace({
                     disabled={loadingSnapshotId === snap.id}
                     onClick={async () => {
                       const seq = ++snapshotSeqRef.current
-                      if (snap.payload) {
-                        setLoadingSnapshotId(null)
-                        setErrorMsg('')
-                        const filters = (snap.filters as ReportFilterValues) ?? {}
-                        setActiveSnapshotId(snap.id)
-                        setPreviewFilters(filters)
-                        setResult(snap.payload as unknown as ReportTableResult)
-                        return
-                      }
-                      const cached = snapshotCacheRef.current.get(snap.id)
-                      if (cached) {
-                        setLoadingSnapshotId(null)
-                        setErrorMsg('')
-                        setActiveSnapshotId(snap.id)
-                        setPreviewFilters(cached.filters)
-                        setResult(cached.payload)
-                        return
-                      }
+                      // B04: Always revalidate current authorization server-side when opening a snapshot.
                       setLoadingSnapshotId(snap.id)
                       setErrorMsg('')
                       try {
@@ -985,7 +968,6 @@ export function AdminReportsWorkspace({
                         if (seq !== snapshotSeqRef.current) return
                         if (res.status === 'success') {
                           const filters = (res.filters as ReportFilterValues) ?? {}
-                          snapshotCacheRef.current.set(snap.id, { filters, payload: res.payload })
                           setActiveSnapshotId(snap.id)
                           setPreviewFilters(filters)
                           setResult(res.payload)

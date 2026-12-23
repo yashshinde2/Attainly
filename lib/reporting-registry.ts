@@ -225,9 +225,9 @@ export const REPORT_REGISTRY: Record<ReportEntityType, ReportRegistryEntry> = {
     description: 'Higher studies admissions, competitive exams, and entrepreneurship outcomes.',
     category: 'STUDENT',
     countingUnit: 'Graduate outcome records & unique students',
-    dateFieldSemantics: 'admissionYear / createdAt',
+    dateFieldSemantics: 'recordedAt (fallback: createdAt)',
     requiredPermission: 'report:view',
-    allowedFilters: ['departmentId', 'batchYear', 'includeUnverified'],
+    allowedFilters: ['academicYearId', 'dateRange', 'departmentId', 'batchYear', 'includeUnverified'],
     columns: [
       { key: 'studentName', label: 'Student', defaultVisible: true },
       { key: 'departmentCode', label: 'Department', defaultVisible: true },

@@ -47,6 +47,11 @@ function parseStrictFiniteNumber(raw: unknown, label: string): number {
   throw new ClientError(`${label} must be a valid number.`, 400)
 }
 
+function parseStrictBoolean(raw: unknown, label: string): boolean {
+  if (typeof raw === 'boolean') return raw
+  throw new ClientError(`${label} must be a boolean (true or false).`, 400)
+}
+
 /**
  * Shared strict validator for report filters across UI actions, exports, saved reports, and snapshots.
  * Never silently widens an invalid or unsupported filter.
@@ -163,11 +168,11 @@ export function validateReportFilters(
     }
     clean.verificationStatus = raw.verificationStatus
   }
-  if (raw.includeUnverified !== undefined) {
-    clean.includeUnverified = Boolean(raw.includeUnverified)
+  if (raw.includeUnverified !== undefined && raw.includeUnverified !== null) {
+    clean.includeUnverified = parseStrictBoolean(raw.includeUnverified, 'includeUnverified')
   }
-  if (raw.includeMissingActivityDates !== undefined) {
-    clean.includeMissingActivityDates = Boolean(raw.includeMissingActivityDates)
+  if (raw.includeMissingActivityDates !== undefined && raw.includeMissingActivityDates !== null) {
+    clean.includeMissingActivityDates = parseStrictBoolean(raw.includeMissingActivityDates, 'includeMissingActivityDates')
   }
   if (hasText(raw.groupBy)) {
     clean.groupBy = raw.groupBy.trim()
@@ -195,8 +200,8 @@ export function validateReportFilters(
     }
     clean.pageSize = ps
   }
-  if (raw.exportAll !== undefined) {
-    clean.exportAll = Boolean(raw.exportAll)
+  if (raw.exportAll !== undefined && raw.exportAll !== null) {
+    clean.exportAll = parseStrictBoolean(raw.exportAll, 'exportAll')
   }
   if (Array.isArray(raw.selectedColumns) && raw.selectedColumns.length > 0) {
     clean.selectedColumns = raw.selectedColumns.map((c) => String(c).trim()).filter(Boolean)

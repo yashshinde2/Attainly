@@ -81,6 +81,11 @@ async function resolveDateWindow(
         to: to ? new Date(Math.min(iv.to.getTime(), to.getTime())) : iv.to,
       }))
       .filter((iv) => iv.from.getTime() <= iv.to.getTime())
+    // B01: Disjoint intersection between selected academic years and explicit date range
+    // must explicitly return zero rows — NEVER fall through to an unrestricted/partial filter!
+    if (intervals.length === 0) {
+      return { window: { empty: true }, label }
+    }
   }
   if (from && to && from.getTime() > to.getTime()) {
     throw new ClientError('dateFrom cannot be after dateTo.', 400)
@@ -343,6 +348,27 @@ export async function runStudioReport(
     .map((c) => ({ key: c.key, label: c.label }))
 
   const streamPlainExport = writeBatch && filters.exportAll && !filters.groupBy && !filters.sortBy && !filters.drillDownValue
+
+  // B01: Short-circuit empty date intersections with exact preset columns and zero totals.
+  if (dateWindow?.empty) {
+    return {
+      entityType,
+      title: registry.label,
+      subtitle: registry.description,
+      institutionName: institution?.name ?? 'Attainly Institution',
+      countingUnit: registry.countingUnit,
+      dateFieldSemantics: registry.dateFieldSemantics,
+      verificationScope,
+      excludedMissingDateCount: 0,
+      summaryMetrics: [],
+      columns,
+      rows: [],
+      totalRows: 0,
+      page: 1,
+      pageSize: filters.pageSize ?? 25,
+      generatedAt,
+    }
+  }
   const streamPreset = async <T extends { id: string }>(
     query: (after: string | undefined, take: number) => Promise<T[]>,
     format: (row: T) => ReportTableResult['rows'][number],
@@ -1214,10 +1240,10 @@ export async function runStudioReport(
         verificationStatus: r.verificationStatus,
       })
       if (streamPlainExport) {
-        await streamPreset(query, formatRow)
+        await streamPreset(query, formatRow, (r) => isWithinDateWindow(r.recordedAt, dateWindow))
         break
       }
-      const rows = await query()
+      const rows = (await query()).filter((r) => isWithinDateWindow(r.recordedAt, dateWindow))
       summaryMetrics = [
         { label: 'Graduate Outcomes', value: rows.length },
         { label: 'Unique Students', value: new Set(rows.map((r) => r.studentProfileId)).size },
@@ -1850,13 +1876,26 @@ export async function createReportSnapshot(
     ...input.filters,
     exportAll: true,
   })
+  // B03: Persist server-derived effective department scope (never trusting client-supplied metadata).
+  const allowedDepts = await resolveDepartmentScope(principal)
+  const storedFilters: Record<string, unknown> = { ...(input.filters as Record<string, unknown>) }
+  delete storedFilters.__effectiveDepartmentIds
+  if (allowedDepts !== null) {
+    const requested = Array.isArray(input.filters.departmentIds) && input.filters.departmentIds.length > 0
+      ? input.filters.departmentIds
+      : input.filters.departmentId
+        ? [input.filters.departmentId]
+        : []
+    const effective = requested.length > 0 ? requested : allowedDepts
+    storedFilters.__effectiveDepartmentIds = [...new Set(effective)]
+  }
   return prisma.reportSnapshot.create({
     data: {
       institutionId: principal.institutionId,
       savedReportId: input.savedReportId ?? null,
       name: input.name.trim(),
       entityType: authoritative.entityType,
-      filters: input.filters as unknown as Prisma.InputJsonValue,
+      filters: storedFilters as unknown as Prisma.InputJsonValue,
       metricDefinition: authoritative.countingUnit ?? authoritative.subtitle,
       verificationScope: authoritative.verificationScope ?? 'Verified records only',
       rowCount: authoritative.totalRows ?? authoritative.rows.length,
@@ -1879,6 +1918,11 @@ function canPrincipalAccessSnapshotScope(
   const extractDeptIds = (obj: unknown): string[] => {
     if (!obj || typeof obj !== 'object') return []
     const rec = obj as Record<string, unknown>
+    if (Array.isArray(rec.__effectiveDepartmentIds)) {
+      return rec.__effectiveDepartmentIds
+        .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+        .map((d) => d.trim())
+    }
     const out: string[] = []
     if (typeof rec.departmentId === 'string' && rec.departmentId.trim()) {
       out.push(rec.departmentId.trim())
@@ -1896,7 +1940,7 @@ function canPrincipalAccessSnapshotScope(
     const meta = (rawPayload as { metadata?: { appliedFilters?: unknown } }).metadata
     deptIds = extractDeptIds(meta?.appliedFilters)
   }
-  // Fail closed: institution-wide snapshots (no explicit department scope) cannot be read by scoped coordinators.
+  // Fail closed: institution-wide / unprovable legacy snapshots cannot be read by scoped coordinators.
   if (deptIds.length === 0) return false
   return deptIds.every((id) => allowedDepts.includes(id))
 }
@@ -1910,29 +1954,54 @@ export async function listReportSnapshots(
   const take = Math.min(50, Math.max(1, options?.limit ?? 20))
   const skip = Math.max(0, options?.offset ?? 0)
   if (allowedDepts !== null && allowedDepts.length === 0) return []
-  const rows = await prisma.reportSnapshot.findMany({
-    where: {
-      institutionId: principal.institutionId,
-    },
-    select: {
-      id: true,
-      institutionId: true,
-      name: true,
-      entityType: true,
-      rowCount: true,
-      verificationScope: true,
-      filters: true,
-      createdAt: true,
-      createdByUserId: true,
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-    skip,
-    take: allowedDepts === null ? take : Math.min(200, take * 4),
-  })
-  if (allowedDepts === null) return rows
-  return rows
-    .filter((r) => canPrincipalAccessSnapshotScope(allowedDepts, r.filters))
-    .slice(0, take)
+
+  // B04: Authorization-aware deterministic pagination (no duplicates or missed rows across pages).
+  const targetCount = skip + take
+  const authorized: Array<{
+    id: string
+    institutionId: string
+    name: string
+    entityType: string
+    rowCount: number
+    verificationScope: string
+    filters: Prisma.JsonValue
+    createdAt: Date
+    createdByUserId: string
+  }> = []
+  let dbSkip = 0
+  const chunkSize = 100
+  while (authorized.length < targetCount) {
+    const batch = await prisma.reportSnapshot.findMany({
+      where: {
+        institutionId: principal.institutionId,
+        ...(allowedDepts !== null ? { createdByUserId: principal.userId } : {}),
+      },
+      select: {
+        id: true,
+        institutionId: true,
+        name: true,
+        entityType: true,
+        rowCount: true,
+        verificationScope: true,
+        filters: true,
+        createdAt: true,
+        createdByUserId: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      skip: dbSkip,
+      take: chunkSize,
+    })
+    if (batch.length === 0) break
+    dbSkip += batch.length
+    for (const row of batch) {
+      if (canPrincipalAccessSnapshotScope(allowedDepts, row.filters)) {
+        authorized.push(row)
+        if (authorized.length >= targetCount) break
+      }
+    }
+    if (batch.length < chunkSize) break
+  }
+  return authorized.slice(skip, skip + take)
 }
 
 export async function getReportSnapshotPayload(principal: AuthenticatedPrincipal, snapshotId: string) {
@@ -1943,6 +2012,7 @@ export async function getReportSnapshotPayload(principal: AuthenticatedPrincipal
     where: {
       id: snapshotId,
       institutionId: principal.institutionId,
+      ...(allowedDepts !== null ? { createdByUserId: principal.userId } : {}),
     },
     select: {
       id: true,
