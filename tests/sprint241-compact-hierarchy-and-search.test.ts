@@ -59,5 +59,5 @@ test('Sprint 2.4.1 Universal Search: deterministic intents are strictly authoriz
     resolveAuthorizedSearchIntents(adminPerms, 'pending certificates')[0]?.href,
     '/admin/verifications?itemType=CERTIFICATION',
   )
-  assert.equal(resolveAuthorizedSearchIntents(adminPerms, 'placement report')[0]?.href, '/admin/reports')
+  assert.equal(resolveAuthorizedSearchIntents(adminPerms, 'placement report')[0]?.href, '/admin/reports?type=PLACEMENTS')
 })

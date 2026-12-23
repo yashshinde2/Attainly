@@ -45,7 +45,16 @@ export default async function AdminVerificationsPage({
     limit: PAGE_SIZE,
   }
 
-  let [queueResult, history, reviewerUsers] = await Promise.all([
+  const baseCountScope = {
+    principal,
+    itemType: params.itemType || undefined,
+    departmentId,
+    academicYear,
+    limit: 1,
+    offset: 0,
+  }
+
+  let [queueResult, history, reviewerUsers, allPendingCountRes, assignedCountRes, overdueCountRes] = await Promise.all([
     listVerificationCenterQueuePaged({
       ...queueQuery,
       offset: (requestedPage - 1) * PAGE_SIZE,
@@ -70,7 +79,16 @@ export default async function AdminVerificationsPage({
       select: { id: true, firstName: true, lastName: true },
       orderBy: { firstName: 'asc' },
     }),
+    listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: false, assignedToMe: false }),
+    listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: false, assignedToMe: true }),
+    listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: true, assignedToMe: false }),
   ])
+
+  const quickViewCounts = {
+    allPending: allPendingCountRes.totalCount,
+    assignedToMe: assignedCountRes.totalCount,
+    overdue: overdueCountRes.totalCount,
+  }
 
   const totalPages = Math.max(1, Math.ceil(queueResult.totalCount / PAGE_SIZE))
   if (requestedPage > totalPages) {
@@ -102,6 +120,7 @@ export default async function AdminVerificationsPage({
           reviewers={reviewers}
           history={history}
           filters={cleanFilters}
+          quickViewCounts={quickViewCounts}
         />
       }
     />

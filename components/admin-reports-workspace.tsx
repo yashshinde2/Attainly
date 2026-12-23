@@ -33,6 +33,7 @@ import { REPORT_PRESETS_LIST, REPORT_REGISTRY } from '@/lib/reporting-registry'
 import { REPORT_DISCOVERY_GROUPS, REPORT_DISCOVERY_OPTIONS } from '@/lib/classifications/catalog'
 import { SmartSelect } from '@/components/ui/smart-select'
 import { SmartMultiSelect } from '@/components/ui/smart-multi-select'
+import { REPORT_PURPOSE_QUESTIONS } from '@/lib/classifications/purpose-discovery'
 import type { ReportSnapshot, SavedReport } from '@/generated/prisma/client'
 import type { DepartmentWithCourseCount } from '@/lib/server/repositories/department-repository'
 
@@ -371,6 +372,35 @@ export function AdminReportsWorkspace({
 
       {/* Preset Selector & Filters */}
       <section className="rounded-[20px] border border-border bg-card p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-6 space-y-4">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <span className="shrink-0 text-[11px] font-medium text-muted-foreground">Quick questions:</span>
+          {REPORT_PURPOSE_QUESTIONS.map((q) => {
+            const active = selectedType === q.entityType
+            return (
+              <button
+                key={q.id}
+                type="button"
+                title={q.question}
+                onClick={() => {
+                  requestSeqRef.current++
+                  setSelectedType(q.entityType)
+                  setFilters({ page: 1 })
+                  setResult(null)
+                  setActiveSnapshotId(null)
+                  setErrorMsg('')
+                }}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  active
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-background text-foreground hover:bg-muted'
+                }`}
+              >
+                {q.shortLabel}
+              </button>
+            )
+          })}
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-4">
           <div className="sm:col-span-2">
             <label htmlFor="report-preset" className="text-xs font-medium text-foreground">
@@ -406,19 +436,36 @@ export function AdminReportsWorkspace({
           </div>
 
           {canFilter('academicYearId') && (
-            <div>
-              <label htmlFor="rep-ay" className="text-xs font-medium text-foreground">Academic Year</label>
-              <select
-                id="rep-ay"
-                value={filters.academicYearId ?? ''}
-                onChange={(e) => setFilters((f) => ({ ...f, academicYearId: e.target.value || undefined, page: 1 }))}
-                className="mt-1.5 min-h-[40px] w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
-              >
-                <option value="">All Academic Years</option>
-                {academicYears.map((ay) => (
-                  <option key={ay.id} value={ay.id}>{ay.label}</option>
-                ))}
-              </select>
+            <div className="min-w-0">
+              <label htmlFor="rep-ay-multi" className="text-xs font-medium text-foreground">Academic Year(s)</label>
+              <div className="mt-1.5">
+                <SmartMultiSelect
+                  id="rep-ay-multi"
+                  ariaLabel="Select academic years"
+                  values={filters.academicYearIds ?? (filters.academicYearId ? [filters.academicYearId] : [])}
+                  onChange={(nextIds) =>
+                    setFilters((f) => ({
+                      ...f,
+                      academicYearId: nextIds.length === 1 ? nextIds[0] : undefined,
+                      academicYearIds: nextIds.length > 1 ? nextIds : undefined,
+                      page: 1,
+                    }))
+                  }
+                  options={academicYears.map((ay) => ({
+                    id: ay.id,
+                    code: ay.id,
+                    label: ay.label,
+                    domain: 'DIRECTORY' as const,
+                    aliases: [ay.label],
+                    sortOrder: 0,
+                    isActive: true,
+                    isSystemManaged: false,
+                    businessValue: ay.id,
+                  }))}
+                  placeholder="All Academic Years"
+                  searchPlaceholder="Search academic years…"
+                />
+              </div>
             </div>
           )}
 

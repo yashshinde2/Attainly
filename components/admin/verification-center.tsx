@@ -202,6 +202,7 @@ export function AdminVerificationCenterClient({
   reviewers,
   history,
   filters,
+  quickViewCounts,
 }: {
   items: VerificationCenterItem[]
   totalCount: number
@@ -219,6 +220,7 @@ export function AdminVerificationCenterClient({
     createdAt: Date
   }>
   filters: Record<string, string>
+  quickViewCounts?: { allPending: number; assignedToMe: number; overdue: number }
 }) {
   const router = useRouter()
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
@@ -397,6 +399,50 @@ export function AdminVerificationCenterClient({
             {bulkFeedback}
           </p>
         )}
+
+        {quickViewCounts && (() => {
+          const buildViewHref = (view: 'all' | 'assigned' | 'overdue') => {
+            const sp = new URLSearchParams()
+            if (filters.departmentId) sp.set('departmentId', filters.departmentId)
+            if (filters.academicYear) sp.set('academicYear', filters.academicYear)
+            if (filters.itemType) sp.set('itemType', filters.itemType)
+            if (view === 'assigned') sp.set('assignedToMe', '1')
+            if (view === 'overdue') sp.set('overdueOnly', '1')
+            const qs = sp.toString()
+            return qs ? `/admin/verifications?${qs}` : '/admin/verifications'
+          }
+          const isAssigned = filters.assignedToMe === '1'
+          const isOverdue = filters.overdueOnly === '1'
+          const isAll = !isAssigned && !isOverdue
+          const pillCls = (active: boolean) =>
+            `inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              active
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-background text-foreground hover:bg-muted'
+            }`
+          return (
+            <nav aria-label="Verification quick views" className="mb-3 flex items-center gap-2 overflow-x-auto pb-1">
+              <Link href={buildViewHref('all')} className={pillCls(isAll)}>
+                <span>All Pending</span>
+                <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] dark:bg-white/15">
+                  {quickViewCounts.allPending}
+                </span>
+              </Link>
+              <Link href={buildViewHref('assigned')} className={pillCls(isAssigned)}>
+                <span>Assigned to Me</span>
+                <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] dark:bg-white/15">
+                  {quickViewCounts.assignedToMe}
+                </span>
+              </Link>
+              <Link href={buildViewHref('overdue')} className={pillCls(isOverdue)}>
+                <span>Overdue (&gt;7d)</span>
+                <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] dark:bg-white/15">
+                  {quickViewCounts.overdue}
+                </span>
+              </Link>
+            </nav>
+          )
+        })()}
 
         <form action="/admin/verifications" method="GET" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/20 p-3.5 text-sm">
           {filters.departmentId && <input type="hidden" name="departmentId" value={filters.departmentId} />}
