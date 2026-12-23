@@ -155,8 +155,11 @@ describe('Phase 13D.4A & 13D.5 — Regression Closure, Scale & Concurrency', () 
             } else {
               await repo.listUsersPaged({ institutionId: inst.id, q: 'cse', page: 1, pageSize: 25 })
             }
-          } catch {
+          } catch (err) {
             errors += 1
+            if (errors <= 3) {
+              console.error(`13D5_CONCURRENCY_ERROR c=${c} idx=${idx}:`, err instanceof Error ? err.message : err)
+            }
           } finally {
             durations.push(Math.round(performance.now() - t0))
           }

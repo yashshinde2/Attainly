@@ -34,6 +34,7 @@ jobs:
       ATTAINLY_PG17_TEST_URL: postgresql://attainly_runtime:ci_pg17_runtime_pw@127.0.0.1:55435/attainly_test
       DATABASE_URL: postgresql://attainly_runtime:ci_pg17_runtime_pw@127.0.0.1:55435/attainly_test
       DIRECT_URL: postgresql://postgres:ci_pg17_password@127.0.0.1:55435/attainly_test
+      PG_POOL_MAX: '10'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
