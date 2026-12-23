@@ -8,10 +8,11 @@ import { NextResponse } from 'next/server'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { AuthorizationError, requirePermission } from '@/lib/server/authorization'
-import { runStudioReport } from '@/lib/server/services/report-studio'
+import { getReportSnapshotPayload, runStudioReport } from '@/lib/server/services/report-studio'
 import { writeNativeXlsx } from '@/lib/server/xlsx-export'
 import type { ReportEntityType } from '@/lib/reporting-registry'
-import type { ReportFilterValues } from '@/lib/report-types'
+import type { ReportFilterValues, ReportTableResult } from '@/lib/report-types'
+import { ClientError } from '@/lib/server/api-error'
 
 export async function POST(request: Request) {
   let directory: string | undefined
@@ -22,7 +23,8 @@ export async function POST(request: Request) {
     const body = (request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')
       ? JSON.parse(String((await request.formData()).get('report')))
       : await request.json()) as {
-      entityType: ReportEntityType
+      snapshotId?: string
+      entityType?: ReportEntityType
       filters?: ReportFilterValues
     }
 
@@ -33,18 +35,45 @@ export async function POST(request: Request) {
     const outputDone = finished(output, { cleanup: true })
     // Keep cleanup attached even if the report query fails before the stream finishes.
     void outputDone.catch(() => {})
-    let report
+    let report: ReportTableResult
     try {
-      report = await writeNativeXlsx(output, (writeBatch) => runStudioReport(
-        principal, body.entityType, { ...(body.filters ?? {}), exportAll: true }, writeBatch,
-      ))
+      if (body.snapshotId) {
+        // A04: Immutable snapshot export path — ALWAYS read stored payload server-side,
+        // never regenerate from live tables and never trust client-supplied rows.
+        const snap = await getReportSnapshotPayload(principal, String(body.snapshotId))
+        if (!snap) {
+          throw new ClientError('Report snapshot not found or outside your authorized scope.', 404)
+        }
+        const stored = snap.payload as unknown as ReportTableResult & { isPackageSnapshot?: boolean }
+        if (!stored || typeof stored !== 'object' || stored.isPackageSnapshot || !Array.isArray(stored.columns) || !Array.isArray(stored.rows)) {
+          throw new ClientError('This snapshot does not contain a tabular report payload for Excel export.', 400)
+        }
+        report = await writeNativeXlsx(output, async (writeBatch) => {
+          for (let i = 0; i < stored.rows.length; i += 500) {
+            await writeBatch(stored.columns, stored.rows.slice(i, i + 500))
+          }
+          return {
+            ...stored,
+            totalRows: stored.totalRows ?? stored.rows.length,
+          }
+        })
+      } else {
+        if (!body.entityType) {
+          throw new ClientError('Report type is required.', 400)
+        }
+        report = await writeNativeXlsx(output, (writeBatch) => runStudioReport(
+          principal, body.entityType!, { ...(body.filters ?? {}), exportAll: true }, writeBatch,
+        ))
+      }
       await outputDone
     } finally {
       output.destroy()
       await outputDone.catch(() => {})
     }
 
-    const filename = `attainly-${report.entityType.toLowerCase()}.xlsx`
+    const filename = body.snapshotId
+      ? `attainly-snapshot-${report.entityType.toLowerCase()}.xlsx`
+      : `attainly-${report.entityType.toLowerCase()}.xlsx`
     const download = createReadStream(path, { signal: request.signal })
     download.once('close', () => {
       void rm(outputDirectory, { recursive: true, force: true }).catch(console.error)

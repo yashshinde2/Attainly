@@ -199,7 +199,7 @@ export async function generateReportPackage(
         id: 'academics',
         title: 'Semester Academic Performance',
         countingUnit: '1 row per semester record',
-        verificationScope: 'Lifetime Institutional Record',
+        verificationScope: 'All-time background — outside selected period totals',
         excludedMissingDateCount: 0,
         summaryMetrics: [{ label: 'Semesters Recorded', value: student.semesterRecords.length }],
         columns: [
@@ -433,7 +433,7 @@ export async function generateReportPackage(
         id: 'experience',
         title: 'Teaching & Industry Experience',
         countingUnit: '1 row per experience entry',
-        verificationScope: 'Institutional faculty profile',
+        verificationScope: 'All-time background — outside selected period totals',
         excludedMissingDateCount: 0,
         summaryMetrics: [{ label: 'Experience Entries', value: faculty.experiences.length }],
         columns: [
@@ -451,26 +451,40 @@ export async function generateReportPackage(
     }
 
     if (selectedIds.has('workload')) {
+      const filteredWorkload =
+        periodFrom || periodTo
+          ? faculty.teachingLoads.filter((w) => {
+              const m = /^(\d{4})(?:-(\d{2}|\d{4}))?$/.exec(String(w.academicYear ?? '').trim())
+              if (!m) return true
+              const startYr = Number(m[1])
+              const endYr = m[2] ? (m[2].length === 2 ? Math.floor(startYr / 100) * 100 + Number(m[2]) : Number(m[2])) : startYr + 1
+              const ayStart = new Date(Date.UTC(startYr, 5, 1))
+              const ayEnd = new Date(Date.UTC(endYr, 4, 31, 23, 59, 59, 999))
+              if (periodFrom && ayEnd < periodFrom) return false
+              if (periodTo && ayStart > periodTo) return false
+              return true
+            })
+          : faculty.teachingLoads
       sections.push({
         id: 'workload',
         title: 'Teaching Workload',
         countingUnit: '1 row per subject assignment',
-        verificationScope: 'Lifetime Institutional Record',
+        verificationScope: periodFrom || periodTo ? 'Overlapping academic year(s) in selected period' : 'All-time background — outside selected period totals',
         excludedMissingDateCount: 0,
-        summaryMetrics: [{ label: 'Courses Taught', value: faculty.teachingLoads.length }],
+        summaryMetrics: [{ label: 'Courses Taught', value: filteredWorkload.length }],
         columns: [
           { key: 'academicYear', label: 'Academic Year' },
           { key: 'semester', label: 'Semester' },
           { key: 'subject', label: 'Subject' },
           { key: 'hoursPerWeek', label: 'Hours/Week' },
         ],
-        rows: faculty.teachingLoads.map((w) => ({
+        rows: filteredWorkload.map((w) => ({
           academicYear: w.academicYear,
           semester: w.semester,
           subject: w.subjectCode ? `${w.subjectCode} — ${w.subjectName}` : w.subjectName,
           hoursPerWeek: w.hoursPerWeek,
         })),
-        totalRows: faculty.teachingLoads.length,
+        totalRows: filteredWorkload.length,
       })
     }
 

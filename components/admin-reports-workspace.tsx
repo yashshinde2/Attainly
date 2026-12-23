@@ -66,6 +66,7 @@ export function AdminReportsWorkspace({
   const [snapshots, setSnapshots] = useState<ReportSnapshotSummary[]>(initialSnapshots)
   const [hasMoreSnapshots, setHasMoreSnapshots] = useState(initialSnapshots.length >= 20)
   const [loadingSnapshotId, setLoadingSnapshotId] = useState<string | null>(null)
+  const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null)
   const snapshotSeqRef = useRef(0)
   const snapshotCacheRef = useRef<Map<string, { filters: ReportFilterValues; payload: ReportTableResult }>>(new Map())
   const [saveName, setSaveName] = useState('')
@@ -86,6 +87,7 @@ export function AdminReportsWorkspace({
     startTransition(async () => {
       const res = await runReportAction({ entityType, filters: overrideFilters })
       if (res.status === 'success') {
+        setActiveSnapshotId(null)
         setPreviewFilters(overrideFilters)
         setResult(res.result)
       } else {
@@ -145,8 +147,16 @@ export function AdminReportsWorkspace({
 
   const handleDownloadExcel = async () => {
     if (!result) return
-    const payload = JSON.stringify({ entityType: result.entityType, filters: previewFilters })
-    if ((result.totalRows ?? result.rows.length) >= 5000) {
+    // A04: Saved snapshots MUST export by snapshotId so the server reads stored rows immutably.
+    const payload = JSON.stringify(
+      activeSnapshotId
+        ? { snapshotId: activeSnapshotId }
+        : { entityType: result.entityType, filters: previewFilters },
+    )
+    const downloadName = activeSnapshotId
+      ? `attainly-snapshot-${result.entityType.toLowerCase()}.xlsx`
+      : `attainly-${result.entityType.toLowerCase()}.xlsx`
+    if (!activeSnapshotId && (result.totalRows ?? result.rows.length) >= 5000) {
       const form = document.createElement('form')
       form.method = 'POST'
       form.action = '/api/reports/export'
@@ -174,7 +184,7 @@ export function AdminReportsWorkspace({
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `attainly-${result.entityType.toLowerCase()}.xlsx`
+      a.download = downloadName
       a.click()
       URL.revokeObjectURL(url)
     } catch {
@@ -753,23 +763,30 @@ export function AdminReportsWorkspace({
                 <FileText size={13} />
                 {isPdfGenerating ? 'PDF…' : 'PDF'}
               </button>
-              <div className="flex items-center gap-1">
-                <input
-                  value={snapshotName}
-                  onChange={(e) => setSnapshotName(e.target.value)}
-                  placeholder="Snapshot name…"
-                  className="w-36 rounded-xl border border-input bg-background px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={handleCreateSnapshot}
-                  disabled={isPending}
-                  className="inline-flex items-center gap-1 rounded-xl bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
-                >
-                  <Camera size={13} />
-                  Snapshot
-                </button>
-              </div>
+              {activeSnapshotId ? (
+                <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Read-only Saved Snapshot
+                </span>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <input
+                    value={snapshotName}
+                    onChange={(e) => setSnapshotName(e.target.value)}
+                    placeholder="Snapshot name…"
+                    aria-label="Snapshot name"
+                    className="w-36 rounded-xl border border-input bg-background px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCreateSnapshot}
+                    disabled={isPending}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+                  >
+                    <Camera size={13} />
+                    Snapshot
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -947,6 +964,7 @@ export function AdminReportsWorkspace({
                         setLoadingSnapshotId(null)
                         setErrorMsg('')
                         const filters = (snap.filters as ReportFilterValues) ?? {}
+                        setActiveSnapshotId(snap.id)
                         setPreviewFilters(filters)
                         setResult(snap.payload as unknown as ReportTableResult)
                         return
@@ -955,6 +973,7 @@ export function AdminReportsWorkspace({
                       if (cached) {
                         setLoadingSnapshotId(null)
                         setErrorMsg('')
+                        setActiveSnapshotId(snap.id)
                         setPreviewFilters(cached.filters)
                         setResult(cached.payload)
                         return
@@ -967,6 +986,7 @@ export function AdminReportsWorkspace({
                         if (res.status === 'success') {
                           const filters = (res.filters as ReportFilterValues) ?? {}
                           snapshotCacheRef.current.set(snap.id, { filters, payload: res.payload })
+                          setActiveSnapshotId(snap.id)
                           setPreviewFilters(filters)
                           setResult(res.payload)
                         } else {

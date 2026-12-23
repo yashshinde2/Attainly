@@ -6,6 +6,7 @@ import { requirePermission, type AuthenticatedPrincipal } from '../authorization
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { getInstitutionConfigOrDefault } from './institution-config'
 import { REPORT_REGISTRY, type ReportEntityType } from '@/lib/reporting-registry'
+import { validateReportFilters } from '@/lib/server/validate-report-filters'
 import { buildAchievementCategoryWhere } from '@/lib/classification'
 import { formatInstitutionIsoDate, parseIstDateBound } from '@/lib/date-time'
 import type { ReportFilterValues, ReportSummaryMetric, ReportTableResult } from '@/lib/report-types'
@@ -192,11 +193,12 @@ function applyGrouping<T extends Record<string, string | number | boolean>>(
 export async function runStudioReport(
   principal: AuthenticatedPrincipal,
   entityType: ReportEntityType,
-  filters: ReportFilterValues = {},
+  rawFilters: ReportFilterValues = {},
   writeBatch?: (columns: ReportTableResult['columns'], rows: ReportTableResult['rows']) => Promise<void>,
   exportLimit = EXPORT_MAX_ROWS,
 ): Promise<ReportTableResult> {
   requirePermission(principal, 'report:view')
+  const filters = validateReportFilters(entityType, rawFilters)
   const defaultCompletenessSort = entityType === 'COMPLETENESS_LAGGARDS' && Number.isFinite(exportLimit) && !filters.sortBy
   if (writeBatch && filters.exportAll && BATCHED_PRESETS.has(entityType) &&
       (filters.groupBy || filters.sortBy || filters.drillDownValue || defaultCompletenessSort)) {
@@ -835,10 +837,11 @@ export async function runStudioReport(
         }
 
         hackExportRows.sort(compareHackathonRows)
-        for (let i = 0; i < hackExportRows.length; i += 500) {
-          await writeBatch!(columns, hackExportRows.slice(i, i + 500))
+        const limitedRows = hackExportRows.slice(0, Math.max(0, exportLimit))
+        for (let i = 0; i < limitedRows.length; i += 500) {
+          await writeBatch!(columns, limitedRows.slice(i, i + 500))
         }
-        streamedRows = hackExportRows.length
+        streamedRows = limitedRows.length
         sqlTotalRows = hackExportRows.length
         break
       }
@@ -1515,10 +1518,12 @@ export async function runStudioReport(
     }
 
     case 'FACULTY_WORKLOAD': {
+      const ayLabels = ayLabel ? ayLabel.split(',').map((s) => s.trim()).filter(Boolean) : []
       const queryOptions = {
         where: {
           institutionId,
           ...(filters.semester ? { semester: filters.semester } : {}),
+          ...(ayLabels.length > 0 ? { academicYear: { in: ayLabels } } : {}),
           facultyProfile: { ...(deptScopeFilter ? { departmentId: deptScopeFilter } : {}) },
         },
         include: {
@@ -1673,14 +1678,20 @@ export async function runStudioReport(
     }
 
     case 'CERT_RESEARCH_PATENT': {
+      const effectiveRange =
+        dateWindow?.from || dateWindow?.to
+          ? {
+              from: dateWindow.from ? dateWindow.from.toISOString().slice(0, 10) : null,
+              to: dateWindow.to ? dateWindow.to.toISOString().slice(0, 10) : null,
+            }
+          : filters.dateFrom || filters.dateTo
+            ? { from: filters.dateFrom ?? null, to: filters.dateTo ?? null }
+            : undefined
       const stats = await certificationResearchPatentStats({
         principal,
         departmentId: filters.departmentId ?? null,
         batchYear: filters.batchYear ?? null,
-        dateRange:
-          filters.dateFrom || filters.dateTo
-            ? { from: filters.dateFrom ?? null, to: filters.dateTo ?? null }
-            : undefined,
+        dateRange: effectiveRange,
         includeUnverified,
         verificationStatus: filters.verificationStatus,
       })

@@ -50,3 +50,4 @@ supabase-*.sql
 /prompts
 .vercel
 .env*
+Attainly-Sprint-2.1-source

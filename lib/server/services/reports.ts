@@ -216,13 +216,25 @@ export async function certificationResearchPatentStats(input: {
   const createdAtFilter = buildDateRangeWhere(input.dateRange)
 
   const studentProfileFilter: Prisma.StudentProfileWhereInput = {}
+  const facultyProfileFilter: Prisma.FacultyProfileWhereInput = {}
+  let emptyDeptScope = false
   if (input.departmentId) {
     studentProfileFilter.departmentId = input.departmentId
+    facultyProfileFilter.departmentId = input.departmentId
   } else if (allowedDepts) {
-    studentProfileFilter.departmentId = { in: allowedDepts }
+    if (allowedDepts.length === 0) {
+      emptyDeptScope = true
+    } else {
+      studentProfileFilter.departmentId = { in: allowedDepts }
+      facultyProfileFilter.departmentId = { in: allowedDepts }
+    }
   }
+  if (emptyDeptScope) return []
   if (input.batchYear) studentProfileFilter.admissionYear = input.batchYear
   const hasStudentFilter = Object.keys(studentProfileFilter).length > 0
+  const hasFacultyDeptFilter = Object.keys(facultyProfileFilter).length > 0
+  // Student-only batch filter always excludes faculty records
+  const excludeFaculty = Boolean(input.batchYear)
 
   const verificationFilter =
     input.verificationStatus === 'PENDING' || input.verificationStatus === 'VERIFIED' || input.verificationStatus === 'REJECTED'
@@ -248,36 +260,65 @@ export async function certificationResearchPatentStats(input: {
     ...(hasStudentFilter ? { studentProfile: studentProfileFilter } : {}),
   }
 
-  const [fCerts, fPapers, fCanonicalPubs, fPatents] = await Promise.all([
-    hasStudentFilter
-      ? Promise.resolve([])
-      : prisma.facultyCertification.groupBy({
-          by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...certDateFilter },
-          _count: { _all: true },
+  // A01: Include department-scoped faculty records using actual department attribution;
+  // exclude faculty only when a student-only batchYear filter is applied.
+  const [fCertRows, fPaperRows, fPatentRows, fCanonicalPubs] = excludeFaculty
+    ? [[], [], [], []]
+    : await Promise.all([
+        prisma.facultyCertification.findMany({
+          where: {
+            institutionId,
+            ...verificationFilter,
+            ...certDateFilter,
+            ...(hasFacultyDeptFilter ? { facultyProfile: facultyProfileFilter } : {}),
+          },
+          select: {
+            verificationStatus: true,
+            facultyProfile: { select: { department: { select: { name: true } } } },
+          },
         }),
-    hasStudentFilter
-      ? Promise.resolve([])
-      : prisma.facultyResearchPaper.groupBy({
-          by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...paperDateFilter },
-          _count: { _all: true },
+        prisma.facultyResearchPaper.findMany({
+          where: {
+            institutionId,
+            ...verificationFilter,
+            ...paperDateFilter,
+            ...(hasFacultyDeptFilter ? { facultyProfile: facultyProfileFilter } : {}),
+          },
+          select: {
+            verificationStatus: true,
+            facultyProfile: { select: { department: { select: { name: true } } } },
+          },
         }),
-    hasStudentFilter
-      ? Promise.resolve([])
-      : prisma.canonicalPublication.groupBy({
-          by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...paperDateFilter },
-          _count: { _all: true },
+        prisma.facultyPatent.findMany({
+          where: {
+            institutionId,
+            ...verificationFilter,
+            ...patentDateFilter,
+            ...(hasFacultyDeptFilter ? { facultyProfile: facultyProfileFilter } : {}),
+          },
+          select: {
+            verificationStatus: true,
+            facultyProfile: { select: { department: { select: { name: true } } } },
+          },
         }),
-    hasStudentFilter
-      ? Promise.resolve([])
-      : prisma.facultyPatent.groupBy({
-          by: ['verificationStatus'],
-          where: { institutionId, ...verificationFilter, ...patentDateFilter },
-          _count: { _all: true },
+        prisma.canonicalPublication.findMany({
+          where: {
+            institutionId,
+            ...verificationFilter,
+            ...paperDateFilter,
+            ...(hasFacultyDeptFilter
+              ? { contributors: { some: { facultyProfile: facultyProfileFilter } } }
+              : {}),
+          },
+          select: {
+            id: true,
+            verificationStatus: true,
+            contributors: {
+              select: { facultyProfile: { select: { departmentId: true, department: { select: { name: true } } } } },
+            },
+          },
         }),
-  ])
+      ])
 
   const aggregated = new Map<string, CertResearchPatentStatRow>()
   const addRow = (
@@ -333,17 +374,53 @@ export async function certificationResearchPatentStats(input: {
     }
   }
 
-  for (const row of fCerts) {
-    addRow('Faculty Certification', 'Faculty', 'N/A', row.verificationStatus, row._count._all)
+  for (const row of fCertRows) {
+    addRow(
+      'Faculty Certification',
+      row.facultyProfile?.department?.name ?? 'Unassigned',
+      'N/A',
+      row.verificationStatus,
+      1,
+    )
   }
-  for (const row of fPapers) {
-    addRow('Faculty Research Paper (Legacy)', 'Faculty', 'N/A', row.verificationStatus, row._count._all)
+  for (const row of fPaperRows) {
+    addRow(
+      'Faculty Research Paper (Legacy)',
+      row.facultyProfile?.department?.name ?? 'Unassigned',
+      'N/A',
+      row.verificationStatus,
+      1,
+    )
   }
   for (const row of fCanonicalPubs) {
-    addRow('Faculty Canonical Publication', 'Faculty', 'N/A', row.verificationStatus, row._count._all)
+    // Count each canonical publication once within the requested scope.
+    const matchingContribs = hasFacultyDeptFilter
+      ? row.contributors.filter((c) => {
+          const deptId = c.facultyProfile?.departmentId ?? null
+          if (input.departmentId) return deptId === input.departmentId
+          if (allowedDepts) return deptId !== null && allowedDepts.includes(deptId)
+          return true
+        })
+      : row.contributors
+    const deptNames = new Set(
+      matchingContribs.map((c) => c.facultyProfile?.department?.name ?? 'Unassigned'),
+    )
+    const deptLabel =
+      deptNames.size === 1
+        ? Array.from(deptNames)[0]
+        : deptNames.size > 1
+          ? 'Multi-Department'
+          : 'Unassigned'
+    addRow('Faculty Canonical Publication', deptLabel, 'N/A', row.verificationStatus, 1)
   }
-  for (const row of fPatents) {
-    addRow('Faculty Patent', 'Faculty', 'N/A', row.verificationStatus, row._count._all)
+  for (const row of fPatentRows) {
+    addRow(
+      'Faculty Patent',
+      row.facultyProfile?.department?.name ?? 'Unassigned',
+      'N/A',
+      row.verificationStatus,
+      1,
+    )
   }
 
   return Array.from(aggregated.values()).sort((a, b) =>
