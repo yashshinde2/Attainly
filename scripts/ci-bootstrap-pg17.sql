@@ -84,14 +84,16 @@ DO $$
 DECLARE
   read_only_tables text[] := ARRAY['Role', 'Permission', 'RolePermission'];
   append_only_tables text[] := ARRAY[
-    'VerificationAuditLog', 'StudentLifecycleEvent', 'FacultyLifecycleEvent', 'ReportSnapshot', 'Batch'
+    'VerificationAuditLog', 'StudentLifecycleEvent', 'FacultyLifecycleEvent', 'ReportSnapshot', 'Batch',
+    'AccessGrantAuditLog'
   ];
   select_update_tables text[] := ARRAY['Institution'];
   no_delete_tables text[] := ARRAY[
     'Department', 'User', 'Document', 'ExportJob', 'ImportJob', 'ImportJobRow',
     'DataCollectionRequest', 'EventCategoryConfig', 'AchievementCategoryConfig',
     'AcademicYear', 'VerificationAssignment', 'LifecycleTransitionBatch',
-    'AdminReminderRule', 'InstitutionConfig', 'CustomFieldDefinition', 'CustomFieldValue'
+    'AdminReminderRule', 'InstitutionConfig', 'CustomFieldDefinition', 'CustomFieldValue',
+    'AccessGrant', 'AccessGrantCapability'
   ];
   full_dml_tables text[] := ARRAY[
     'Course', 'StudentProfile', 'StudentEducation', 'Achievement', 'StudentCertification',
@@ -116,8 +118,8 @@ BEGIN
   all_app_tables := read_only_tables || append_only_tables || select_update_tables || no_delete_tables || full_dml_tables;
   all_expected_tables := all_app_tables || ARRAY['_prisma_migrations'];
 
-  IF array_length(all_app_tables, 1) <> 60 THEN
-    RAISE EXCEPTION 'Aborting CI P0.3: Expected 60 unique application tables, got %.', array_length(all_app_tables, 1);
+  IF array_length(all_app_tables, 1) <> 63 THEN
+    RAISE EXCEPTION 'Aborting CI P0.3: Expected 63 unique application tables, got %.', array_length(all_app_tables, 1);
   END IF;
 
   SELECT count(*) INTO missing_count
