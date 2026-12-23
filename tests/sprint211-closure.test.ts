@@ -207,11 +207,12 @@ test('Sprint 2.1.1 A03/A04/A05/A06 PG17: 20/20 saved reports, FACULTY_WORKLOAD A
     }
 
     // A05: FACULTY_WORKLOAD accepts academicYearId and matches independent SQL count
-    const wlRes = await runStudioReport(principal, 'FACULTY_WORKLOAD', { academicYearId: ay.id })
+    const wlRes = await runStudioReport(principal, 'FACULTY_WORKLOAD', { academicYearId: ay.id, exportAll: true })
     const wlDbCount: number = await prisma.facultyTeachingLoad.count({
       where: { institutionId: inst.id, academicYear: ay.label },
     })
-    assert.equal(wlRes.rows.length, wlDbCount, 'FACULTY_WORKLOAD academicYearId count must match SQL')
+    assert.equal(wlRes.totalRows, wlDbCount, 'FACULTY_WORKLOAD academicYearId count must match SQL')
+    assert.equal(wlRes.rows.length, wlDbCount, 'FACULTY_WORKLOAD exportAll rows must match SQL')
 
     // A06: departmentId vs departmentIds parity on CERT_RESEARCH_PATENT
     const singleDept = await runStudioReport(principal, 'CERT_RESEARCH_PATENT', { departmentId: cse.id })
@@ -224,18 +225,23 @@ test('Sprint 2.1.1 A03/A04/A05/A06 PG17: 20/20 saved reports, FACULTY_WORKLOAD A
       /invalid or outside this institution/i,
     )
 
-    // A03: Period-filtered packages no longer throw unsupported-filter errors
+    // A03: Period-filtered packages succeed for both academicYearId and future date range separately
     for (const pkgKey of ['DEPARTMENT_ANNUAL_REPORT', 'INSTITUTION_ANNUAL_REPORT', 'PLACEMENT_GRADUATE_OUTCOME_REPORT'] as const) {
       assert.ok(REPORT_PACKAGES[pkgKey])
-      const pkg = await generateReportPackage({
-        principal,
+      const pkgAy = await generateReportPackage(principal, {
         packageKey: pkgKey,
         departmentId: pkgKey === 'DEPARTMENT_ANNUAL_REPORT' ? cse.id : undefined,
         academicYearId: ay.id,
+      })
+      assert.ok(pkgAy.sections.length > 0, `${pkgKey} must return sections for academicYearId`)
+
+      const pkgFuture = await generateReportPackage(principal, {
+        packageKey: pkgKey,
+        departmentId: pkgKey === 'DEPARTMENT_ANNUAL_REPORT' ? cse.id : undefined,
         dateFrom: '2090-01-01',
         dateTo: '2090-12-31',
       })
-      assert.ok(pkg.sections.length > 0, `${pkgKey} must return sections under future period`)
+      assert.ok(pkgFuture.sections.length > 0, `${pkgKey} must return sections under future period`)
     }
   } finally {
     await prisma.$disconnect()
