@@ -112,13 +112,13 @@ export function SmartMultiSelect({
       </button>
 
       {selectedOptions.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {selectedOptions.map((opt) => (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          {selectedOptions.slice(0, 2).map((opt) => (
             <span
               key={opt.code}
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground"
             >
-              <span className="max-w-[160px] truncate">{opt.label}</span>
+              <span className="max-w-[110px] truncate">{opt.label}</span>
               {!readOnly && !disabled && (
                 <button
                   type="button"
@@ -126,11 +126,16 @@ export function SmartMultiSelect({
                   aria-label={`Remove ${opt.label}`}
                   className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
                 >
-                  <X size={11} />
+                  <X size={10} />
                 </button>
               )}
             </span>
           ))}
+          {selectedOptions.length > 2 && (
+            <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              +{selectedOptions.length - 2}
+            </span>
+          )}
         </div>
       )}
 

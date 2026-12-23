@@ -36,6 +36,40 @@ export interface ClassificationSearchOptions {
  * 5 = alias, description, groupLabel, or subcategory token match
  * Tie-breaker: sortOrder -> label (localeCompare) -> code (localeCompare)
  */
+/**
+ * Lightweight bounded Damerau-Levenshtein distance <= 1 check for short single-token typo tolerance
+ * (e.g. "hackthon" -> "hackathon"). Only used as the lowest-priority fallback rank (6).
+ */
+function isSingleEditClose(queryToken: string, candidate: string): boolean {
+  if (queryToken.length < 4) return false
+  const words = candidate.split(' ')
+  for (const word of words) {
+    if (word.length < 4) continue
+    if (Math.abs(word.length - queryToken.length) > 1) continue
+    let mismatches = 0
+    let i = 0
+    let j = 0
+    while (i < queryToken.length && j < word.length) {
+      if (queryToken[i] === word[j]) {
+        i++
+        j++
+        continue
+      }
+      mismatches++
+      if (mismatches > 1) break
+      if (queryToken.length > word.length) i++
+      else if (word.length > queryToken.length) j++
+      else {
+        i++
+        j++
+      }
+    }
+    if (i < queryToken.length || j < word.length) mismatches++
+    if (mismatches <= 1) return true
+  }
+  return false
+}
+
 export function searchClassifications<T extends ClassificationOption>(
   options: readonly T[],
   query: string | null | undefined,
@@ -89,6 +123,8 @@ export function searchClassifications<T extends ClassificationOption>(
       const haystack = [label, code, ...aliases, groupLabel, description, ...subcats].join(' ')
       if (tokens.every((t) => haystack.includes(t))) {
         rank = 5
+      } else if (tokens.length === 1 && isSingleEditClose(tokens[0], haystack)) {
+        rank = 6
       }
     }
 

@@ -1,0 +1,220 @@
+import { normalizeSearchText } from '@/lib/classifications/search'
+
+export interface UniversalSearchIntentItem {
+  id: string
+  category: 'PAGE' | 'ACTION' | 'REPORT'
+  title: string
+  subtitle: string
+  href: string
+  aliases: readonly string[]
+  requiredAnyPermission: readonly string[]
+}
+
+/**
+ * Explicit allowlisted destinations for deterministic universal search intent resolution.
+ * Never invents routes, never performs mutations, and always gates by principal permissions.
+ */
+const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
+  // Student destinations & actions
+  {
+    id: 'intent:student:add-achievement',
+    category: 'ACTION',
+    title: 'Add Achievement',
+    subtitle: 'Log hackathon, sports, cultural, or technical milestone',
+    href: '/student/achievements',
+    aliases: ['add achievement', 'hackathon', 'sports', 'cultural', 'award', 'competition'],
+    requiredAnyPermission: ['achievement:create_own'],
+  },
+  {
+    id: 'intent:student:add-cert',
+    category: 'ACTION',
+    title: 'Add Certification',
+    subtitle: 'Track course certificates & credential IDs',
+    href: '/student/certifications',
+    aliases: ['add certificate', 'cert', 'certificate', 'certification', 'mooc', 'nptel'],
+    requiredAnyPermission: ['student_profile:edit_own'],
+  },
+  {
+    id: 'intent:student:resume',
+    category: 'PAGE',
+    title: 'My Resume',
+    subtitle: 'Build and export student resume PDF',
+    href: '/student/resume',
+    aliases: ['my resume', 'resume', 'cv', 'download resume'],
+    requiredAnyPermission: ['student_profile:view_own'],
+  },
+  {
+    id: 'intent:student:research',
+    category: 'PAGE',
+    title: 'Student Research & Patents',
+    subtitle: 'Research papers, publications, and patents',
+    href: '/student/research',
+    aliases: ['research paper', 'paper', 'patent', 'publication'],
+    requiredAnyPermission: ['student_profile:view_own'],
+  },
+  {
+    id: 'intent:student:career',
+    category: 'PAGE',
+    title: 'Career & Placements',
+    subtitle: 'Placement offers and graduate outcome',
+    href: '/student/career',
+    aliases: ['job', 'placement', 'offer', 'career', 'package'],
+    requiredAnyPermission: ['student_profile:view_own'],
+  },
+  {
+    id: 'intent:student:documents',
+    category: 'PAGE',
+    title: 'My Documents',
+    subtitle: 'Uploaded certificates and evidence vault',
+    href: '/student/documents',
+    aliases: ['my documents', 'documents', 'evidence', 'uploads'],
+    requiredAnyPermission: ['student_profile:view_own'],
+  },
+
+  // Faculty destinations & actions
+  {
+    id: 'intent:faculty:fdp',
+    category: 'ACTION',
+    title: 'Add FDP / STTP',
+    subtitle: 'Faculty development programmes & workshops',
+    href: '/faculty/development',
+    aliases: ['add fdp', 'fdp', 'sttp', 'workshop', 'training', 'faculty development'],
+    requiredAnyPermission: ['faculty_profile:edit_own'],
+  },
+  {
+    id: 'intent:faculty:workload',
+    category: 'PAGE',
+    title: 'Teaching Workload',
+    subtitle: 'Academic year subjects, divisions & hours',
+    href: '/faculty/experience',
+    aliases: ['workload', 'teaching', 'teaching load', 'experience'],
+    requiredAnyPermission: ['faculty_profile:view_own'],
+  },
+  {
+    id: 'intent:faculty:cv',
+    category: 'PAGE',
+    title: 'Academic CV',
+    subtitle: 'Faculty curriculum vitae & PDF export',
+    href: '/faculty/cv',
+    aliases: ['academic cv', 'cv', 'curriculum vitae', 'faculty cv'],
+    requiredAnyPermission: ['faculty_profile:view_own'],
+  },
+  {
+    id: 'intent:faculty:research',
+    category: 'PAGE',
+    title: 'Faculty Research & Grants',
+    subtitle: 'Publications, DOIs, patents, grants',
+    href: '/faculty/research',
+    aliases: ['research paper', 'publication', 'grant', 'patent', 'doi', 'paper'],
+    requiredAnyPermission: ['faculty_profile:view_own'],
+  },
+
+  // Admin / Coordinator destinations & reports
+  {
+    id: 'intent:admin:verifications',
+    category: 'PAGE',
+    title: 'Verification Center',
+    subtitle: 'Review pending student & faculty submissions',
+    href: '/admin/verifications',
+    aliases: ['verify', 'verification', 'pending', 'queue', 'review'],
+    requiredAnyPermission: ['record:verify'],
+  },
+  {
+    id: 'intent:admin:pending-certs',
+    category: 'ACTION',
+    title: 'Pending Certifications',
+    subtitle: 'Open verification queue filtered to certifications',
+    href: '/admin/verifications?itemType=CERTIFICATION',
+    aliases: ['pending certificates', 'pending certifications', 'verify cert'],
+    requiredAnyPermission: ['record:verify'],
+  },
+  {
+    id: 'intent:admin:reports',
+    category: 'REPORT',
+    title: 'Report Studio',
+    subtitle: 'Run 20 institutional report presets & exports',
+    href: '/admin/reports',
+    aliases: ['report', 'reports', 'analytics', 'export', 'placement report', 'hackathon report'],
+    requiredAnyPermission: ['report:view'],
+  },
+  {
+    id: 'intent:admin:events',
+    category: 'PAGE',
+    title: 'Events Management',
+    subtitle: 'Create events, attendance, results & sync',
+    href: '/admin/events',
+    aliases: ['event', 'events', 'create event', 'attendance', 'hackathon'],
+    requiredAnyPermission: ['event:create', 'event:view'],
+  },
+  {
+    id: 'intent:admin:students',
+    category: 'PAGE',
+    title: 'Student Directory',
+    subtitle: 'Search & manage student profiles',
+    href: '/admin/students',
+    aliases: ['student directory', 'students', 'enrollment'],
+    requiredAnyPermission: ['user:manage', 'report:view'],
+  },
+  {
+    id: 'intent:admin:faculty',
+    category: 'PAGE',
+    title: 'Faculty Directory',
+    subtitle: 'Search & manage faculty profiles',
+    href: '/admin/faculty',
+    aliases: ['faculty directory', 'faculty', 'teachers'],
+    requiredAnyPermission: ['user:manage', 'report:view'],
+  },
+  {
+    id: 'intent:admin:documents',
+    category: 'PAGE',
+    title: 'Document Vault',
+    subtitle: 'Inspect uploaded institutional evidence',
+    href: '/admin/documents',
+    aliases: ['document vault', 'vault', 'documents'],
+    requiredAnyPermission: ['user:manage', 'report:view'],
+  },
+]
+
+/**
+ * Resolves up to `limit` deterministic, authorized navigation/action/report suggestions.
+ */
+export function resolveAuthorizedSearchIntents(
+  permissions: readonly string[],
+  rawQuery: string,
+  limit = 6,
+): Array<Pick<UniversalSearchIntentItem, 'id' | 'category' | 'title' | 'subtitle' | 'href'>> {
+  const permSet = new Set(permissions)
+  const authorized = INTENT_CATALOG.filter((item) =>
+    item.requiredAnyPermission.some((p) => permSet.has(p)),
+  )
+  const q = normalizeSearchText(rawQuery)
+  if (!q) {
+    return authorized.slice(0, limit).map(({ id, category, title, subtitle, href }) => ({
+      id, category, title, subtitle, href,
+    }))
+  }
+
+  const tokens = q.split(' ').filter(Boolean)
+  const scored: Array<{ item: UniversalSearchIntentItem; rank: number }> = []
+  for (const item of authorized) {
+    const title = normalizeSearchText(item.title)
+    const aliases = item.aliases.map((a) => normalizeSearchText(a))
+    const subtitle = normalizeSearchText(item.subtitle)
+    let rank: number | null = null
+    if (title === q || aliases.includes(q)) rank = 0
+    else if (title.startsWith(q) || aliases.some((a) => a.startsWith(q))) rank = 1
+    else if (title.includes(q) || aliases.some((a) => a.includes(q))) rank = 2
+    else {
+      const hay = [title, subtitle, ...aliases].join(' ')
+      if (tokens.every((t) => hay.includes(t))) rank = 3
+    }
+    if (rank !== null) scored.push({ item, rank })
+  }
+
+  return scored
+    .sort((a, b) => a.rank - b.rank || a.item.title.localeCompare(b.item.title))
+    .slice(0, limit)
+    .map(({ item: { id, category, title, subtitle, href } }) => ({
+      id, category, title, subtitle, href,
+    }))
+}

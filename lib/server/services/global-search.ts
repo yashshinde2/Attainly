@@ -2,10 +2,11 @@ import 'server-only'
 import { prisma } from '@/lib/server/db'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { resolveDepartmentScope } from './admin-command'
+import { resolveAuthorizedSearchIntents } from '@/lib/search/intent-resolver'
 
 export interface GlobalSearchResultItem {
   id: string
-  category: 'STUDENT' | 'FACULTY' | 'EVENT' | 'RECORD' | 'DOCUMENT'
+  category: 'STUDENT' | 'FACULTY' | 'EVENT' | 'RECORD' | 'DOCUMENT' | 'PAGE' | 'ACTION' | 'REPORT'
   title: string
   subtitle: string
   href: string
@@ -25,7 +26,9 @@ export async function runGlobalSearch(
     permissions.includes('record:verify')
 
   const allowedDepts = isAdminOrVerifier ? await resolveDepartmentScope(principal) : null
-  const results: GlobalSearchResultItem[] = []
+  const results: GlobalSearchResultItem[] = [
+    ...resolveAuthorizedSearchIntents(permissions, q, 4),
+  ]
 
   if (isAdminOrVerifier) {
     const [students, faculties, events, documents] = await Promise.all([
