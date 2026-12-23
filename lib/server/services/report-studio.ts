@@ -62,17 +62,30 @@ async function resolveDateWindow(
     }
     label = ays.map((a) => a.label).join(', ')
   }
+  let rawFrom: Date | undefined
+  let rawTo: Date | undefined
   if (filters.dateFrom) {
     const d = new Date(filters.dateFrom)
     if (Number.isNaN(d.getTime())) throw new ClientError('Invalid dateFrom filter.', 400)
-    // A06: Intersect explicit dateFrom with any academic-year window (never silently widen).
-    from = from ? new Date(Math.max(from.getTime(), d.getTime())) : d
+    rawFrom = d
   }
   if (filters.dateTo) {
     const d = new Date(filters.dateTo)
     if (Number.isNaN(d.getTime())) throw new ClientError('Invalid dateTo filter.', 400)
     d.setUTCHours(23, 59, 59, 999)
-    to = to ? new Date(Math.min(to.getTime(), d.getTime())) : d
+    rawTo = d
+  }
+  // C01: Reject invalid user date range up front; distinguish from valid range disjoint with AY.
+  if (rawFrom && rawTo && rawFrom.getTime() > rawTo.getTime()) {
+    throw new ClientError('dateFrom cannot be after dateTo.', 400)
+  }
+
+  if (rawFrom) {
+    // A06: Intersect explicit dateFrom with any academic-year window (never silently widen).
+    from = from ? new Date(Math.max(from.getTime(), rawFrom.getTime())) : rawFrom
+  }
+  if (rawTo) {
+    to = to ? new Date(Math.min(to.getTime(), rawTo.getTime())) : rawTo
   }
   if (intervals && intervals.length > 0 && (from || to)) {
     intervals = intervals
@@ -87,8 +100,9 @@ async function resolveDateWindow(
       return { window: { empty: true }, label }
     }
   }
+  // C01: Single AY disjoint with valid user dateFrom/dateTo returns zero rows instead of throwing.
   if (from && to && from.getTime() > to.getTime()) {
-    throw new ClientError('dateFrom cannot be after dateTo.', 400)
+    return { window: { empty: true }, label }
   }
   return {
     window: from || to || (intervals && intervals.length > 0) ? { from, to, intervals } : undefined,
@@ -104,23 +118,51 @@ async function resolveIstTimestampWindow(
     academicYearId: filters.academicYearId,
     academicYearIds: filters.academicYearIds,
   })
+  if (base.window?.empty) {
+    return { empty: true }
+  }
   const toIstBound = (d: Date | undefined, endOfDay: boolean): Date | undefined =>
     d ? (parseIstDateBound(d.toISOString().slice(0, 10), endOfDay) ?? d) : undefined
 
   let from = toIstBound(base.window?.from, false)
   let to = toIstBound(base.window?.to, true)
-  const intervals = base.window?.intervals?.map((interval) => ({
+  let intervals = base.window?.intervals?.map((interval) => ({
     from: toIstBound(interval.from, false) ?? interval.from,
     to: toIstBound(interval.to, true) ?? interval.to,
   }))
 
+  let rawFrom: Date | undefined
+  let rawTo: Date | undefined
   if (filters.dateFrom) {
     const parsed = parseIstDateBound(filters.dateFrom, false)
-    if (parsed) from = parsed
+    if (!parsed) throw new ClientError('Invalid dateFrom filter.', 400)
+    rawFrom = parsed
   }
   if (filters.dateTo) {
     const parsed = parseIstDateBound(filters.dateTo, true)
-    if (parsed) to = parsed
+    if (!parsed) throw new ClientError('Invalid dateTo filter.', 400)
+    rawTo = parsed
+  }
+  if (rawFrom && rawTo && rawFrom.getTime() > rawTo.getTime()) {
+    throw new ClientError('dateFrom cannot be after dateTo.', 400)
+  }
+  if (rawFrom) {
+    from = from ? new Date(Math.max(from.getTime(), rawFrom.getTime())) : rawFrom
+  }
+  if (rawTo) {
+    to = to ? new Date(Math.min(to.getTime(), rawTo.getTime())) : rawTo
+  }
+  if (intervals && intervals.length > 0 && (from || to)) {
+    intervals = intervals
+      .map((iv) => ({
+        from: from ? new Date(Math.max(iv.from.getTime(), from.getTime())) : iv.from,
+        to: to ? new Date(Math.min(iv.to.getTime(), to.getTime())) : iv.to,
+      }))
+      .filter((iv) => iv.from.getTime() <= iv.to.getTime())
+    if (intervals.length === 0) return { empty: true }
+  }
+  if (from && to && from.getTime() > to.getTime()) {
+    return { empty: true }
   }
   return from || to || intervals?.length
     ? { from, to, intervals }
@@ -1856,6 +1898,28 @@ export async function runStudioReport(
   }
 }
 
+/**
+ * C03: Shared server-derived effective department scope helper for both standard
+ * and package snapshots. Always strips any client-supplied `__effectiveDepartmentIds`.
+ */
+export function buildSnapshotEffectiveScopeFilters(
+  allowedDepts: string[] | null,
+  baseFilters: Record<string, unknown>,
+): Record<string, unknown> {
+  const storedFilters: Record<string, unknown> = { ...baseFilters }
+  delete storedFilters.__effectiveDepartmentIds
+  if (allowedDepts !== null) {
+    const requested = Array.isArray(baseFilters.departmentIds) && baseFilters.departmentIds.length > 0
+      ? (baseFilters.departmentIds as unknown[]).filter((d): d is string => typeof d === 'string' && d.trim().length > 0).map((d) => d.trim())
+      : typeof baseFilters.departmentId === 'string' && baseFilters.departmentId.trim()
+        ? [baseFilters.departmentId.trim()]
+        : []
+    const effective = requested.length > 0 ? requested : allowedDepts
+    storedFilters.__effectiveDepartmentIds = [...new Set(effective)]
+  }
+  return storedFilters
+}
+
 export async function createReportSnapshot(
   principal: AuthenticatedPrincipal,
   input: {
@@ -1876,19 +1940,12 @@ export async function createReportSnapshot(
     ...input.filters,
     exportAll: true,
   })
-  // B03: Persist server-derived effective department scope (never trusting client-supplied metadata).
+  // B03 / C03: Persist server-derived effective department scope (never trusting client-supplied metadata).
   const allowedDepts = await resolveDepartmentScope(principal)
-  const storedFilters: Record<string, unknown> = { ...(input.filters as Record<string, unknown>) }
-  delete storedFilters.__effectiveDepartmentIds
-  if (allowedDepts !== null) {
-    const requested = Array.isArray(input.filters.departmentIds) && input.filters.departmentIds.length > 0
-      ? input.filters.departmentIds
-      : input.filters.departmentId
-        ? [input.filters.departmentId]
-        : []
-    const effective = requested.length > 0 ? requested : allowedDepts
-    storedFilters.__effectiveDepartmentIds = [...new Set(effective)]
-  }
+  const storedFilters = buildSnapshotEffectiveScopeFilters(
+    allowedDepts,
+    input.filters as Record<string, unknown>,
+  )
   return prisma.reportSnapshot.create({
     data: {
       institutionId: principal.institutionId,

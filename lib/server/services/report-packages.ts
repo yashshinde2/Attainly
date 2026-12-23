@@ -5,7 +5,8 @@ import { requirePermission, type AuthenticatedPrincipal } from '@/lib/server/aut
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { isDocumentDownloadAllowed, resolveScanMode } from './malware-scanner'
 import { getInstitutionConfigOrDefault } from './institution-config'
-import { runStudioReport } from './report-studio'
+import { buildSnapshotEffectiveScopeFilters, runStudioReport } from './report-studio'
+import { ClientError } from '@/lib/server/api-error'
 import { formatInstitutionIsoDate, parseIstDateBound } from '@/lib/date-time'
 import {
   isReportPackageKey,
@@ -97,6 +98,11 @@ export async function generateReportPackage(
       : Promise.resolve(null),
   ])
 
+  // C02: Reject nonexistent, foreign, or inaccessible academic-year IDs instead of falling through.
+  if (input.academicYearId && !academicYear) {
+    throw new ClientError('Selected academic year is invalid or outside this institution.', 400)
+  }
+
   const selectedIds = new Set(
     input.sectionIds && input.sectionIds.length > 0
       ? input.sectionIds
@@ -108,30 +114,54 @@ export async function generateReportPackage(
       ? false
       : Boolean(input.includeUnverified)
 
-  const reportingPeriod = academicYear
-    ? `AY ${academicYear.label}`
-    : input.dateFrom || input.dateTo
+  const explicitRangeLabel =
+    input.dateFrom || input.dateTo
       ? `${input.dateFrom || 'Start'} to ${input.dateTo || 'Present'}`
-      : 'All Recorded Dates'
+      : null
 
-  let periodFrom: Date | null = academicYear ? new Date(academicYear.startDate) : null
-  let periodTo: Date | null = academicYear ? new Date(academicYear.endDate) : null
+  const reportingPeriod = academicYear
+    ? explicitRangeLabel
+      ? `AY ${academicYear.label} (${explicitRangeLabel})`
+      : `AY ${academicYear.label}`
+    : explicitRangeLabel ?? 'All Recorded Dates'
+
+  // C02: Validate explicit date bounds up front, then intersect with academic-year bounds (never replace them).
+  let rawFrom: Date | null = null
+  let rawTo: Date | null = null
+  let rawIstFrom: Date | null = null
+  let rawIstTo: Date | null = null
   if (input.dateFrom) {
     const d = new Date(input.dateFrom)
-    if (!Number.isNaN(d.getTime())) {
-      d.setUTCHours(0, 0, 0, 0)
-      periodFrom = d
-    }
+    if (Number.isNaN(d.getTime())) throw new ClientError('Invalid dateFrom filter.', 400)
+    d.setUTCHours(0, 0, 0, 0)
+    rawFrom = d
+    rawIstFrom = parseIstDateBound(input.dateFrom, false)
+    if (!rawIstFrom) throw new ClientError('Invalid dateFrom filter.', 400)
   }
   if (input.dateTo) {
     const d = new Date(input.dateTo)
-    if (!Number.isNaN(d.getTime())) {
-      d.setUTCHours(23, 59, 59, 999)
-      periodTo = d
-    }
+    if (Number.isNaN(d.getTime())) throw new ClientError('Invalid dateTo filter.', 400)
+    d.setUTCHours(23, 59, 59, 999)
+    rawTo = d
+    rawIstTo = parseIstDateBound(input.dateTo, true)
+    if (!rawIstTo) throw new ClientError('Invalid dateTo filter.', 400)
   }
-  const hasPeriodFilter = Boolean(periodFrom || periodTo)
+  if (rawFrom && rawTo && rawFrom.getTime() > rawTo.getTime()) {
+    throw new ClientError('dateFrom cannot be after dateTo.', 400)
+  }
+
+  let periodFrom: Date | null = academicYear ? new Date(academicYear.startDate) : null
+  let periodTo: Date | null = academicYear ? new Date(academicYear.endDate) : null
+  if (rawFrom) {
+    periodFrom = periodFrom ? new Date(Math.max(periodFrom.getTime(), rawFrom.getTime())) : rawFrom
+  }
+  if (rawTo) {
+    periodTo = periodTo ? new Date(Math.min(periodTo.getTime(), rawTo.getTime())) : rawTo
+  }
+  const emptyPeriod = Boolean(periodFrom && periodTo && periodFrom.getTime() > periodTo.getTime())
+  const hasPeriodFilter = Boolean(periodFrom || periodTo || emptyPeriod)
   const inPeriod = (date: Date | null | undefined): boolean => {
+    if (emptyPeriod) return false
     if (!hasPeriodFilter) return true
     if (!date) return false
     const t = date.getTime()
@@ -139,9 +169,22 @@ export async function generateReportPackage(
     if (periodTo && t > periodTo.getTime()) return false
     return true
   }
-  const istFrom = input.dateFrom ? parseIstDateBound(input.dateFrom, false) : periodFrom
-  const istTo = input.dateTo ? parseIstDateBound(input.dateTo, true) : periodTo
+
+  let istFrom: Date | null = academicYear
+    ? (parseIstDateBound(academicYear.startDate.toISOString().slice(0, 10), false) ?? new Date(academicYear.startDate))
+    : null
+  let istTo: Date | null = academicYear
+    ? (parseIstDateBound(academicYear.endDate.toISOString().slice(0, 10), true) ?? new Date(academicYear.endDate))
+    : null
+  if (rawIstFrom) {
+    istFrom = istFrom ? new Date(Math.max(istFrom.getTime(), rawIstFrom.getTime())) : rawIstFrom
+  }
+  if (rawIstTo) {
+    istTo = istTo ? new Date(Math.min(istTo.getTime(), rawIstTo.getTime())) : rawIstTo
+  }
+  const emptyIstPeriod = Boolean(istFrom && istTo && istFrom.getTime() > istTo.getTime())
   const inIstPeriod = (date: Date | null | undefined): boolean => {
+    if (emptyIstPeriod || emptyPeriod) return false
     if (!istFrom && !istTo) return true
     if (!date) return false
     const t = date.getTime()
@@ -453,8 +496,10 @@ export async function generateReportPackage(
 
     if (selectedIds.has('workload')) {
       let filteredWorkload = faculty.teachingLoads
-      if (periodFrom || periodTo) {
-        // B02: Use actual institution AcademicYear boundaries (no hardcoded June–May assumption).
+      if (emptyPeriod) {
+        filteredWorkload = []
+      } else if (periodFrom || periodTo) {
+        // B02 / C02: Use actual institution AcademicYear boundaries (no hardcoded June–May assumption).
         const instAcademicYears = await prisma.academicYear.findMany({
           where: { institutionId },
           select: { label: true, startDate: true, endDate: true },
@@ -728,12 +773,17 @@ export async function generateReportPackage(
 
   let snapshotId = `SNAP-${Date.now()}`
   if (input.persistSnapshot !== false) {
+    // C03: Persist server-derived effective department scope on package snapshots using the shared helper.
+    const storedFilters = buildSnapshotEffectiveScopeFilters(
+      allowedDepts,
+      payloadWithoutId.metadata.appliedFilters as Record<string, unknown>,
+    )
     const snap = await prisma.reportSnapshot.create({
       data: {
         institutionId,
         name: `${def.label} — ${reportingPeriod}`,
         entityType: def.key,
-        filters: payloadWithoutId.metadata.appliedFilters as unknown as Prisma.InputJsonValue,
+        filters: storedFilters as unknown as Prisma.InputJsonValue,
         metricDefinition: payloadWithoutId.metadata.countingUnits.join(' | ') || def.label,
         verificationScope,
         rowCount: sections.reduce((acc, s) => acc + s.totalRows, 0),

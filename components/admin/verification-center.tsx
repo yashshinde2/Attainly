@@ -11,6 +11,8 @@ import {
 } from '@/app/actions/verification'
 import { DocumentPreviewDrawer } from '@/components/shared/attainly-ui'
 import { formatInstitutionTimestamp } from '@/lib/date-time'
+import { VERIFICATION_ENTITY_GROUPS, VERIFICATION_ENTITY_OPTIONS } from '@/lib/classifications/catalog'
+import { groupClassifications } from '@/lib/classifications/search'
 import type { VerificationCenterItem } from '@/lib/server/services/verification'
 
 const initialState: VerificationActionState = { status: 'idle', message: '' }
@@ -402,21 +404,13 @@ export function AdminVerificationCenterClient({
             className="min-h-[44px] rounded-xl border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
           >
             <option value="">All Record Types</option>
-            <option value="ACHIEVEMENT">Student Achievements</option>
-            <option value="CERTIFICATION">Student Certifications</option>
-            <option value="RESEARCH_PAPER">Student Research Papers</option>
-            <option value="PATENT">Student Patents</option>
-            <option value="INTERNSHIP">Student Internships</option>
-            <option value="PLACEMENT_OFFER">Placement Offers</option>
-            <option value="GRADUATE_OUTCOME">Graduate Outcomes</option>
-            <option value="FACULTY_FDP">Faculty FDPs</option>
-            <option value="FACULTY_CERTIFICATION">Faculty Certifications</option>
-            <option value="FACULTY_RESEARCH_PAPER">Faculty Research Papers</option>
-            <option value="FACULTY_PATENT">Faculty Patents</option>
-            <option value="CANONICAL_PUBLICATION">Faculty Publications (Canonical)</option>
-            <option value="FACULTY_GRANT">Faculty Grants</option>
-            <option value="FACULTY_CONSULTANCY">Faculty Consultancy</option>
-            <option value="FACULTY_CONTRIBUTION">Faculty Contributions</option>
+            {groupClassifications(VERIFICATION_ENTITY_OPTIONS, VERIFICATION_ENTITY_GROUPS).map((grp) => (
+              <optgroup key={grp.code} label={grp.label}>
+                {grp.options.map((opt) => (
+                  <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
+                ))}
+              </optgroup>
+            ))}
           </select>
           <label className="inline-flex items-center gap-1.5">
             <input type="checkbox" name="overdueOnly" value="1" defaultChecked={filters.overdueOnly === '1'} className="accent-indigo-600" />

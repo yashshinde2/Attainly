@@ -13,6 +13,10 @@ import {
 } from '@/app/actions/faculty'
 import type { FacultyCertification, FacultyDevelopmentProgram } from '@/generated/prisma/client'
 import {
+  FACULTY_FDP_MODE_OPTIONS,
+  FACULTY_FDP_PROGRAM_TYPE_OPTIONS,
+} from '@/lib/classifications/catalog'
+import {
   ACCREDITATION_CRITERIA,
   ActionMessage,
   ConfirmDeleteForm,
@@ -58,12 +62,9 @@ export function FacultyDevelopmentSection({
           <div>
             <label htmlFor="fdp-type" className={studentLabelClass}>Program Type</label>
             <select id="fdp-type" name="programType" className={studentFieldClass}>
-              <option value="FDP">FDP (Faculty Development Program)</option>
-              <option value="STTP">STTP (Short Term Training)</option>
-              <option value="WORKSHOP">Workshop</option>
-              <option value="SEMINAR">Seminar</option>
-              <option value="CONFERENCE">Conference</option>
-              <option value="TRAINING">Professional Training</option>
+              {FACULTY_FDP_PROGRAM_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
+              ))}
             </select>
           </div>
           <div className="sm:col-span-2">
@@ -77,9 +78,9 @@ export function FacultyDevelopmentSection({
           <div>
             <label htmlFor="fdp-mode" className={studentLabelClass}>Mode</label>
             <select id="fdp-mode" name="mode" className={studentFieldClass}>
-              <option value="ONLINE">Online</option>
-              <option value="OFFLINE">Offline</option>
-              <option value="HYBRID">Hybrid</option>
+              {FACULTY_FDP_MODE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
+              ))}
             </select>
           </div>
           <div>

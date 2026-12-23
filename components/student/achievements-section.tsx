@@ -6,6 +6,12 @@ import { useActionState, useRef, useState } from 'react'
 import { Edit3, Plus, Search, X } from 'lucide-react'
 import { mapConfigToLegacyCategory } from '@/lib/classification'
 import {
+  ACHIEVEMENT_DISCOVERY_GROUPS,
+  buildAchievementCategoryOptions,
+  PARTICIPATION_LEVEL_OPTIONS,
+} from '@/lib/classifications/catalog'
+import { groupClassifications } from '@/lib/classifications/search'
+import {
   addStudentAchievement,
   deleteStudentAchievement,
   updateStudentAchievement,
@@ -76,12 +82,15 @@ export function StudentAchievementsSection({
       ? activeCategoryCode
       : (categories[0]?.code ?? 'TECHNICAL')
   const [selectedCatCode, setSelectedCatCode] = useState(defaultCatCode)
+  const [selectedSubcategory, setSelectedSubcategory] = useState('')
   const [selectedTeamType, setSelectedTeamType] = useState('INDIVIDUAL')
   const [showAddForm, setShowAddForm] = useState(items.length === 0 && !activeCategoryCode && activeStatus === 'ALL' && !activeQuery)
   const [searchInput, setSearchInput] = useState(activeQuery)
   const [draftTitle, setDraftTitle] = useState('')
   const addFormRef = useRef<HTMLFormElement>(null)
 
+  const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
+  const groupedCategoryOptions = groupClassifications(categoryOptions, ACHIEVEMENT_DISCOVERY_GROUPS)
   const activeCategoryConfig = categories.find((c) => c.code === selectedCatCode)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const filteredItems = items
@@ -152,18 +161,32 @@ export function StudentAchievementsSection({
             id="ach-cat-code"
             name="categoryCode"
             value={selectedCatCode}
-            onChange={(e) => setSelectedCatCode(e.target.value)}
+            onChange={(e) => {
+              setSelectedCatCode(e.target.value)
+              // Reset child subcategory explicitly when parent changes without clearing unrelated fields
+              setSelectedSubcategory('')
+            }}
             className={studentFieldClass}
           >
-            {categories.map((c) => (
-              <option key={c.code} value={c.code}>{c.name}</option>
+            {groupedCategoryOptions.map((grp) => (
+              <optgroup key={grp.code} label={grp.label}>
+                {grp.options.map((c) => (
+                  <option key={c.code} value={c.code}>{c.label}</option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </div>
 
         <div>
           <label htmlFor="ach-subcat" className={studentLabelClass}>Subcategory</label>
-          <select id="ach-subcat" name="subcategory" className={studentFieldClass}>
+          <select
+            id="ach-subcat"
+            name="subcategory"
+            value={selectedSubcategory}
+            onChange={(e) => setSelectedSubcategory(e.target.value)}
+            className={studentFieldClass}
+          >
             <option value="">Select subcategory</option>
             {(activeCategoryConfig?.subcategories ?? []).map((sub) => (
               <option key={sub} value={sub}>{sub}</option>
@@ -174,10 +197,9 @@ export function StudentAchievementsSection({
         <div>
           <label htmlFor="ach-level" className={studentLabelClass}>Participation Level</label>
           <select id="ach-level" name="participationLevel" className={studentFieldClass}>
-            <option value="INSTITUTIONAL">Institutional</option>
-            <option value="STATE">State / Regional</option>
-            <option value="NATIONAL">National</option>
-            <option value="INTERNATIONAL">International</option>
+            {PARTICIPATION_LEVEL_OPTIONS.map((lvl) => (
+              <option key={lvl.code} value={lvl.businessValue}>{lvl.label}</option>
+            ))}
           </select>
         </div>
 

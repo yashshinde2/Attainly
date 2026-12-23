@@ -20,6 +20,7 @@ import type { EventWithDetails } from '@/lib/server/repositories/event-repositor
 import type { UserWithRole } from '@/lib/server/repositories/institution-user-repository'
 import { MultiEventUserPicker, SingleEventResultUserPicker } from '@/components/admin/event-user-picker'
 import { escapeCsvCell } from '@/lib/csv'
+import { buildEventCategoryOptions } from '@/lib/classifications/catalog'
 import {
   Award,
   BarChart3,
@@ -151,7 +152,15 @@ function EventEditorForm({
   const [selectedCat, setSelectedCat] = useState<string>(
     editingEvent?.categoryCode ?? categories[0]?.code ?? 'HACKATHON',
   )
+  const [selectedSubcat, setSelectedSubcat] = useState<string>(editingEvent?.subcategory ?? '')
 
+  const categoryOptions = useMemo(
+    () => buildEventCategoryOptions(categories, {
+      forNewRecord: !editingEvent,
+      legacyCode: editingEvent?.categoryCode,
+    }),
+    [categories, editingEvent],
+  )
   const currentCatObj = categories.find((c) => c.code === selectedCat)
 
   return (
@@ -203,11 +212,15 @@ function EventEditorForm({
             id="evt-cat"
             name="categoryCode"
             value={selectedCat}
-            onChange={(e) => setSelectedCat(e.target.value)}
+            onChange={(e) => {
+              setSelectedCat(e.target.value)
+              // Reset child subcategory explicitly when parent changes without clearing unrelated fields
+              setSelectedSubcat('')
+            }}
             className={fieldClass}
           >
-            {categories.map((c) => (
-              <option key={c.code} value={c.code}>{c.label}</option>
+            {categoryOptions.map((c) => (
+              <option key={c.code} value={c.businessValue}>{c.label}</option>
             ))}
           </select>
         </div>
@@ -217,7 +230,8 @@ function EventEditorForm({
             id="evt-subcat"
             name="subcategory"
             list="evt-subcat-list"
-            defaultValue={editingEvent?.subcategory ?? ''}
+            value={selectedSubcat}
+            onChange={(e) => setSelectedSubcat(e.target.value)}
             placeholder="Select or type…"
             className={fieldClass}
           />

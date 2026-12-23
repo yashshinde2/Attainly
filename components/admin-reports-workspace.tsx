@@ -29,6 +29,8 @@ import {
   type ReportTableResult,
 } from '@/lib/report-types'
 import { REPORT_PRESETS_LIST, REPORT_REGISTRY } from '@/lib/reporting-registry'
+import { REPORT_DISCOVERY_GROUPS, REPORT_DISCOVERY_OPTIONS } from '@/lib/classifications/catalog'
+import { groupClassifications } from '@/lib/classifications/search'
 import type { ReportSnapshot, SavedReport } from '@/generated/prisma/client'
 import type { DepartmentWithCourseCount } from '@/lib/server/repositories/department-repository'
 
@@ -255,10 +257,10 @@ export function AdminReportsWorkspace({
               }}
               className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
             >
-              {['STUDENT', 'FACULTY', 'EVENT', 'GOVERNANCE'].map((cat) => (
-                <optgroup key={cat} label={`${cat} REPORTS`}>
-                  {REPORT_PRESETS_LIST.filter((p) => p.category === cat).map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
+              {groupClassifications(REPORT_DISCOVERY_OPTIONS, REPORT_DISCOVERY_GROUPS).map((grp) => (
+                <optgroup key={grp.code} label={grp.label}>
+                  {grp.options.map((opt) => (
+                    <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
                   ))}
                 </optgroup>
               ))}
