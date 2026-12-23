@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { VERIFICATION_ENTITY_OPTIONS } from '../lib/classifications/catalog'
 
 const ROOT = process.cwd()
 
@@ -27,7 +28,17 @@ describe('Phase 13C.9 — Defect Closure Regressions', () => {
     assert.ok(svcSrc.includes('ORDER BY q.submitted_at DESC, q.item_type ASC, q.id ASC'))
     assert.ok(uiSrc.includes('Select this page'))
     assert.ok(uiSrc.includes('Failed items remain selected for retry'))
-    assert.ok(uiSrc.includes('FACULTY_RESEARCH_PAPER') && uiSrc.includes('FACULTY_PATENT'))
+    assert.ok(uiSrc.includes('VERIFICATION_ENTITY_OPTIONS'), 'Verification center must consume centralized VERIFICATION_ENTITY_OPTIONS')
+    assert.ok(uiSrc.includes('name="itemType"'), 'Verification center must bind options to itemType control')
+
+    const facultyPaper = VERIFICATION_ENTITY_OPTIONS.find((o) => o.code === 'FACULTY_RESEARCH_PAPER')
+    const facultyPatent = VERIFICATION_ENTITY_OPTIONS.find((o) => o.code === 'FACULTY_PATENT')
+    assert.ok(facultyPaper, 'FACULTY_RESEARCH_PAPER must exist in VERIFICATION_ENTITY_OPTIONS')
+    assert.equal(facultyPaper.businessValue, 'FACULTY_RESEARCH_PAPER')
+    assert.equal(facultyPaper.isActive, true)
+    assert.ok(facultyPatent, 'FACULTY_PATENT must exist in VERIFICATION_ENTITY_OPTIONS')
+    assert.equal(facultyPatent.businessValue, 'FACULTY_PATENT')
+    assert.equal(facultyPatent.isActive, true)
   })
 
   it('3. Admin command center aggregates all 15 pending sources and scopes CanonicalPublication by department', () => {
