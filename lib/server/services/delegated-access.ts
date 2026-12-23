@@ -10,10 +10,14 @@ import {
 } from '@/lib/server/authorization'
 import {
   DELEGATED_CAPABILITY_REGISTRY,
+  DELEGATED_DEPT_REPORT_CAPABILITIES,
+  DELEGATED_DEPT_REPORT_PRESETS,
   DELEGATED_EVENT_CAPABILITIES,
   deriveGrantEffectiveState,
   isDelegatedCapabilityKey,
+  isDelegatedDeptReportPreset,
   type DelegatedCapabilityKey,
+  type DelegatedDeptReportPreset,
   type DelegationEffectiveState,
   type RecipientRoleCategory,
 } from '@/lib/delegation/capabilities'
@@ -216,7 +220,11 @@ export async function listMyActiveResponsibilities(
     },
     select: {
       id: true,
+      resourceType: true,
       eventId: true,
+      departmentId: true,
+      academicYearId: true,
+      reportPreset: true,
       responsibilityName: true,
       validFrom: true,
       expiresAt: true,
@@ -229,8 +237,8 @@ export async function listMyActiveResponsibilities(
   })
   return rows.map((r) => ({
     grantId: r.id,
-    eventId: r.eventId,
-    eventTitle: r.event.title,
+    eventId: r.eventId ?? '',
+    eventTitle: r.event?.title ?? (r.reportPreset ? `${r.reportPreset} Report` : 'Assigned Resource'),
     responsibilityName: r.responsibilityName,
     capabilities: r.capabilities.map((c) => c.capability),
     validFrom: r.validFrom,
@@ -347,6 +355,9 @@ export async function revokeEventAccessGrant(
 ) {
   if (!canManageDelegations(principal)) {
     throw new AuthorizationError('Only institution administrators can revoke delegated access.')
+  }
+  if (!isDelegatedAccessEnabled()) {
+    throw new ClientError('Delegated access is currently disabled.', 403)
   }
   const input = revokeGrantSchema.parse(rawInput)
   const now = new Date()
@@ -569,15 +580,38 @@ export async function markDelegatedEventAttendance(
       throw new ClientError('This record requires administrator review.', 409)
     }
 
-    const updated = await tx.eventParticipation.update({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: part.id } },
+    const conditionalUpdate = await tx.eventParticipation.updateMany({
+      where: {
+        institutionId: principal.institutionId,
+        id: part.id,
+        eventId: input.eventId,
+        ...(decision.source === 'DELEGATED_GRANT'
+          ? {
+              userId: { not: principal.userId },
+              registrationStatus: { not: 'CANCELLED' },
+              role: { not: 'WINNER' },
+              confirmedAt: null,
+              certificateUrl: null,
+              certificateRef: null,
+              syncedAchievementId: null,
+              syncedContributionId: null,
+            }
+          : {}),
+      },
       data: {
         // Narrow attendance-only write: never confirms participation, issues certificates,
         // modifies winner status, or syncs achievements. Audit trail lives in AccessGrantAuditLog.
         attendanceStatus: input.attendanceStatus,
       },
-      select: { id: true, registrationStatus: true, attendanceStatus: true },
     })
+    if (conditionalUpdate.count !== 1) {
+      throw new ClientError('This record requires administrator review.', 409)
+    }
+    const updated = {
+      id: part.id,
+      registrationStatus: part.registrationStatus,
+      attendanceStatus: input.attendanceStatus,
+    }
 
     if (decision.source === 'DELEGATED_GRANT' && decision.grantId) {
       await tx.accessGrantAuditLog.create({
@@ -772,6 +806,7 @@ export async function listInstitutionAccessGrants(
         createdAt: true,
         updatedAt: true,
         eventId: true,
+        reportPreset: true,
         event: { select: { title: true } },
         recipient: {
           select: {
@@ -798,8 +833,8 @@ export async function listInstitutionAccessGrants(
       id: r.id,
       responsibilityName: r.responsibilityName,
       reason: r.reason,
-      eventId: r.eventId,
-      eventTitle: r.event.title,
+      eventId: r.eventId ?? '',
+      eventTitle: r.event?.title ?? (r.reportPreset ? `${r.reportPreset} Report` : 'Department Report'),
       recipientId: r.recipient.id,
       recipientName: `${r.recipient.firstName} ${r.recipient.lastName}`.trim(),
       recipientRole: r.recipient.role.key,
@@ -946,6 +981,466 @@ export async function getDelegatedEventAggregateExportCsv(
     report.cancelled,
     report.winners,
     report.certificates,
+  ]
+  return [
+    headers.map((h) => escapeCsvCell(h)).join(','),
+    values.map((v) => escapeCsvCell(v)).join(','),
+  ].join('\n')
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 3.1.1: Atomic Renewal & Department-Specific Aggregate Report Delegation
+// ────────────────────────────────────────────────────────────
+
+const renewGrantSchema = z.object({
+  grantId: z.string().trim().min(1),
+  expectedVersion: z.number().int().positive(),
+  validFrom: z.coerce.date(),
+  expiresAt: z.coerce.date(),
+  renewalReason: z.string().trim().min(4).max(500),
+})
+
+/**
+ * Atomically revokes an existing unrevoked grant and creates a replacement grant
+ * with the exact same capabilities (never silently expanding permissions).
+ * Revoked grants remain immutable.
+ */
+export async function renewAccessGrant(
+  principal: AuthenticatedPrincipal,
+  rawInput: unknown,
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can renew delegated access.')
+  }
+  if (!isDelegatedAccessEnabled()) {
+    throw new ClientError('Delegated access is currently disabled.', 403)
+  }
+  const input = renewGrantSchema.parse(rawInput)
+  if (input.expiresAt.getTime() <= input.validFrom.getTime()) {
+    throw new ClientError('expiresAt must be strictly after validFrom.', 400)
+  }
+  const now = new Date()
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.accessGrant.findUnique({
+      where: { institutionId_id: { institutionId: principal.institutionId, id: input.grantId } },
+      include: {
+        capabilities: { select: { capability: true } },
+        recipient: { select: { isActive: true, role: { select: { key: true } } } },
+      },
+    })
+    if (!existing) throw new ClientError('Grant not found.', 404)
+    if (existing.revokedAt) throw new ClientError('Revoked grants are immutable and cannot be renewed.', 409)
+    if (existing.version !== input.expectedVersion) {
+      throw new ClientError('Grant was modified concurrently. Refresh and try again.', 409)
+    }
+    if (!existing.recipient.isActive) {
+      throw new ClientError('Recipient account is inactive and cannot be renewed.', 400)
+    }
+    const roleCat = mapRoleKeyToRecipientCategory(existing.recipient.role.key)
+    if (!roleCat) {
+      throw new ClientError('Recipient role is no longer eligible for delegated access.', 400)
+    }
+
+    const lockKey = `grant:${principal.institutionId}:${existing.id}`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+
+    // Revalidate exact same capabilities for current recipient role (never expands permissions).
+    const sameCaps = validateCapabilitySetForRecipient(
+      existing.capabilities.map((c) => c.capability),
+      roleCat,
+    )
+
+    const replacement = await tx.accessGrant.create({
+      data: {
+        institutionId: principal.institutionId,
+        recipientUserId: existing.recipientUserId,
+        grantedByUserId: principal.userId,
+        resourceType: existing.resourceType,
+        eventId: existing.eventId,
+        departmentId: existing.departmentId,
+        academicYearId: existing.academicYearId,
+        reportPreset: existing.reportPreset,
+        responsibilityName: existing.responsibilityName,
+        reason: input.renewalReason,
+        validFrom: input.validFrom,
+        expiresAt: input.expiresAt,
+        capabilities: {
+          create: sameCaps.map((capability) => ({ capability })),
+        },
+      },
+      include: { capabilities: { select: { capability: true } } },
+    })
+
+    const revokedPrev = await tx.accessGrant.updateMany({
+      where: {
+        institutionId: principal.institutionId,
+        id: existing.id,
+        version: input.expectedVersion,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: now,
+        revokedByUserId: principal.userId,
+        revocationReason: `Replaced by renewal grant ${replacement.id}: ${input.renewalReason}`,
+        replacedByGrantId: replacement.id,
+        version: { increment: 1 },
+      },
+    })
+    if (revokedPrev.count !== 1) {
+      throw new ClientError('Grant was modified concurrently. Refresh and try again.', 409)
+    }
+
+    await tx.accessGrantAuditLog.create({
+      data: {
+        institutionId: principal.institutionId,
+        grantId: replacement.id,
+        actorUserId: principal.userId,
+        recipientUserId: existing.recipientUserId,
+        eventId: existing.eventId,
+        departmentId: existing.departmentId,
+        academicYearId: existing.academicYearId,
+        reportPreset: existing.reportPreset,
+        action: 'GRANT_RENEWED',
+        reason: input.renewalReason,
+        metadata: {
+          replacedGrantId: existing.id,
+          capabilities: sameCaps,
+          validFrom: input.validFrom.toISOString(),
+          expiresAt: input.expiresAt.toISOString(),
+        },
+      },
+    })
+
+    return replacement
+  })
+}
+
+const createDeptReportGrantSchema = z.object({
+  recipientUserId: z.string().trim().min(1),
+  departmentId: z.string().trim().min(1),
+  academicYearId: z.string().trim().min(1),
+  reportPreset: z.string().trim().min(1),
+  responsibilityName: z.string().trim().min(2).max(120),
+  reason: z.string().trim().min(4).max(500),
+  capabilities: z.array(z.string()).min(1).max(DELEGATED_DEPT_REPORT_CAPABILITIES.length),
+  validFrom: z.coerce.date(),
+  expiresAt: z.coerce.date(),
+})
+
+/**
+ * Creates a strictly scoped aggregate-only DEPARTMENT_REPORT grant.
+ * Restricted to active FACULTY recipients (students denied).
+ */
+export async function createDepartmentReportGrant(
+  principal: AuthenticatedPrincipal,
+  rawInput: unknown,
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can grant department report access.')
+  }
+  if (!isDelegatedAccessEnabled()) {
+    throw new ClientError('Delegated access is currently disabled.', 403)
+  }
+  const input = createDeptReportGrantSchema.parse(rawInput)
+  if (!isDelegatedDeptReportPreset(input.reportPreset)) {
+    throw new ClientError(
+      `Unsupported department report preset. Allowed: ${DELEGATED_DEPT_REPORT_PRESETS.join(', ')}`,
+      400,
+    )
+  }
+  if (input.recipientUserId === principal.userId) {
+    throw new ClientError('Self-delegation is not permitted.', 400)
+  }
+  if (input.expiresAt.getTime() <= input.validFrom.getTime()) {
+    throw new ClientError('expiresAt must be strictly after validFrom.', 400)
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const [recipient, dept, ay] = await Promise.all([
+      tx.user.findUnique({
+        where: { institutionId_id: { institutionId: principal.institutionId, id: input.recipientUserId } },
+        select: { id: true, isActive: true, role: { select: { key: true } } },
+      }),
+      tx.department.findUnique({
+        where: { institutionId_id: { institutionId: principal.institutionId, id: input.departmentId } },
+        select: { id: true, code: true, name: true },
+      }),
+      tx.academicYear.findUnique({
+        where: { institutionId_id: { institutionId: principal.institutionId, id: input.academicYearId } },
+        select: { id: true, label: true },
+      }),
+    ])
+    if (!recipient || !recipient.isActive) {
+      throw new ClientError('Recipient not found or inactive in this institution.', 404)
+    }
+    if (recipient.role.key !== 'FACULTY') {
+      throw new ClientError('Department report delegation is restricted to active FACULTY accounts.', 403)
+    }
+    if (!dept) throw new ClientError('Department not found in this institution.', 404)
+    if (!ay) throw new ClientError('Academic year not found in this institution.', 404)
+
+    const caps = validateCapabilitySetForRecipient(input.capabilities, 'FACULTY')
+    for (const c of caps) {
+      if (DELEGATED_CAPABILITY_REGISTRY[c].resourceType !== 'DEPARTMENT_REPORT') {
+        throw new ClientError(`Capability "${c}" is not valid for DEPARTMENT_REPORT grants.`, 400)
+      }
+    }
+
+    const lockKey = `${principal.institutionId}:${input.recipientUserId}:DEPT:${input.departmentId}:${input.academicYearId}:${input.reportPreset}`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+
+    const overlap = await tx.accessGrant.findFirst({
+      where: {
+        institutionId: principal.institutionId,
+        recipientUserId: input.recipientUserId,
+        resourceType: 'DEPARTMENT_REPORT',
+        departmentId: input.departmentId,
+        academicYearId: input.academicYearId,
+        reportPreset: input.reportPreset,
+        revokedAt: null,
+        validFrom: { lt: input.expiresAt },
+        expiresAt: { gt: input.validFrom },
+      },
+      select: { id: true },
+    })
+    if (overlap) {
+      throw new ClientError('An overlapping active or scheduled department report grant already exists.', 409)
+    }
+
+    const grant = await tx.accessGrant.create({
+      data: {
+        institutionId: principal.institutionId,
+        recipientUserId: input.recipientUserId,
+        grantedByUserId: principal.userId,
+        resourceType: 'DEPARTMENT_REPORT',
+        departmentId: input.departmentId,
+        academicYearId: input.academicYearId,
+        reportPreset: input.reportPreset,
+        responsibilityName: input.responsibilityName,
+        reason: input.reason,
+        validFrom: input.validFrom,
+        expiresAt: input.expiresAt,
+        capabilities: { create: caps.map((capability) => ({ capability })) },
+      },
+      include: { capabilities: { select: { capability: true } } },
+    })
+
+    await tx.accessGrantAuditLog.create({
+      data: {
+        institutionId: principal.institutionId,
+        grantId: grant.id,
+        actorUserId: principal.userId,
+        recipientUserId: input.recipientUserId,
+        departmentId: input.departmentId,
+        academicYearId: input.academicYearId,
+        reportPreset: input.reportPreset,
+        action: 'GRANT_CREATED',
+        reason: input.reason,
+        metadata: {
+          responsibilityName: input.responsibilityName,
+          capabilities: caps,
+          departmentCode: dept.code,
+          academicYearLabel: ay.label,
+        },
+      },
+    })
+
+    return grant
+  })
+}
+
+const SMALL_GROUP_THRESHOLD = 5
+
+/**
+ * Resolves an aggregate-only department report strictly from the server-stored grant scope.
+ * Never accepts client-supplied department, academicYear, or reportPreset overrides.
+ * Applies small-group disclosure suppression (< 5) and excludes all PII.
+ */
+export async function getDelegatedDepartmentReport(
+  principal: AuthenticatedPrincipal,
+  grantId: string,
+  now: Date = new Date(),
+) {
+  if (!isDelegatedAccessEnabled()) {
+    throw new AuthorizationError('Delegated access is currently disabled.')
+  }
+  const grant = await prisma.accessGrant.findFirst({
+    where: {
+      institutionId: principal.institutionId,
+      id: grantId,
+      recipientUserId: principal.userId,
+      resourceType: 'DEPARTMENT_REPORT',
+      revokedAt: null,
+      validFrom: { lte: now },
+      expiresAt: { gt: now },
+      recipient: { isActive: true, role: { key: 'FACULTY' } },
+      capabilities: { some: { capability: 'DEPARTMENT_REPORT_VIEW' } },
+    },
+    select: {
+      id: true,
+      departmentId: true,
+      academicYearId: true,
+      reportPreset: true,
+      responsibilityName: true,
+      expiresAt: true,
+    },
+  })
+  if (!grant || !grant.departmentId || !grant.academicYearId || !grant.reportPreset) {
+    throw new AuthorizationError('You do not have active access to this department report.')
+  }
+
+  const [dept, ay] = await Promise.all([
+    prisma.department.findUnique({
+      where: { institutionId_id: { institutionId: principal.institutionId, id: grant.departmentId } },
+      select: { code: true, name: true },
+    }),
+    prisma.academicYear.findUnique({
+      where: { institutionId_id: { institutionId: principal.institutionId, id: grant.academicYearId } },
+      select: { label: true, startDate: true, endDate: true },
+    }),
+  ])
+  if (!dept || !ay) throw new ClientError('Report scope is no longer available.', 404)
+
+  const preset = grant.reportPreset as DelegatedDeptReportPreset
+  let rawTotal = 0
+  let distinctStudents = 0
+  let secondaryLabel = 'Distinct Students'
+
+  if (preset === 'PLACEMENTS') {
+    const offers = await prisma.studentPlacementOffer.findMany({
+      where: {
+        institutionId: principal.institutionId,
+        verificationStatus: 'VERIFIED',
+        studentProfile: { departmentId: grant.departmentId },
+        offeredAt: { gte: ay.startDate, lte: ay.endDate },
+      },
+      select: { studentProfileId: true, status: true },
+    })
+    rawTotal = offers.length
+    distinctStudents = new Set(offers.filter((o) => o.status === 'ACCEPTED').map((o) => o.studentProfileId)).size
+    secondaryLabel = 'Unique Placed Students (Accepted)'
+  } else if (preset === 'INTERNSHIPS') {
+    const rows = await prisma.studentInternship.findMany({
+      where: {
+        institutionId: principal.institutionId,
+        verificationStatus: 'VERIFIED',
+        studentProfile: { departmentId: grant.departmentId },
+        startDate: { gte: ay.startDate, lte: ay.endDate },
+      },
+      select: { studentProfileId: true },
+    })
+    rawTotal = rows.length
+    distinctStudents = new Set(rows.map((r) => r.studentProfileId)).size
+  } else if (preset === 'HACKATHONS') {
+    const rows = await prisma.achievement.findMany({
+      where: {
+        institutionId: principal.institutionId,
+        verificationStatus: 'VERIFIED',
+        studentProfile: { departmentId: grant.departmentId },
+        awardedAt: { gte: ay.startDate, lte: ay.endDate },
+        OR: [
+          { categoryCode: 'HACKATHON' },
+          { subcategory: { contains: 'hackathon', mode: 'insensitive' } },
+        ],
+      },
+      select: { studentProfileId: true },
+    })
+    rawTotal = rows.length
+    distinctStudents = new Set(rows.map((r) => r.studentProfileId)).size
+  } else if (preset === 'SPORTS_CULTURAL') {
+    const rows = await prisma.achievement.findMany({
+      where: {
+        institutionId: principal.institutionId,
+        verificationStatus: 'VERIFIED',
+        studentProfile: { departmentId: grant.departmentId },
+        awardedAt: { gte: ay.startDate, lte: ay.endDate },
+        category: { in: ['SPORTS', 'CULTURAL'] },
+      },
+      select: { studentProfileId: true },
+    })
+    rawTotal = rows.length
+    distinctStudents = new Set(rows.map((r) => r.studentProfileId)).size
+  }
+
+  const suppressed = rawTotal > 0 && rawTotal < SMALL_GROUP_THRESHOLD
+  await prisma.accessGrantAuditLog.create({
+    data: {
+      institutionId: principal.institutionId,
+      grantId: grant.id,
+      actorUserId: principal.userId,
+      recipientUserId: principal.userId,
+      departmentId: grant.departmentId,
+      academicYearId: grant.academicYearId,
+      reportPreset: grant.reportPreset,
+      action: 'DELEGATED_REPORT_VIEWED',
+      capability: 'DEPARTMENT_REPORT_VIEW',
+    },
+  })
+
+  return {
+    grantId: grant.id,
+    responsibilityName: grant.responsibilityName,
+    reportPreset: preset,
+    departmentCode: dept.code,
+    departmentName: dept.name,
+    academicYearLabel: ay.label,
+    expiresAt: grant.expiresAt,
+    smallGroupSuppressed: suppressed,
+    totalRecords: suppressed ? '<5' : rawTotal,
+    secondaryMetricLabel: secondaryLabel,
+    secondaryMetricValue: suppressed ? '<5' : distinctStudents,
+  }
+}
+
+export async function getDelegatedDepartmentReportCsv(
+  principal: AuthenticatedPrincipal,
+  grantId: string,
+  now: Date = new Date(),
+): Promise<string> {
+  if (!isDelegatedAccessEnabled()) {
+    throw new AuthorizationError('Delegated access is currently disabled.')
+  }
+  const hasExport = await prisma.accessGrant.findFirst({
+    where: {
+      institutionId: principal.institutionId,
+      id: grantId,
+      recipientUserId: principal.userId,
+      resourceType: 'DEPARTMENT_REPORT',
+      revokedAt: null,
+      validFrom: { lte: now },
+      expiresAt: { gt: now },
+      recipient: { isActive: true, role: { key: 'FACULTY' } },
+      capabilities: { some: { capability: 'DEPARTMENT_REPORT_EXPORT' } },
+    },
+    select: { id: true, departmentId: true, academicYearId: true, reportPreset: true },
+  })
+  if (!hasExport) {
+    throw new AuthorizationError('You do not have export permission for this department report.')
+  }
+
+  const report = await getDelegatedDepartmentReport(principal, grantId, now)
+  await prisma.accessGrantAuditLog.create({
+    data: {
+      institutionId: principal.institutionId,
+      grantId: hasExport.id,
+      actorUserId: principal.userId,
+      recipientUserId: principal.userId,
+      departmentId: hasExport.departmentId,
+      academicYearId: hasExport.academicYearId,
+      reportPreset: hasExport.reportPreset,
+      action: 'DELEGATED_REPORT_EXPORTED',
+      capability: 'DEPARTMENT_REPORT_EXPORT',
+    },
+  })
+
+  const headers = ['Report Preset', 'Department', 'Academic Year', 'Total Verified Records', report.secondaryMetricLabel]
+  const values = [
+    report.reportPreset,
+    report.departmentCode,
+    report.academicYearLabel,
+    report.totalRecords,
+    report.secondaryMetricValue,
   ]
   return [
     headers.map((h) => escapeCsvCell(h)).join(','),

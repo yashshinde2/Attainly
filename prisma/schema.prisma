@@ -1537,7 +1537,11 @@ model AccessGrant {
   recipientUserId    String
   grantedByUserId    String
   resourceType       String                  @default("EVENT")
-  eventId            String
+  eventId            String?
+  departmentId       String?
+  academicYearId     String?
+  reportPreset       String?
+  replacedByGrantId  String?
   responsibilityName String
   reason             String
   validFrom          DateTime
@@ -1552,13 +1556,14 @@ model AccessGrant {
   recipient          User                    @relation("AccessGrantRecipient", fields: [institutionId, recipientUserId], references: [institutionId, id], onDelete: Restrict)
   grantedBy          User                    @relation("AccessGrantGrantor", fields: [institutionId, grantedByUserId], references: [institutionId, id], onDelete: Restrict)
   revokedBy          User?                   @relation("AccessGrantRevoker", fields: [institutionId, revokedByUserId], references: [institutionId, id], onDelete: Restrict)
-  event              Event                   @relation(fields: [institutionId, eventId], references: [institutionId, id], onDelete: Restrict)
+  event              Event?                  @relation(fields: [institutionId, eventId], references: [institutionId, id], onDelete: Restrict)
   capabilities       AccessGrantCapability[]
   auditLogs          AccessGrantAuditLog[]
 
   @@id([institutionId, id])
   @@index([institutionId, recipientUserId, revokedAt, expiresAt])
   @@index([institutionId, eventId, revokedAt])
+  @@index([institutionId, departmentId, academicYearId, reportPreset])
   @@index([expiresAt])
 }
 
@@ -1581,7 +1586,10 @@ model AccessGrantAuditLog {
   grantId         String
   actorUserId     String
   recipientUserId String
-  eventId         String
+  eventId         String?
+  departmentId    String?
+  academicYearId  String?
+  reportPreset    String?
   action          String
   capability      String?
   reason          String?

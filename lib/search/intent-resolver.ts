@@ -236,6 +236,24 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     aliases: ['document vault', 'vault', 'documents'],
     requiredAnyPermission: ['user:manage', 'report:view'],
   },
+  {
+    id: 'intent:admin:access-management',
+    category: 'PAGE',
+    title: 'Access Management',
+    subtitle: 'Manage time-bound event and department report delegations',
+    href: '/admin/access-management',
+    aliases: ['manage access', 'grant access', 'revoke access', 'access management', 'expiring responsibilities'],
+    requiredAnyPermission: ['institution:manage', 'role:manage'],
+  },
+  {
+    id: 'intent:shared:my-responsibilities',
+    category: 'PAGE',
+    title: 'My Responsibilities',
+    subtitle: 'View assigned event and department report responsibilities',
+    href: '/responsibilities',
+    aliases: ['my responsibilities', 'my assigned events', 'my delegated reports', 'responsibilities'],
+    requiredAnyPermission: ['faculty_profile:view_own', 'student_profile:view_own'],
+  },
 ]
 
 /**

@@ -21,7 +21,7 @@ interface GrantRow {
   id: string
   responsibilityName: string
   reason: string
-  eventId: string
+  eventId: string | null
   eventTitle: string
   recipientId: string
   recipientName: string
@@ -42,7 +42,7 @@ interface AuditRow {
   grantId: string
   actorUserId: string
   recipientUserId: string
-  eventId: string
+  eventId: string | null
   action: string
   capability: string | null
   reason: string | null
