@@ -106,6 +106,7 @@ export function StudentShell({
   const portfolioItems = allItems.filter((i) => PORTFOLIO_HREFS.has(i.href))
   const hasCourses = permittedHrefs.has('/student/courses')
   const hasEvents = permittedHrefs.has('/student/events')
+  const hasResponsibilities = permittedHrefs.has('/responsibilities')
   const createItems = CREATE_TARGETS.filter((t) => permittedHrefs.has(t.href))
 
   useEffect(() => {
@@ -294,6 +295,23 @@ export function StudentShell({
                 >
                   Events
                   {isEventsActive && (
+                    <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t bg-[#ff6036]" aria-hidden="true" />
+                  )}
+                </Link>
+              )}
+              {hasResponsibilities && (
+                <Link
+                  href="/responsibilities"
+                  prefetch={false}
+                  onMouseEnter={() => router.prefetch('/responsibilities')}
+                  onFocus={() => router.prefetch('/responsibilities')}
+                  aria-current={pathname.startsWith('/responsibilities') ? 'page' : undefined}
+                  className={`relative flex h-full items-center text-[15px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] ${
+                    pathname.startsWith('/responsibilities') ? 'text-foreground' : 'text-[var(--subtle)] hover:text-foreground'
+                  }`}
+                >
+                  Responsibilities
+                  {pathname.startsWith('/responsibilities') && (
                     <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t bg-[#ff6036]" aria-hidden="true" />
                   )}
                 </Link>
