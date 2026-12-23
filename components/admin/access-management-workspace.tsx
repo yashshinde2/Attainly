@@ -1,18 +1,23 @@
 'use client'
 
+import Link from 'next/link'
 import { useActionState, useState, useTransition } from 'react'
-import { KeyRound, Plus, Search, ShieldAlert, X } from 'lucide-react'
+import { KeyRound, Plus, RefreshCw, Search, ShieldAlert, X } from 'lucide-react'
 import {
   createEventAccessGrantAction,
+  renewAccessGrantAction,
   revokeEventAccessGrantAction,
   searchDelegationRecipientsAction,
   type DelegatedActionState,
 } from '@/app/actions/delegated-access'
 import {
   DELEGATED_CAPABILITY_REGISTRY,
+  DELEGATED_DEPT_REPORT_CAPABILITIES,
+  DELEGATED_DEPT_REPORT_PRESETS,
   DELEGATED_EVENT_CAPABILITIES,
   DELEGATION_TEMPLATES,
   type DelegatedCapabilityKey,
+  type DelegatedDeptReportPreset,
   type RecipientRoleCategory,
 } from '@/lib/delegation/capabilities'
 import { SmartSelect } from '@/components/ui/smart-select'
@@ -68,26 +73,39 @@ const STATE_BADGE: Record<GrantRow['state'], string> = {
 
 export function AccessManagementWorkspace({
   featureEnabled,
+  statusFilter = 'ALL',
   counts,
   grants,
   auditLogs,
   events,
+  departments,
+  academicYears,
 }: {
   featureEnabled: boolean
+  statusFilter?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'REVOKED'
   counts: { active: number; scheduled: number; expiringSoon7d: number; expired: number; revoked: number }
   grants: GrantRow[]
   auditLogs: AuditRow[]
   events: Array<{ id: string; title: string; status: string }>
+  departments: Array<{ id: string; code: string; name: string }>
+  academicYears: Array<{ id: string; label: string }>
 }) {
   const [tab, setTab] = useState<'grants' | 'grant-new' | 'audit'>('grants')
   const [createState, createAction, createPending] = useActionState(createEventAccessGrantAction, initialState)
   const [revokeState, revokeAction, revokePending] = useActionState(revokeEventAccessGrantAction, initialState)
+  const [renewState, renewAction, renewPending] = useActionState(renewAccessGrantAction, initialState)
   const [revokingGrant, setRevokingGrant] = useState<GrantRow | null>(null)
+  const [renewingGrant, setRenewingGrant] = useState<GrantRow | null>(null)
 
+  const [resourceType, setResourceType] = useState<'EVENT' | 'DEPARTMENT_REPORT'>('EVENT')
   const [recipientQuery, setRecipientQuery] = useState('')
   const [recipientResults, setRecipientResults] = useState<RecipientOption[]>([])
   const [selectedRecipient, setSelectedRecipient] = useState<RecipientOption | null>(null)
   const [selectedEventId, setSelectedEventId] = useState('')
+  const [selectedDeptId, setSelectedDeptId] = useState(departments[0]?.id ?? '')
+  const [selectedAyId, setSelectedAyId] = useState(academicYears[0]?.id ?? '')
+  const [selectedPreset, setSelectedPreset] = useState<DelegatedDeptReportPreset>('PLACEMENTS')
+  const [responsibilityName, setResponsibilityName] = useState('')
   const [selectedCaps, setSelectedCaps] = useState<DelegatedCapabilityKey[]>(['EVENT_SUMMARY_VIEW'])
   const [searching, startSearch] = useTransition()
 
@@ -103,6 +121,54 @@ export function AccessManagementWorkspace({
     businessValue: e.id,
   }))
 
+  const deptOptions = departments.map((d) => ({
+    id: d.id,
+    code: d.id,
+    label: `${d.code} — ${d.name}`,
+    domain: 'DIRECTORY' as const,
+    aliases: [d.code, d.name],
+    sortOrder: 0,
+    isActive: true,
+    isSystemManaged: false,
+    businessValue: d.id,
+  }))
+
+  const ayOptions = academicYears.map((a) => ({
+    id: a.id,
+    code: a.id,
+    label: a.label,
+    domain: 'DIRECTORY' as const,
+    aliases: [a.label],
+    sortOrder: 0,
+    isActive: true,
+    isSystemManaged: false,
+    businessValue: a.id,
+  }))
+
+  const presetOptions = DELEGATED_DEPT_REPORT_PRESETS.map((p) => ({
+    id: p,
+    code: p,
+    label: p.replace(/_/g, ' '),
+    domain: 'REPORT_DEFINITION' as const,
+    aliases: [p],
+    sortOrder: 0,
+    isActive: true,
+    isSystemManaged: true,
+    businessValue: p,
+  }))
+
+  function switchResourceType(next: 'EVENT' | 'DEPARTMENT_REPORT') {
+    setResourceType(next)
+    if (next === 'EVENT') {
+      setSelectedCaps(['EVENT_SUMMARY_VIEW'])
+    } else {
+      setSelectedCaps(['DEPARTMENT_REPORT_VIEW'])
+      if (selectedRecipient?.roleKey === 'STUDENT') {
+        setSelectedRecipient(null)
+      }
+    }
+  }
+
   function runRecipientSearch() {
     if (recipientQuery.trim().length < 2) return
     startSearch(async () => {
@@ -111,14 +177,9 @@ export function AccessManagementWorkspace({
     })
   }
 
-  function applyTemplate(templateCaps: readonly DelegatedCapabilityKey[]) {
-    setSelectedCaps([...templateCaps])
-  }
-
   function toggleCap(cap: DelegatedCapabilityKey) {
     setSelectedCaps((prev) => {
       if (prev.includes(cap)) {
-        // Also remove any capability depending on this prerequisite
         return prev.filter(
           (k) => k !== cap && !DELEGATED_CAPABILITY_REGISTRY[k].requiresCapabilities.includes(cap),
         )
@@ -131,6 +192,20 @@ export function AccessManagementWorkspace({
       return [...next]
     })
   }
+
+  const activeCapKeys =
+    resourceType === 'EVENT' ? DELEGATED_EVENT_CAPABILITIES : DELEGATED_DEPT_REPORT_CAPABILITIES
+
+  const selectedDeptLabel = departments.find((d) => d.id === selectedDeptId)?.code ?? '—'
+  const selectedAyLabel = academicYears.find((a) => a.id === selectedAyId)?.label ?? '—'
+  const selectedEventLabel = events.find((e) => e.id === selectedEventId)?.title ?? '—'
+  const canSubmitNew =
+    !createPending &&
+    Boolean(selectedRecipient) &&
+    selectedCaps.length > 0 &&
+    (resourceType === 'EVENT'
+      ? Boolean(selectedEventId)
+      : Boolean(selectedDeptId && selectedAyId && selectedPreset && selectedRecipient?.roleKey === 'FACULTY'))
 
   if (!featureEnabled) {
     return (
@@ -156,7 +231,7 @@ export function AccessManagementWorkspace({
         <div>
           <h1 className="text-xl font-semibold text-foreground">Access Management</h1>
           <p className="text-sm text-muted-foreground">
-            Grant, monitor, and revoke time-bound event-scoped responsibilities without changing permanent roles.
+            Grant, renew, and revoke time-bound event and department-report responsibilities without changing permanent roles.
           </p>
         </div>
         <button
@@ -171,57 +246,78 @@ export function AccessManagementWorkspace({
       {/* Distinct grant counts */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {[
-          { label: 'Active', value: counts.active },
-          { label: 'Scheduled', value: counts.scheduled },
-          { label: 'Expiring (7d)', value: counts.expiringSoon7d },
-          { label: 'Expired', value: counts.expired },
-          { label: 'Revoked', value: counts.revoked },
+          { label: 'Active', value: counts.active, status: 'ACTIVE' },
+          { label: 'Scheduled', value: counts.scheduled, status: 'SCHEDULED' },
+          { label: 'Expiring (7d)', value: counts.expiringSoon7d, status: 'ACTIVE' },
+          { label: 'Expired', value: counts.expired, status: 'EXPIRED' },
+          { label: 'Revoked', value: counts.revoked, status: 'REVOKED' },
         ].map((c) => (
-          <div key={c.label} className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+          <Link
+            key={c.label}
+            href={`/admin/access-management?status=${c.status}`}
+            className="rounded-xl border border-border bg-card px-3.5 py-2.5 transition hover:bg-muted/40"
+          >
             <div className="text-[11px] font-medium text-muted-foreground">{c.label}</div>
             <div className="mt-0.5 text-xl font-semibold text-foreground">{c.value}</div>
-          </div>
+          </Link>
         ))}
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-border pb-2">
-        {[
-          { id: 'grants' as const, label: 'Responsibilities' },
-          { id: 'grant-new' as const, label: 'Grant Access' },
-          { id: 'audit' as const, label: 'Audit History' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-              tab === t.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+        <div className="flex items-center gap-2">
+          {[
+            { id: 'grants' as const, label: 'Responsibilities' },
+            { id: 'grant-new' as const, label: 'Grant Access' },
+            { id: 'audit' as const, label: 'Audit History' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                tab === t.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {tab === 'grants' && (
+          <div className="flex flex-wrap gap-1">
+            {(['ALL', 'ACTIVE', 'SCHEDULED', 'EXPIRED', 'REVOKED'] as const).map((s) => (
+              <Link
+                key={s}
+                href={s === 'ALL' ? '/admin/access-management' : `/admin/access-management?status=${s}`}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                  statusFilter === s ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-muted'
+                }`}
+              >
+                {s}
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
 
       {tab === 'grants' && (
         <div className="overflow-x-auto rounded-xl border border-border bg-card">
-          <table className="w-full min-w-[680px] text-left text-xs">
+          <table className="w-full min-w-[700px] text-left text-xs">
             <thead className="border-b border-border bg-muted/40 text-muted-foreground">
               <tr>
                 <th className="px-3 py-2.5 font-medium">Recipient</th>
-                <th className="px-3 py-2.5 font-medium">Responsibility &amp; Event</th>
+                <th className="px-3 py-2.5 font-medium">Responsibility &amp; Resource</th>
                 <th className="px-3 py-2.5 font-medium">Capabilities</th>
                 <th className="px-3 py-2.5 font-medium">Window</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium text-right">Action</th>
+                <th className="px-3 py-2.5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {grants.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
-                    No delegated responsibilities recorded yet.
+                    No delegated responsibilities match this view.
                   </td>
                 </tr>
               ) : (
@@ -250,13 +346,22 @@ export function AccessManagementWorkspace({
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       {g.state !== 'REVOKED' && (
-                        <button
-                          type="button"
-                          onClick={() => setRevokingGrant(g)}
-                          className="rounded-lg border border-destructive/30 px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
-                        >
-                          Revoke
-                        </button>
+                        <div className="inline-flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRenewingGrant(g)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                          >
+                            <RefreshCw size={11} /> Renew
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRevokingGrant(g)}
+                            className="rounded-lg border border-destructive/30 px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
+                          >
+                            Revoke
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -269,9 +374,34 @@ export function AccessManagementWorkspace({
 
       {tab === 'grant-new' && (
         <form action={createAction} className="space-y-5 rounded-xl border border-border bg-card p-5">
+          <input type="hidden" name="resourceType" value={resourceType} />
+
+          {/* Responsibility Type Toggle */}
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'EVENT' as const, label: 'Event Responsibility' },
+              { id: 'DEPARTMENT_REPORT' as const, label: 'Department Report Responsibility' },
+            ].map((rt) => (
+              <button
+                key={rt.id}
+                type="button"
+                onClick={() => switchResourceType(rt.id)}
+                className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                  resourceType === rt.id
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-background text-foreground hover:bg-muted'
+                }`}
+              >
+                {rt.label}
+              </button>
+            ))}
+          </div>
+
           {/* Step 1: Select Recipient */}
           <div className="space-y-2">
-            <h2 className="text-sm font-semibold text-foreground">1. Select Recipient</h2>
+            <h2 className="text-sm font-semibold text-foreground">
+              1. Select Recipient {resourceType === 'DEPARTMENT_REPORT' && <span className="text-xs font-normal text-muted-foreground">(Faculty only)</span>}
+            </h2>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -283,7 +413,7 @@ export function AccessManagementWorkspace({
                     runRecipientSearch()
                   }
                 }}
-                placeholder="Search active faculty or student by name, ID, or email…"
+                placeholder="Search active user by name, ID, or email…"
                 className="min-h-[40px] flex-1 rounded-xl border border-input bg-background px-3 text-sm"
               />
               <button
@@ -309,67 +439,120 @@ export function AccessManagementWorkspace({
             <input type="hidden" name="recipientUserId" value={selectedRecipient?.id ?? ''} />
             {recipientResults.length > 0 && !selectedRecipient && (
               <div className="max-h-44 overflow-y-auto rounded-xl border border-border bg-popover py-1">
-                {recipientResults.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedRecipient(r)
-                      setSelectedCaps((prev) =>
-                        prev.filter((c) => DELEGATED_CAPABILITY_REGISTRY[c].eligibleRecipientRoles.includes(r.roleKey)),
-                      )
-                    }}
-                    className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted"
-                  >
-                    <span className="font-medium text-foreground">{r.name}</span>
-                    <span className="text-muted-foreground">
-                      {r.roleKey}{r.departmentCode ? ` · ${r.departmentCode}` : ''}
-                    </span>
-                  </button>
-                ))}
+                {recipientResults
+                  .filter((r) => resourceType === 'EVENT' || r.roleKey === 'FACULTY')
+                  .map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRecipient(r)
+                        setSelectedCaps((prev) =>
+                          prev.filter((c) => DELEGATED_CAPABILITY_REGISTRY[c].eligibleRecipientRoles.includes(r.roleKey)),
+                        )
+                      }}
+                      className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted"
+                    >
+                      <span className="font-medium text-foreground">{r.name}</span>
+                      <span className="text-muted-foreground">
+                        {r.roleKey}{r.departmentCode ? ` · ${r.departmentCode}` : ''}
+                      </span>
+                    </button>
+                  ))}
               </div>
             )}
           </div>
 
-          {/* Step 2: Resource & Responsibility Template */}
+          {/* Step 2: Target Resource */}
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="grant-event" className="mb-1 block text-xs font-medium text-foreground">2. Target Event *</label>
-              <SmartSelect
-                id="grant-event"
-                name="eventId"
-                ariaLabel="Target event"
-                value={selectedEventId}
-                onChange={(v) => setSelectedEventId(v)}
-                options={eventOptions}
-                placeholder="Select exact event…"
-                searchPlaceholder="Search events…"
-                required
-              />
-            </div>
+            {resourceType === 'EVENT' ? (
+              <div>
+                <label htmlFor="grant-event" className="mb-1 block text-xs font-medium text-foreground">2. Target Event *</label>
+                <SmartSelect
+                  id="grant-event"
+                  name="eventId"
+                  ariaLabel="Target event"
+                  value={selectedEventId}
+                  onChange={(v) => setSelectedEventId(v)}
+                  options={eventOptions}
+                  placeholder="Select exact event…"
+                  searchPlaceholder="Search events…"
+                  required
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="grant-dept" className="mb-1 block text-xs font-medium text-foreground">Department *</label>
+                  <SmartSelect
+                    id="grant-dept"
+                    name="departmentId"
+                    ariaLabel="Department"
+                    value={selectedDeptId}
+                    onChange={(v) => setSelectedDeptId(v)}
+                    options={deptOptions}
+                    placeholder="Select department…"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="grant-ay" className="mb-1 block text-xs font-medium text-foreground">Academic Year *</label>
+                  <SmartSelect
+                    id="grant-ay"
+                    name="academicYearId"
+                    ariaLabel="Academic year"
+                    value={selectedAyId}
+                    onChange={(v) => setSelectedAyId(v)}
+                    options={ayOptions}
+                    placeholder="Select academic year…"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="grant-preset" className="mb-1 block text-xs font-medium text-foreground">Report Preset *</label>
+                  <SmartSelect
+                    id="grant-preset"
+                    name="reportPreset"
+                    ariaLabel="Report preset"
+                    value={selectedPreset}
+                    onChange={(v) => { if (v) setSelectedPreset(v as DelegatedDeptReportPreset) }}
+                    options={presetOptions}
+                    placeholder="Select report…"
+                    required
+                  />
+                </div>
+              </>
+            )}
             <div>
               <label htmlFor="grant-name" className="mb-1 block text-xs font-medium text-foreground">Responsibility Name *</label>
               <input
                 id="grant-name"
                 name="responsibilityName"
+                value={responsibilityName}
+                onChange={(e) => setResponsibilityName(e.target.value)}
                 required
-                placeholder="e.g. Hackathon Attendance Desk"
+                placeholder={resourceType === 'EVENT' ? 'e.g. Hackathon Attendance Desk' : 'e.g. Placement Statistics Viewer'}
                 className="min-h-[40px] w-full rounded-xl border border-input bg-background px-3 text-sm"
               />
             </div>
           </div>
 
-          {/* Step 3: Templates & Explicit Capabilities */}
+          {/* Step 3: Templates & Capabilities */}
           <div className="space-y-2">
             <h2 className="text-sm font-semibold text-foreground">3. Capabilities</h2>
             <div className="flex flex-wrap gap-1.5">
               {DELEGATION_TEMPLATES.filter((t) =>
-                !selectedRecipient || t.eligibleRecipientRoles.includes(selectedRecipient.roleKey),
+                t.resourceType === resourceType &&
+                (!selectedRecipient || t.eligibleRecipientRoles.includes(selectedRecipient.roleKey)),
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => applyTemplate(t.capabilities)}
+                  onClick={() => {
+                    setSelectedCaps([...t.capabilities])
+                    if (t.defaultReportPreset) setSelectedPreset(t.defaultReportPreset)
+                    if (!responsibilityName.trim()) setResponsibilityName(t.label)
+                  }}
                   className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted"
                 >
                   {t.label}
@@ -377,7 +560,7 @@ export function AccessManagementWorkspace({
               ))}
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {DELEGATED_EVENT_CAPABILITIES.map((key) => {
+              {activeCapKeys.map((key) => {
                 const spec = DELEGATED_CAPABILITY_REGISTRY[key]
                 const eligible = !selectedRecipient || spec.eligibleRecipientRoles.includes(selectedRecipient.roleKey)
                 const checked = selectedCaps.includes(key)
@@ -423,10 +606,28 @@ export function AccessManagementWorkspace({
             </div>
           </div>
 
+          {/* Human-readable Review Summary */}
+          <div className="rounded-xl border border-border/80 bg-muted/30 p-3.5 text-xs space-y-1">
+            <div className="font-semibold text-foreground">Review Summary</div>
+            <p className="text-muted-foreground">
+              Recipient: <strong className="text-foreground">{selectedRecipient?.name ?? 'Not selected'}</strong>
+              {selectedRecipient ? ` (${selectedRecipient.roleKey})` : ''} ·{' '}
+              Scope:{' '}
+              <strong className="text-foreground">
+                {resourceType === 'EVENT'
+                  ? selectedEventLabel
+                  : `${selectedDeptLabel} · AY ${selectedAyLabel} · ${selectedPreset.replace(/_/g, ' ')}`}
+              </strong>
+            </p>
+            <p className="text-muted-foreground">
+              Allowed: <strong className="text-foreground">{selectedCaps.map((c) => DELEGATED_CAPABILITY_REGISTRY[c].label).join(', ') || 'None'}</strong>
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="submit"
-              disabled={createPending || !selectedRecipient || !selectedEventId || selectedCaps.length === 0}
+              disabled={!canSubmitNew}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <KeyRound size={14} /> {createPending ? 'Granting…' : 'Confirm & Grant Access'}
@@ -473,6 +674,56 @@ export function AccessManagementWorkspace({
         </div>
       )}
 
+      {/* Renew Access modal */}
+      {renewingGrant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
+          <form
+            action={async (fd) => {
+              await renewAction(fd)
+              setRenewingGrant(null)
+            }}
+            className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-xl"
+          >
+            <h3 className="text-base font-semibold">Renew delegated access</h3>
+            <p className="text-xs text-muted-foreground">
+              Atomically replace <strong>{renewingGrant.responsibilityName}</strong> for{' '}
+              <strong>{renewingGrant.recipientName}</strong> with the exact same capabilities.
+            </p>
+            <input type="hidden" name="grantId" value={renewingGrant.id} />
+            <input type="hidden" name="expectedVersion" value={renewingGrant.version} />
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">Valid From *</label>
+                <input name="validFrom" type="datetime-local" required defaultValue={new Date().toISOString().slice(0, 16)} className="min-h-[38px] w-full rounded-xl border border-input bg-background px-2.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">New Expiry *</label>
+                <input name="expiresAt" type="datetime-local" required className="min-h-[38px] w-full rounded-xl border border-input bg-background px-2.5 text-xs" />
+              </div>
+            </div>
+            <textarea
+              name="renewalReason"
+              required
+              minLength={4}
+              rows={2}
+              placeholder="Reason for renewal…"
+              className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRenewingGrant(null)} className="rounded-xl border border-border px-3 py-1.5 text-xs font-medium">
+                Cancel
+              </button>
+              <button type="submit" disabled={renewPending} className="rounded-xl bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
+                {renewPending ? 'Renewing…' : 'Confirm Renewal'}
+              </button>
+            </div>
+            {renewState.status === 'error' && (
+              <p className="text-xs text-destructive">{renewState.message}</p>
+            )}
+          </form>
+        </div>
+      )}
+
       {/* Revoke confirmation dialog */}
       {revokingGrant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
@@ -486,7 +737,7 @@ export function AccessManagementWorkspace({
             <h3 className="text-base font-semibold">Revoke delegated access?</h3>
             <p className="text-xs text-muted-foreground">
               Immediately revoking <strong>{revokingGrant.responsibilityName}</strong> for{' '}
-              <strong>{revokingGrant.recipientName}</strong> denies all subsequent event operations without requiring re-login.
+              <strong>{revokingGrant.recipientName}</strong> denies all subsequent operations without requiring re-login.
             </p>
             <input type="hidden" name="grantId" value={revokingGrant.id} />
             <input type="hidden" name="expectedVersion" value={revokingGrant.version} />

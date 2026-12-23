@@ -61,6 +61,7 @@ const CREATE_TARGETS: Record<PortalType, Array<{ label: string; href: string; hi
     { label: 'Create or manage events', href: '/admin/events', hint: 'Campus events & attendance sync' },
     { label: 'Bulk Import', href: '/admin/imports', hint: 'Stage & confirm CSV/XLSX records' },
     { label: 'Users & Access', href: '/admin/people', hint: 'Provision student & faculty accounts' },
+    { label: 'Grant Access', href: '/admin/access-management', hint: 'Assign time-bound event or report access' },
     { label: 'Report Studio', href: '/admin/reports', hint: '20 accreditation & institutional reports' },
   ],
 }
@@ -73,6 +74,7 @@ const WIDE_ADMIN_PREFIXES = [
   '/admin/packages',
   '/admin/inspections',
   '/admin/imports',
+  '/admin/access-management',
   '/admin/documents',
 ]
 
@@ -218,6 +220,7 @@ export function PortalShell({
                 '/faculty/documents',
                 '/faculty/cv',
                 '/faculty/courses',
+                '/responsibilities',
               ]),
             },
             ...(permittedHrefs.has('/faculty/events')
@@ -250,12 +253,12 @@ export function PortalShell({
                   menuItems: pickPermitted(['/admin/reports', '/admin/packages', '/admin/inspections', '/admin/documents']),
                 }]
               : []),
-            ...(pickPermitted(['/admin/imports', '/admin/settings']).length > 0
+            ...(pickPermitted(['/admin/imports', '/admin/access-management', '/admin/settings']).length > 0
               ? [{
                   id: 'management',
                   label: 'Management',
-                  matchPrefixes: ['/admin/imports', '/admin/settings'],
-                  menuItems: pickPermitted(['/admin/imports', '/admin/settings']),
+                  matchPrefixes: ['/admin/imports', '/admin/access-management', '/admin/settings'],
+                  menuItems: pickPermitted(['/admin/imports', '/admin/access-management', '/admin/settings']),
                 }]
               : []),
           ]

@@ -123,7 +123,7 @@ test('Sprint 3.1.2 PG17: DB CHECK rejects NULL reportPreset, feature flag blocks
           expiresAt: new Date(baseExpires.getTime() + 3600_000),
           renewalReason: 'Future gap should fail',
         }),
-      /access gap/i,
+      /access gap|interrupts access/i,
     )
 
     // A07: PostgreSQL directly rejects self-replacement

@@ -1087,14 +1087,15 @@ export async function renewAccessGrant(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${scopeLockKey}))`
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${grantLockKey}))`
 
-    // A05: Active grant renewal preserves continuous access & prevents accidental shortening/gaps.
+    // A05 / Sprint 3.1.3: Active grant renewal preserves continuous immediate access & prevents
+    // any future start time (even between now and original expiry) that would leave a gap.
     const existingState = deriveGrantEffectiveState(existing, now)
     if (existingState === 'ACTIVE') {
       if (input.expiresAt.getTime() <= existing.expiresAt.getTime()) {
         throw new ClientError('Renewal expiry must extend beyond the current active expiry date.', 400)
       }
-      if (input.validFrom.getTime() > existing.expiresAt.getTime()) {
-        throw new ClientError('Active grant renewal cannot introduce an access gap.', 400)
+      if (input.validFrom.getTime() > now.getTime()) {
+        throw new ClientError('Active grant renewal cannot have a future start time that interrupts access.', 400)
       }
     }
 

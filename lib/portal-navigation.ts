@@ -90,6 +90,7 @@ const PORTAL_NAV_GROUPS: Record<PortalType, NavGroupConfig[]> = {
       groupLabel: 'Campus & Exports',
       items: [
         { label: 'Events', href: '/student/events', iconKey: 'events' },
+        { label: 'My Responsibilities', href: '/responsibilities', iconKey: 'events' },
         { label: 'My Documents', href: '/student/documents', iconKey: 'documents' },
         { label: 'Resume & Portfolio', href: '/student/resume', iconKey: 'resume' },
         { label: 'Notifications', href: '/student/notifications', iconKey: 'notifications' },
@@ -120,6 +121,7 @@ const PORTAL_NAV_GROUPS: Record<PortalType, NavGroupConfig[]> = {
       groupLabel: 'Campus & Exports',
       items: [
         { label: 'Events', href: '/faculty/events', iconKey: 'events' },
+        { label: 'My Responsibilities', href: '/responsibilities', iconKey: 'events' },
         { label: 'My Documents', href: '/faculty/documents', iconKey: 'documents' },
         { label: 'Academic CV', href: '/faculty/cv', iconKey: 'resume' },
         { label: 'Notifications', href: '/faculty/notifications', iconKey: 'notifications' },
@@ -155,6 +157,7 @@ const PORTAL_NAV_GROUPS: Record<PortalType, NavGroupConfig[]> = {
         { label: 'Inspections', href: '/admin/inspections', iconKey: 'inspections', requiredAnyPermissions: ['report:view'] },
         { label: 'Bulk Import', href: '/admin/imports', iconKey: 'imports', requiredAnyPermissions: ['user:import', 'user:manage', 'record:verify'] },
         { label: 'Users & Access', href: '/admin/people', iconKey: 'people', requiredAnyPermissions: ['user:manage', 'user:import'] },
+        { label: 'Access Management', href: '/admin/access-management', iconKey: 'people', requiredAnyPermissions: ['institution:manage', 'role:manage'] },
         { label: 'Settings', href: '/admin/settings', iconKey: 'settings', requiredAnyPermissions: ['institution:manage'] },
       ],
     },

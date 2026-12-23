@@ -35,17 +35,20 @@ export default async function AdminAccessManagementPage({
         content={
           <AccessManagementWorkspace
             featureEnabled={false}
+            statusFilter={statusFilter}
             counts={{ active: 0, scheduled: 0, expiringSoon7d: 0, expired: 0, revoked: 0 }}
             grants={[]}
             auditLogs={[]}
             events={[]}
+            departments={[]}
+            academicYears={[]}
           />
         }
       />
     )
   }
 
-  const [counts, grantList, auditList, events] = await Promise.all([
+  const [counts, grantList, auditList, events, departments, academicYears] = await Promise.all([
     getAccessGrantOverviewCounts(principal),
     listInstitutionAccessGrants(principal, { status: statusFilter, q: params.q, limit: 25 }),
     listAccessGrantAuditLogs(principal, { limit: 30 }),
@@ -55,6 +58,16 @@ export default async function AdminAccessManagementPage({
       orderBy: [{ startsAt: 'desc' }],
       take: 100,
     }),
+    prisma.department.findMany({
+      where: { institutionId: principal.institutionId },
+      select: { id: true, code: true, name: true },
+      orderBy: { code: 'asc' },
+    }),
+    prisma.academicYear.findMany({
+      where: { institutionId: principal.institutionId },
+      select: { id: true, label: true },
+      orderBy: { startDate: 'desc' },
+    }),
   ])
 
   return (
@@ -63,10 +76,13 @@ export default async function AdminAccessManagementPage({
       content={
         <AccessManagementWorkspace
           featureEnabled
+          statusFilter={statusFilter}
           counts={counts}
           grants={grantList.items}
           auditLogs={auditList.items}
           events={events}
+          departments={departments}
+          academicYears={academicYears}
         />
       }
     />
