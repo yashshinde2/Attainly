@@ -16,6 +16,7 @@ import {
   studentFieldClass,
   studentLabelClass,
 } from '@/components/student/shared-ui'
+import { FACULTY_QUALIFICATION_SUGGESTIONS } from '@/lib/classifications/form-rules'
 
 const initialState: FacultyActionState = { status: 'idle', message: '' }
 
@@ -40,7 +41,19 @@ export function FacultyQualificationsSection({
       <form action={addAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-2">
         <div>
           <label htmlFor="f-qual" className={studentLabelClass}>Degree / Qualification</label>
-          <input id="f-qual" name="qualification" required className={studentFieldClass} placeholder="Ph.D. / M.Tech / B.Tech" />
+          <input
+            id="f-qual"
+            name="qualification"
+            list="faculty-qualification-suggestions"
+            required
+            className={studentFieldClass}
+            placeholder="Ph.D. / M.Tech / B.Tech"
+          />
+          <datalist id="faculty-qualification-suggestions">
+            {FACULTY_QUALIFICATION_SUGGESTIONS.map((q) => (
+              <option key={q} value={q} />
+            ))}
+          </datalist>
         </div>
         <div>
           <label htmlFor="f-inst" className={studentLabelClass}>University / Institution</label>

@@ -48,6 +48,10 @@ export function StudentCareerSection({
           badge={`${offers.length} ${offers.length === 1 ? 'Offer' : 'Offers'}`}
         />
 
+        <p className="mb-4 rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+          <strong>Counting rule:</strong> Internships, job offers, accepted offers, and unique placed students are tracked separately. Recording multiple legitimate offers never inflates the distinct placed-student count.
+        </p>
+
         <form action={offerAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
           <div>
             <label htmlFor="offer-company" className={studentLabelClass}>Company Name</label>

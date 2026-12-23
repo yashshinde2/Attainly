@@ -28,6 +28,7 @@ import {
   DuplicateRecordSuggestionBanner,
   FormDraftBanner,
 } from '@/components/shared/smart-evidence-uploader'
+import { CERTIFICATE_ISSUER_SUGGESTIONS } from '@/lib/classifications/form-rules'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
@@ -145,7 +146,18 @@ export function StudentCertificationsSkillsSection({
           <DuplicateRecordSuggestionBanner type="CERTIFICATION" title={draftCertName} />
           <div>
             <label htmlFor="cert-issuer" className={studentLabelClass}>Issuing Organization</label>
-            <input id="cert-issuer" name="issuer" className={studentFieldClass} placeholder="Amazon Web Services" />
+            <input
+              id="cert-issuer"
+              name="issuer"
+              list="cert-issuer-suggestions"
+              className={studentFieldClass}
+              placeholder="Amazon Web Services (free text allowed)"
+            />
+            <datalist id="cert-issuer-suggestions">
+              {CERTIFICATE_ISSUER_SUGGESTIONS.map((issuer) => (
+                <option key={issuer} value={issuer} />
+              ))}
+            </datalist>
           </div>
           <div>
             <label htmlFor="cert-cred-id" className={studentLabelClass}>Credential ID</label>

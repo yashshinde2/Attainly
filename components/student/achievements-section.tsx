@@ -14,7 +14,9 @@ import {
   buildHierarchicalCategoryPathOptions,
   resolveChildSubcategoryOptions,
 } from '@/lib/classifications/selection'
+import { getAchievementFormRule } from '@/lib/classifications/form-rules'
 import { SmartSelect } from '@/components/ui/smart-select'
+import { UnsavedChangesDialog, useUnsavedChangesGuard } from '@/components/shared/form-experience'
 import {
   addStudentAchievement,
   deleteStudentAchievement,
@@ -91,7 +93,11 @@ export function StudentAchievementsSection({
   const [showAddForm, setShowAddForm] = useState(items.length === 0 && !activeCategoryCode && activeStatus === 'ALL' && !activeQuery)
   const [searchInput, setSearchInput] = useState(activeQuery)
   const [draftTitle, setDraftTitle] = useState('')
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const addFormRef = useRef<HTMLFormElement>(null)
+  const isAddFormDirty = showAddForm && draftTitle.trim().length > 0 && addState.status !== 'success'
+  useUnsavedChangesGuard(isAddFormDirty)
+  const formRule = getAchievementFormRule(selectedCatCode)
 
   const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
   const activeCategoryOpt = categoryOptions.find((c) => c.code === selectedCatCode)
@@ -121,13 +127,30 @@ export function StudentAchievementsSection({
           <button
             type="button"
             aria-expanded={showAddForm}
-            onClick={() => setShowAddForm((v) => !v)}
+            onClick={() => {
+              if (showAddForm && isAddFormDirty) {
+                setConfirmDiscardOpen(true)
+                return
+              }
+              setShowAddForm((v) => !v)
+            }}
             className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-4 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white"
           >
             {showAddForm ? <X size={16} /> : <Plus size={16} />}
             {showAddForm ? 'Close Form' : 'Log Achievement'}
           </button>
         }
+      />
+
+      <UnsavedChangesDialog
+        open={confirmDiscardOpen}
+        onContinue={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false)
+          setDraftTitle('')
+          setSelectedSubcategory('')
+          setShowAddForm(false)
+        }}
       />
 
       {/* Add Achievement Form */}
@@ -141,6 +164,10 @@ export function StudentAchievementsSection({
           clearWhenSuccess={addState.status === 'success'}
         />
 
+        <p className="sm:col-span-3 rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+          {formRule.guidance}
+        </p>
+
         <div className="sm:col-span-2">
           <label htmlFor="ach-title" className={studentLabelClass}>Achievement / Event Title</label>
           <input
@@ -150,7 +177,7 @@ export function StudentAchievementsSection({
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
             className={studentFieldClass}
-            placeholder="e.g. Smart India Hackathon Finalist"
+            placeholder={formRule.titlePlaceholder}
           />
         </div>
         <div>

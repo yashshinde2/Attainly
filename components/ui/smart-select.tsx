@@ -89,10 +89,43 @@ export function SmartSelect({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [openAbove, setOpenAbove] = useState(false)
+  const [requiredError, setRequiredError] = useState<string | null>(null)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const effectiveError = error || requiredError || undefined
+
+  // Real required-value validation (hidden inputs cannot trigger native browser constraint validation).
+  useEffect(() => {
+    if (value && requiredError) {
+      setRequiredError(null)
+    }
+  }, [value, requiredError])
+
+  useEffect(() => {
+    const form = containerRef.current?.closest('form')
+    if (!form) return
+    const handleSubmit = (e: SubmitEvent) => {
+      if (required && !disabled && !readOnly && !value) {
+        e.preventDefault()
+        e.stopPropagation()
+        setRequiredError('Please select an option.')
+        triggerRef.current?.focus()
+      }
+    }
+    const handleReset = () => {
+      setRequiredError(null)
+      setQuery('')
+      setOpen(false)
+    }
+    form.addEventListener('submit', handleSubmit)
+    form.addEventListener('reset', handleReset)
+    return () => {
+      form.removeEventListener('submit', handleSubmit)
+      form.removeEventListener('reset', handleReset)
+    }
+  }, [required, disabled, readOnly, value])
 
   const selectedOption = useMemo(
     () => options.find((o) => o.businessValue === value || o.code === value),
@@ -402,8 +435,8 @@ export function SmartSelect({
 
   return (
     <div ref={containerRef} className={cn('relative w-full', className)}>
-      {/* Single hidden input guarantees clean native FormData submission with zero duplicates */}
-      {name && <input type="hidden" name={name} value={value} required={required} />}
+      {/* Single hidden input guarantees clean native FormData submission; omitted when disabled */}
+      {name && !disabled && <input type="hidden" name={name} value={value} />}
 
       <div className="relative flex items-center">
         <button
@@ -415,8 +448,9 @@ export function SmartSelect({
           aria-haspopup="listbox"
           aria-controls={open ? listboxId : undefined}
           aria-label={ariaLabel}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-required={required || undefined}
+          aria-invalid={effectiveError ? true : undefined}
+          aria-describedby={effectiveError ? errorId : undefined}
           disabled={disabled || readOnly}
           onKeyDown={handleKeyDown}
           onClick={() => {
@@ -425,7 +459,7 @@ export function SmartSelect({
           }}
           className={cn(
             'flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-input bg-background px-3 py-2 text-left text-sm text-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60',
-            error && 'border-destructive focus-visible:ring-destructive',
+            effectiveError && 'border-destructive focus-visible:ring-destructive',
             isPlaceholder && 'text-muted-foreground',
             triggerClassName,
           )}
@@ -455,9 +489,9 @@ export function SmartSelect({
         </button>
       </div>
 
-      {error && (
+      {effectiveError && (
         <p id={errorId} role="alert" className="mt-1 text-xs text-destructive">
-          {error}
+          {effectiveError}
         </p>
       )}
 

@@ -32,6 +32,7 @@ import {
 import { REPORT_PRESETS_LIST, REPORT_REGISTRY } from '@/lib/reporting-registry'
 import { REPORT_DISCOVERY_GROUPS, REPORT_DISCOVERY_OPTIONS } from '@/lib/classifications/catalog'
 import { SmartSelect } from '@/components/ui/smart-select'
+import { SmartMultiSelect } from '@/components/ui/smart-multi-select'
 import type { ReportSnapshot, SavedReport } from '@/generated/prisma/client'
 import type { DepartmentWithCourseCount } from '@/lib/server/repositories/department-repository'
 
@@ -128,7 +129,14 @@ export function AdminReportsWorkspace({
   const activeFilterChips = useMemo(() => {
     const source = activeSnapshotId ? previewFilters : filters
     const chips: Array<{ key: string; label: string; remove?: () => void }> = []
-    if (source.academicYearId) {
+    if (source.academicYearIds && source.academicYearIds.length > 0) {
+      const labels = source.academicYearIds.map((id) => academicYears.find((a) => a.id === id)?.label ?? 'AY')
+      chips.push({
+        key: 'academicYearIds',
+        label: labels.length === 1 ? labels[0] : `${labels.length} Academic Years`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, academicYearIds: undefined, academicYearId: undefined, page: 1 })),
+      })
+    } else if (source.academicYearId) {
       const ayLabel = academicYears.find((a) => a.id === source.academicYearId)?.label ?? 'Selected AY'
       chips.push({
         key: 'academicYearId',
@@ -136,7 +144,14 @@ export function AdminReportsWorkspace({
         remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, academicYearId: undefined, academicYearIds: undefined, page: 1 })),
       })
     }
-    if (source.departmentId) {
+    if (source.departmentIds && source.departmentIds.length > 0) {
+      const labels = source.departmentIds.map((id) => departments.find((d) => d.id === id)?.code ?? 'Dept')
+      chips.push({
+        key: 'departmentIds',
+        label: labels.length <= 2 ? labels.join(', ') : `${labels.length} Departments`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, departmentIds: undefined, departmentId: undefined, courseId: undefined, page: 1 })),
+      })
+    } else if (source.departmentId) {
       const deptLabel = departments.find((d) => d.id === source.departmentId)?.code ?? departments.find((d) => d.id === source.departmentId)?.name ?? 'Selected Dept'
       chips.push({
         key: 'departmentId',
@@ -408,24 +423,39 @@ export function AdminReportsWorkspace({
           )}
 
           {canFilter('departmentId') && (selectedType === 'ACHIEVEMENTS' || selectedType === 'SPORTS_CULTURAL' ? (
-            <fieldset className="min-w-0">
-              <legend className="text-xs font-medium">Departments</legend>
-              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
-                {departments.map((department) => {
-                  const ids = filters.departmentIds ?? (filters.departmentId ? [filters.departmentId] : [])
-                  return (
-                    <label key={department.id} className="flex items-center gap-2 py-1 text-sm">
-                      <input type="checkbox" checked={ids.includes(department.id)} onChange={(event) => {
-                        const next = event.target.checked ? [...ids, department.id] : ids.filter((id) => id !== department.id)
-                        setFilters((f) => ({ ...f, departmentId: undefined, departmentIds: next, page: 1 }))
-                      }} />
-                      {department.code}
-                    </label>
-                  )
-                })}
+            <div className="min-w-0">
+              <label htmlFor="rep-depts-multi" className="text-xs font-medium text-foreground">
+                Departments
+              </label>
+              <div className="mt-1.5">
+                <SmartMultiSelect
+                  id="rep-depts-multi"
+                  ariaLabel="Select departments"
+                  values={filters.departmentIds ?? (filters.departmentId ? [filters.departmentId] : [])}
+                  onChange={(nextIds) =>
+                    setFilters((f) => ({
+                      ...f,
+                      departmentId: undefined,
+                      departmentIds: nextIds.length > 0 ? nextIds : undefined,
+                      page: 1,
+                    }))
+                  }
+                  options={departments.map((d) => ({
+                    id: d.id,
+                    code: d.id,
+                    label: `${d.code} — ${d.name}`,
+                    domain: 'DIRECTORY' as const,
+                    aliases: [d.code, d.name],
+                    sortOrder: 0,
+                    isActive: true,
+                    isSystemManaged: false,
+                    businessValue: d.id,
+                  }))}
+                  placeholder="All permitted departments"
+                  searchPlaceholder="Search departments…"
+                />
               </div>
-              <p className="text-xs text-muted-foreground">Leave empty to include all permitted departments.</p>
-            </fieldset>
+            </div>
           ) : (
             <div>
               <label htmlFor="rep-dept" className="text-xs font-medium text-foreground">Department</label>
