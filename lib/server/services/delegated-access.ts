@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import { ClientError } from '@/lib/server/api-error'
+import { escapeCsvCell } from '@/lib/csv'
 import {
   AuthorizationError,
   type AuthenticatedPrincipal,
@@ -361,6 +362,10 @@ export async function revokeEventAccessGrant(
       throw new ClientError('Grant was modified concurrently. Refresh and try again.', 409)
     }
 
+    // Advisory lock serializes revocation against concurrent delegated mutations on the same grant.
+    const lockKey = `grant:${principal.institutionId}:${existing.id}`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+
     const updated = await tx.accessGrant.updateMany({
       where: {
         institutionId: principal.institutionId,
@@ -500,11 +505,34 @@ export async function markDelegatedEventAttendance(
 ) {
   const input = attendanceMarkSchema.parse(rawInput)
   return prisma.$transaction(async (tx) => {
-    const decision = await requireResourceAccess(
+    // Re-check active grant INSIDE the transaction.
+    const initialDecision = await requireResourceAccess(
       principal,
       { resourceType: 'EVENT', eventId: input.eventId, capability: 'EVENT_ATTENDANCE_MARK' },
       tx,
     )
+    if (initialDecision.source === 'DELEGATED_GRANT' && initialDecision.grantId) {
+      const lockKey = `grant:${principal.institutionId}:${initialDecision.grantId}`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      // Re-verify AFTER acquiring the lock so a committed concurrent revocation always wins.
+      await requireResourceAccess(
+        principal,
+        { resourceType: 'EVENT', eventId: input.eventId, capability: 'EVENT_ATTENDANCE_MARK' },
+        tx,
+      )
+    }
+    const decision = initialDecision
+
+    const evt = await tx.event.findUnique({
+      where: { institutionId_id: { institutionId: principal.institutionId, id: input.eventId } },
+      select: { id: true, status: true },
+    })
+    if (!evt) {
+      throw new ClientError('Event not found.', 404)
+    }
+    if (decision.source === 'DELEGATED_GRANT' && (evt.status === 'COMPLETED' || evt.status === 'CANCELLED')) {
+      throw new ClientError('This event is closed. This record requires administrator review.', 409)
+    }
 
     const part = await tx.eventParticipation.findUnique({
       where: { institutionId_id: { institutionId: principal.institutionId, id: input.participationId } },
@@ -514,6 +542,11 @@ export async function markDelegatedEventAttendance(
         userId: true,
         registrationStatus: true,
         attendanceStatus: true,
+        confirmedAt: true,
+        certificateUrl: true,
+        certificateRef: true,
+        syncedAchievementId: true,
+        syncedContributionId: true,
       },
     })
     if (!part || part.eventId !== input.eventId) {
@@ -524,6 +557,16 @@ export async function markDelegatedEventAttendance(
     }
     if (part.registrationStatus === 'CANCELLED') {
       throw new ClientError('Cancelled registrations are read-only and cannot be marked.', 409)
+    }
+    if (
+      decision.source === 'DELEGATED_GRANT' &&
+      (part.confirmedAt !== null ||
+        part.certificateUrl !== null ||
+        part.certificateRef !== null ||
+        part.syncedAchievementId !== null ||
+        part.syncedContributionId !== null)
+    ) {
+      throw new ClientError('This record requires administrator review.', 409)
     }
 
     const updated = await tx.eventParticipation.update({
@@ -625,4 +668,287 @@ export async function getDelegatedEventReport(
     winners,
     certificates,
   }
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 3.1: Admin Overview, Listing, Recipient Search, Audit & Aggregate Export
+// ────────────────────────────────────────────────────────────
+
+export async function getAccessGrantOverviewCounts(
+  principal: AuthenticatedPrincipal,
+  now: Date = new Date(),
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can view delegation counts.')
+  }
+  if (!isDelegatedAccessEnabled()) {
+    return { active: 0, scheduled: 0, expiringSoon7d: 0, expired: 0, revoked: 0 }
+  }
+  const sevenDaysOut = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+  const inst = principal.institutionId
+  const [active, scheduled, expiringSoon7d, expired, revoked] = await Promise.all([
+    prisma.accessGrant.count({
+      where: { institutionId: inst, revokedAt: null, validFrom: { lte: now }, expiresAt: { gt: now } },
+    }),
+    prisma.accessGrant.count({
+      where: { institutionId: inst, revokedAt: null, validFrom: { gt: now } },
+    }),
+    prisma.accessGrant.count({
+      where: {
+        institutionId: inst,
+        revokedAt: null,
+        validFrom: { lte: now },
+        expiresAt: { gt: now, lte: sevenDaysOut },
+      },
+    }),
+    prisma.accessGrant.count({
+      where: { institutionId: inst, revokedAt: null, expiresAt: { lte: now } },
+    }),
+    prisma.accessGrant.count({
+      where: { institutionId: inst, revokedAt: { not: null } },
+    }),
+  ])
+  return { active, scheduled, expiringSoon7d, expired, revoked }
+}
+
+export async function listInstitutionAccessGrants(
+  principal: AuthenticatedPrincipal,
+  options: {
+    status?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'REVOKED'
+    eventId?: string
+    q?: string
+    offset?: number
+    limit?: number
+  } = {},
+  now: Date = new Date(),
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can list delegated grants.')
+  }
+  if (!isDelegatedAccessEnabled()) return { total: 0, items: [] }
+
+  const take = Math.min(50, Math.max(1, options.limit ?? 25))
+  const skip = Math.max(0, options.offset ?? 0)
+  const where: Prisma.AccessGrantWhereInput = {
+    institutionId: principal.institutionId,
+    ...(options.eventId ? { eventId: options.eventId } : {}),
+  }
+  if (options.status === 'ACTIVE') {
+    where.revokedAt = null
+    where.validFrom = { lte: now }
+    where.expiresAt = { gt: now }
+  } else if (options.status === 'SCHEDULED') {
+    where.revokedAt = null
+    where.validFrom = { gt: now }
+  } else if (options.status === 'EXPIRED') {
+    where.revokedAt = null
+    where.expiresAt = { lte: now }
+  } else if (options.status === 'REVOKED') {
+    where.revokedAt = { not: null }
+  }
+  const q = options.q?.trim()
+  if (q) {
+    where.OR = [
+      { responsibilityName: { contains: q, mode: 'insensitive' } },
+      { event: { title: { contains: q, mode: 'insensitive' } } },
+      { recipient: { firstName: { contains: q, mode: 'insensitive' } } },
+      { recipient: { lastName: { contains: q, mode: 'insensitive' } } },
+    ]
+  }
+
+  const [total, rows] = await Promise.all([
+    prisma.accessGrant.count({ where }),
+    prisma.accessGrant.findMany({
+      where,
+      select: {
+        id: true,
+        responsibilityName: true,
+        reason: true,
+        validFrom: true,
+        expiresAt: true,
+        revokedAt: true,
+        revocationReason: true,
+        version: true,
+        createdAt: true,
+        updatedAt: true,
+        eventId: true,
+        event: { select: { title: true } },
+        recipient: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            role: { select: { key: true } },
+            student: { select: { department: { select: { code: true } } } },
+            faculty: { select: { department: { select: { code: true } } } },
+          },
+        },
+        grantedBy: { select: { firstName: true, lastName: true } },
+        capabilities: { select: { capability: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      skip,
+      take,
+    }),
+  ])
+
+  return {
+    total,
+    items: rows.map((r) => ({
+      id: r.id,
+      responsibilityName: r.responsibilityName,
+      reason: r.reason,
+      eventId: r.eventId,
+      eventTitle: r.event.title,
+      recipientId: r.recipient.id,
+      recipientName: `${r.recipient.firstName} ${r.recipient.lastName}`.trim(),
+      recipientRole: r.recipient.role.key,
+      recipientDepartment:
+        r.recipient.student?.department?.code ?? r.recipient.faculty?.department?.code ?? null,
+      grantedByName: `${r.grantedBy.firstName} ${r.grantedBy.lastName}`.trim(),
+      capabilities: r.capabilities.map((c) => c.capability),
+      validFrom: r.validFrom,
+      expiresAt: r.expiresAt,
+      revokedAt: r.revokedAt,
+      revocationReason: r.revocationReason,
+      version: r.version,
+      state: deriveGrantEffectiveState(r, now),
+    })),
+  }
+}
+
+export async function searchEligibleDelegationRecipients(
+  principal: AuthenticatedPrincipal,
+  rawQuery: string,
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can search delegation recipients.')
+  }
+  const q = rawQuery.trim()
+  if (q.length < 2) return []
+  const rows = await prisma.user.findMany({
+    where: {
+      institutionId: principal.institutionId,
+      isActive: true,
+      id: { not: principal.userId },
+      role: { key: { in: ['FACULTY', 'STUDENT'] } },
+      OR: [
+        { firstName: { contains: q, mode: 'insensitive' } },
+        { lastName: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { faculty: { employeeId: { contains: q, mode: 'insensitive' } } },
+        { student: { enrollmentNumber: { contains: q, mode: 'insensitive' } } },
+      ],
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      role: { select: { key: true } },
+      faculty: { select: { employeeId: true, department: { select: { code: true } } } },
+      student: { select: { enrollmentNumber: true, department: { select: { code: true } } } },
+    },
+    take: 15,
+    orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+  })
+  return rows.map((u) => ({
+    id: u.id,
+    name: `${u.firstName} ${u.lastName}`.trim(),
+    roleKey: u.role.key as RecipientRoleCategory,
+    departmentCode: u.faculty?.department?.code ?? u.student?.department?.code ?? null,
+    identifier: u.faculty?.employeeId ?? u.student?.enrollmentNumber ?? null,
+  }))
+}
+
+export async function listAccessGrantAuditLogs(
+  principal: AuthenticatedPrincipal,
+  options: { grantId?: string; eventId?: string; action?: string; offset?: number; limit?: number } = {},
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can view delegation audit logs.')
+  }
+  if (!isDelegatedAccessEnabled()) return { total: 0, items: [] }
+  const take = Math.min(50, Math.max(1, options.limit ?? 25))
+  const skip = Math.max(0, options.offset ?? 0)
+  const where: Prisma.AccessGrantAuditLogWhereInput = {
+    institutionId: principal.institutionId,
+    ...(options.grantId ? { grantId: options.grantId } : {}),
+    ...(options.eventId ? { eventId: options.eventId } : {}),
+    ...(options.action ? { action: options.action } : {}),
+  }
+  const [total, items] = await Promise.all([
+    prisma.accessGrantAuditLog.count({ where }),
+    prisma.accessGrantAuditLog.findMany({
+      where,
+      select: {
+        id: true,
+        grantId: true,
+        actorUserId: true,
+        recipientUserId: true,
+        eventId: true,
+        action: true,
+        capability: true,
+        reason: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      skip,
+      take,
+    }),
+  ])
+  return { total, items }
+}
+
+/**
+ * Dedicated aggregate-only CSV export requiring explicit EVENT_REPORT_EXPORT capability.
+ * Never exports identifiable participant records and neutralizes spreadsheet formula injection.
+ */
+export async function getDelegatedEventAggregateExportCsv(
+  principal: AuthenticatedPrincipal,
+  eventId: string,
+): Promise<string> {
+  const decision = await requireResourceAccess(principal, {
+    resourceType: 'EVENT',
+    eventId,
+    capability: 'EVENT_REPORT_EXPORT',
+  })
+
+  const [event, report] = await Promise.all([
+    prisma.event.findUnique({
+      where: { institutionId_id: { institutionId: principal.institutionId, id: eventId } },
+      select: { title: true },
+    }),
+    getDelegatedEventReport(principal, eventId),
+  ])
+
+  if (decision.source === 'DELEGATED_GRANT' && decision.grantId) {
+    await prisma.accessGrantAuditLog.create({
+      data: {
+        institutionId: principal.institutionId,
+        grantId: decision.grantId,
+        actorUserId: principal.userId,
+        recipientUserId: principal.userId,
+        eventId,
+        action: 'DELEGATED_REPORT_EXPORTED',
+        capability: 'EVENT_REPORT_EXPORT',
+      },
+    })
+  }
+
+  const headers = ['Event Title', 'Registered', 'Confirmed', 'Attended', 'Absent', 'Pending', 'Cancelled', 'Winners', 'Certificates']
+  const values = [
+    event?.title ?? eventId,
+    report.registered,
+    report.confirmed,
+    report.attended,
+    report.absent,
+    report.pending,
+    report.cancelled,
+    report.winners,
+    report.certificates,
+  ]
+  return [
+    headers.map((h) => escapeCsvCell(h)).join(','),
+    values.map((v) => escapeCsvCell(v)).join(','),
+  ].join('\n')
 }

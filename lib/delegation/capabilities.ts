@@ -122,3 +122,53 @@ export type DelegationAuditAction =
   | 'DELEGATED_ATTENDANCE_UPDATED'
   | 'DELEGATED_REPORT_VIEWED'
   | 'DELEGATED_REPORT_EXPORTED'
+
+export interface DelegationTemplateSpec {
+  id: string
+  label: string
+  description: string
+  capabilities: readonly DelegatedCapabilityKey[]
+  eligibleRecipientRoles: readonly RecipientRoleCategory[]
+}
+
+/**
+ * Presentation shortcuts only — every template resolves strictly to allowlisted capabilities
+ * and never introduces permanent roles or bypasses recipient eligibility.
+ */
+export const DELEGATION_TEMPLATES: readonly DelegationTemplateSpec[] = [
+  {
+    id: 'event_observer',
+    label: 'Event Observer',
+    description: 'View event schedule, venue, and basic status only.',
+    capabilities: ['EVENT_SUMMARY_VIEW'],
+    eligibleRecipientRoles: ['FACULTY', 'STUDENT'],
+  },
+  {
+    id: 'registration_desk',
+    label: 'Registration Desk',
+    description: 'View event summary and authorized participant roster.',
+    capabilities: ['EVENT_SUMMARY_VIEW', 'EVENT_PARTICIPANTS_VIEW'],
+    eligibleRecipientRoles: ['FACULTY', 'STUDENT'],
+  },
+  {
+    id: 'attendance_operator',
+    label: 'Attendance Operator',
+    description: 'View roster and mark eligible unfinalized attendance (no confirmation or certificates).',
+    capabilities: ['EVENT_SUMMARY_VIEW', 'EVENT_PARTICIPANTS_VIEW', 'EVENT_ATTENDANCE_MARK'],
+    eligibleRecipientRoles: ['FACULTY', 'STUDENT'],
+  },
+  {
+    id: 'event_report_coordinator',
+    label: 'Event Report Coordinator',
+    description: 'View aggregate event participation and attendance report.',
+    capabilities: ['EVENT_SUMMARY_VIEW', 'EVENT_REPORT_VIEW'],
+    eligibleRecipientRoles: ['FACULTY'],
+  },
+  {
+    id: 'report_export_coordinator',
+    label: 'Report Export Coordinator',
+    description: 'View and export aggregate single-event report CSV.',
+    capabilities: ['EVENT_SUMMARY_VIEW', 'EVENT_REPORT_VIEW', 'EVENT_REPORT_EXPORT'],
+    eligibleRecipientRoles: ['FACULTY'],
+  },
+]
