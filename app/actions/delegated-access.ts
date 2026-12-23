@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { sanitizeExplicitClientError } from '@/lib/server/api-error'
+import { parseIstDatetimeInput } from '@/lib/date-time'
 import {
   createDepartmentReportGrant,
   createEventAccessGrant,
@@ -17,6 +18,14 @@ export interface DelegatedActionState {
   message: string
 }
 
+function parseRequiredIstDatetime(raw: FormDataEntryValue | null, label: string): Date {
+  const parsed = parseIstDatetimeInput(String(raw ?? ''))
+  if (!parsed) {
+    throw new Error(`Invalid ${label} date/time. Please select a valid IST (Asia/Kolkata) timestamp.`)
+  }
+  return parsed
+}
+
 export async function createEventAccessGrantAction(
   _prev: DelegatedActionState,
   formData: FormData,
@@ -25,6 +34,8 @@ export async function createEventAccessGrantAction(
     const principal = await getCurrentPrincipal()
     const resourceType = String(formData.get('resourceType') ?? 'EVENT')
     const capabilities = formData.getAll('capabilities').map(String).filter(Boolean)
+    const validFrom = parseRequiredIstDatetime(formData.get('validFrom'), 'Valid From')
+    const expiresAt = parseRequiredIstDatetime(formData.get('expiresAt'), 'Expires At')
 
     if (resourceType === 'DEPARTMENT_REPORT') {
       await createDepartmentReportGrant(principal, {
@@ -35,8 +46,8 @@ export async function createEventAccessGrantAction(
         responsibilityName: String(formData.get('responsibilityName') ?? ''),
         reason: String(formData.get('reason') ?? ''),
         capabilities,
-        validFrom: String(formData.get('validFrom') ?? ''),
-        expiresAt: String(formData.get('expiresAt') ?? ''),
+        validFrom,
+        expiresAt,
       })
     } else {
       await createEventAccessGrant(principal, {
@@ -45,8 +56,8 @@ export async function createEventAccessGrantAction(
         responsibilityName: String(formData.get('responsibilityName') ?? ''),
         reason: String(formData.get('reason') ?? ''),
         capabilities,
-        validFrom: String(formData.get('validFrom') ?? ''),
-        expiresAt: String(formData.get('expiresAt') ?? ''),
+        validFrom,
+        expiresAt,
       })
     }
     revalidatePath('/admin/access-management')
@@ -82,11 +93,15 @@ export async function renewAccessGrantAction(
 ): Promise<DelegatedActionState> {
   try {
     const principal = await getCurrentPrincipal()
+    const renewNow = formData.get('renewNow') === 'true'
+    const expiresAt = parseRequiredIstDatetime(formData.get('expiresAt'), 'New Expiry')
+    // Derive immediate renewal activation instant server-side to avoid client clock drift.
+    const validFrom = renewNow ? new Date() : parseRequiredIstDatetime(formData.get('validFrom'), 'Valid From')
     await renewAccessGrant(principal, {
       grantId: String(formData.get('grantId') ?? ''),
       expectedVersion: Number(formData.get('expectedVersion') ?? 0),
-      validFrom: String(formData.get('validFrom') ?? ''),
-      expiresAt: String(formData.get('expiresAt') ?? ''),
+      validFrom,
+      expiresAt,
       renewalReason: String(formData.get('renewalReason') ?? ''),
     })
     revalidatePath('/admin/access-management')

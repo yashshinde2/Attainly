@@ -61,7 +61,7 @@ const CREATE_TARGETS: Record<PortalType, Array<{ label: string; href: string; hi
     { label: 'Create or manage events', href: '/admin/events', hint: 'Campus events & attendance sync' },
     { label: 'Bulk Import', href: '/admin/imports', hint: 'Stage & confirm CSV/XLSX records' },
     { label: 'Users & Access', href: '/admin/people', hint: 'Provision student & faculty accounts' },
-    { label: 'Grant Access', href: '/admin/access-management', hint: 'Assign time-bound event or report access' },
+    { label: 'Grant Access', href: '/admin/access-management?tab=grant-new', hint: 'Assign time-bound event or report access' },
     { label: 'Report Studio', href: '/admin/reports', hint: '20 accreditation & institutional reports' },
   ],
 }

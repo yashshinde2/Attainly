@@ -784,7 +784,7 @@ export async function getAccessGrantOverviewCounts(
 export async function listInstitutionAccessGrants(
   principal: AuthenticatedPrincipal,
   options: {
-    status?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'REVOKED'
+    status?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRING_SOON' | 'EXPIRED' | 'REVOKED'
     eventId?: string
     q?: string
     offset?: number
@@ -807,6 +807,12 @@ export async function listInstitutionAccessGrants(
     where.revokedAt = null
     where.validFrom = { lte: now }
     where.expiresAt = { gt: now }
+  } else if (options.status === 'EXPIRING_SOON') {
+    // Exact same predicate as getAccessGrantOverviewCounts().expiringSoon7d
+    const sevenDaysOut = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+    where.revokedAt = null
+    where.validFrom = { lte: now }
+    where.expiresAt = { gt: now, lte: sevenDaysOut }
   } else if (options.status === 'SCHEDULED') {
     where.revokedAt = null
     where.validFrom = { gt: now }

@@ -21,6 +21,7 @@ import {
   type RecipientRoleCategory,
 } from '@/lib/delegation/capabilities'
 import { SmartSelect } from '@/components/ui/smart-select'
+import { formatInstitutionTimestamp, formatIstDatetimeInput } from '@/lib/date-time'
 
 interface GrantRow {
   id: string
@@ -74,6 +75,11 @@ const STATE_BADGE: Record<GrantRow['state'], string> = {
 export function AccessManagementWorkspace({
   featureEnabled,
   statusFilter = 'ALL',
+  initialTab = 'grants',
+  page = 1,
+  totalGrants = 0,
+  auditPage = 1,
+  totalAuditLogs = 0,
   counts,
   grants,
   auditLogs,
@@ -82,7 +88,12 @@ export function AccessManagementWorkspace({
   academicYears,
 }: {
   featureEnabled: boolean
-  statusFilter?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'REVOKED'
+  statusFilter?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRING_SOON' | 'EXPIRED' | 'REVOKED'
+  initialTab?: 'grants' | 'grant-new' | 'audit'
+  page?: number
+  totalGrants?: number
+  auditPage?: number
+  totalAuditLogs?: number
   counts: { active: number; scheduled: number; expiringSoon7d: number; expired: number; revoked: number }
   grants: GrantRow[]
   auditLogs: AuditRow[]
@@ -90,7 +101,8 @@ export function AccessManagementWorkspace({
   departments: Array<{ id: string; code: string; name: string }>
   academicYears: Array<{ id: string; label: string }>
 }) {
-  const [tab, setTab] = useState<'grants' | 'grant-new' | 'audit'>('grants')
+  const [tab, setTab] = useState<'grants' | 'grant-new' | 'audit'>(initialTab)
+  const [renewNow, setRenewNow] = useState(true)
   const [createState, createAction, createPending] = useActionState(createEventAccessGrantAction, initialState)
   const [revokeState, revokeAction, revokePending] = useActionState(revokeEventAccessGrantAction, initialState)
   const [renewState, renewAction, renewPending] = useActionState(renewAccessGrantAction, initialState)
@@ -248,7 +260,7 @@ export function AccessManagementWorkspace({
         {[
           { label: 'Active', value: counts.active, status: 'ACTIVE' },
           { label: 'Scheduled', value: counts.scheduled, status: 'SCHEDULED' },
-          { label: 'Expiring (7d)', value: counts.expiringSoon7d, status: 'ACTIVE' },
+          { label: 'Expiring (7d)', value: counts.expiringSoon7d, status: 'EXPIRING_SOON' },
           { label: 'Expired', value: counts.expired, status: 'EXPIRED' },
           { label: 'Revoked', value: counts.revoked, status: 'REVOKED' },
         ].map((c) => (
@@ -285,7 +297,7 @@ export function AccessManagementWorkspace({
         </div>
         {tab === 'grants' && (
           <div className="flex flex-wrap gap-1">
-            {(['ALL', 'ACTIVE', 'SCHEDULED', 'EXPIRED', 'REVOKED'] as const).map((s) => (
+            {(['ALL', 'ACTIVE', 'SCHEDULED', 'EXPIRING_SOON', 'EXPIRED', 'REVOKED'] as const).map((s) => (
               <Link
                 key={s}
                 href={s === 'ALL' ? '/admin/access-management' : `/admin/access-management?status=${s}`}
@@ -293,7 +305,7 @@ export function AccessManagementWorkspace({
                   statusFilter === s ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-muted'
                 }`}
               >
-                {s}
+                {s === 'EXPIRING_SOON' ? 'Expiring (7d)' : s}
               </Link>
             ))}
           </div>
@@ -337,7 +349,8 @@ export function AccessManagementWorkspace({
                       {g.capabilities.length} capability{g.capabilities.length === 1 ? '' : 'ies'}
                     </td>
                     <td className="px-3 py-2.5 text-[11px] text-muted-foreground">
-                      {new Date(g.validFrom).toISOString().slice(0, 10)} → {new Date(g.expiresAt).toISOString().slice(0, 10)}
+                      <div>{formatInstitutionTimestamp(g.validFrom, { includeTime: true })}</div>
+                      <div>→ {formatInstitutionTimestamp(g.expiresAt, { includeTime: true })}</div>
                     </td>
                     <td className="px-3 py-2.5">
                       <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATE_BADGE[g.state]}`}>
@@ -369,6 +382,23 @@ export function AccessManagementWorkspace({
               )}
             </tbody>
           </table>
+          {totalGrants > 25 && (
+            <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground">
+              <span>Page {page} of {Math.max(1, Math.ceil(totalGrants / 25))} ({totalGrants} total)</span>
+              <div className="flex gap-1.5">
+                {page > 1 && (
+                  <Link href={`/admin/access-management?status=${statusFilter}&page=${page - 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                    Previous
+                  </Link>
+                )}
+                {page < Math.ceil(totalGrants / 25) && (
+                  <Link href={`/admin/access-management?status=${statusFilter}&page=${page + 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                    Next
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -593,11 +623,11 @@ export function AccessManagementWorkspace({
           {/* Step 4: Validity & Reason */}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="grant-from" className="mb-1 block text-xs font-medium text-foreground">Valid From *</label>
+              <label htmlFor="grant-from" className="mb-1 block text-xs font-medium text-foreground">Valid From (IST · Asia/Kolkata) *</label>
               <input id="grant-from" name="validFrom" type="datetime-local" required className="min-h-[40px] w-full rounded-xl border border-input bg-background px-3 text-sm" />
             </div>
             <div>
-              <label htmlFor="grant-expires" className="mb-1 block text-xs font-medium text-foreground">Expires At *</label>
+              <label htmlFor="grant-expires" className="mb-1 block text-xs font-medium text-foreground">Expires At (IST · Asia/Kolkata) *</label>
               <input id="grant-expires" name="expiresAt" type="datetime-local" required className="min-h-[40px] w-full rounded-xl border border-input bg-background px-3 text-sm" />
             </div>
             <div className="sm:col-span-2">
@@ -665,12 +695,29 @@ export function AccessManagementWorkspace({
                     <td className="px-3 py-2.5 font-medium text-foreground">{log.action.replace(/_/g, ' ')}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{log.capability ?? '—'}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{log.reason ?? '—'}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{new Date(log.createdAt).toISOString().replace('T', ' ').slice(0, 16)} UTC</td>
+                    <td className="px-3 py-2.5 text-muted-foreground">{formatInstitutionTimestamp(log.createdAt, { includeTime: true })}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
+          {totalAuditLogs > 25 && (
+            <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground">
+              <span>Page {auditPage} of {Math.max(1, Math.ceil(totalAuditLogs / 25))} ({totalAuditLogs} entries)</span>
+              <div className="flex gap-1.5">
+                {auditPage > 1 && (
+                  <Link href={`/admin/access-management?tab=audit&auditPage=${auditPage - 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                    Previous
+                  </Link>
+                )}
+                {auditPage < Math.ceil(totalAuditLogs / 25) && (
+                  <Link href={`/admin/access-management?tab=audit&auditPage=${auditPage + 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                    Next
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -691,13 +738,20 @@ export function AccessManagementWorkspace({
             </p>
             <input type="hidden" name="grantId" value={renewingGrant.id} />
             <input type="hidden" name="expectedVersion" value={renewingGrant.version} />
+            <input type="hidden" name="renewNow" value={renewNow ? 'true' : 'false'} />
+            <label className="flex items-center gap-2 text-xs text-foreground">
+              <input type="checkbox" checked={renewNow} onChange={(e) => setRenewNow(e.target.checked)} />
+              Renew Now (server derives immediate activation instant)
+            </label>
             <div className="grid gap-2 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">Valid From *</label>
-                <input name="validFrom" type="datetime-local" required defaultValue={new Date().toISOString().slice(0, 16)} className="min-h-[38px] w-full rounded-xl border border-input bg-background px-2.5 text-xs" />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">New Expiry *</label>
+              {!renewNow && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium">Valid From (IST) *</label>
+                  <input name="validFrom" type="datetime-local" required defaultValue={formatIstDatetimeInput(new Date())} className="min-h-[38px] w-full rounded-xl border border-input bg-background px-2.5 text-xs" />
+                </div>
+              )}
+              <div className={renewNow ? 'sm:col-span-2' : ''}>
+                <label className="mb-1 block text-[11px] font-medium">New Expiry (IST · Asia/Kolkata) *</label>
                 <input name="expiresAt" type="datetime-local" required className="min-h-[38px] w-full rounded-xl border border-input bg-background px-2.5 text-xs" />
               </div>
             </div>
