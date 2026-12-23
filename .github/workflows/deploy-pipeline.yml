@@ -83,7 +83,11 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies from frozen lockfile (pnpm)
+        env:
+          # Non-sensitive placeholder strictly for postinstall `prisma generate` (no live DB access).
+          DATABASE_URL: postgresql://placeholder:placeholder@127.0.0.1:5432/placeholder
+        run: pnpm install --frozen-lockfile
       - name: Validate deployment environment variables (without secret output)
         env:
           ATTAINLY_ENV: staging
