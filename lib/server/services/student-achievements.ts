@@ -4,6 +4,7 @@ import { requirePermission, type AuthenticatedPrincipal } from '../authorization
 import { prisma } from '@/lib/server/db'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
 import { buildAchievementCategoryWhere, mapConfigToLegacyCategory } from '@/lib/classification'
+import { assertValidAchievementCategorySelection } from './classifications'
 import type { Achievement, AchievementCategoryConfig, Prisma } from '@/generated/prisma/client'
 
 const documentRepository = new PrismaDocumentRepository()
@@ -115,27 +116,25 @@ export async function listOwnAchievementsPaginated(input: {
 async function normalizeAndValidateAchievementTaxonomy(
   institutionId: string,
   data: StudentAchievementInput,
+  existing?: { categoryCode?: string | null; subcategory?: string | null },
 ): Promise<StudentAchievementInput> {
   const rawCode = data.categoryCode?.trim()
   if (!rawCode) return data
+  // Part 1: Delegate to shared Sprint 2.2 classification validator using actual DB record for legacy comparison.
+  await assertValidAchievementCategorySelection(institutionId, rawCode, data.subcategory, {
+    existingCategoryCode: existing?.categoryCode ?? null,
+    existingSubcategory: existing?.subcategory ?? null,
+  })
   const upperCode = rawCode.toUpperCase()
   const configured = await prisma.achievementCategoryConfig.findUnique({
     where: { institutionId_code: { institutionId, code: upperCode } },
+    select: { code: true },
   })
-  if (!configured || !configured.isActive) {
-    throw new Error(`Unsupported or inactive achievement category code: ${rawCode}`)
-  }
-  if (
-    data.subcategory &&
-    configured.subcategories.length > 0 &&
-    !configured.subcategories.some((s) => s.toLowerCase() === data.subcategory!.toLowerCase())
-  ) {
-    throw new Error(`Invalid subcategory "${data.subcategory}" for category "${configured.name}".`)
-  }
+  const resolvedCode = configured?.code ?? rawCode
   return {
     ...data,
-    categoryCode: configured.code,
-    category: mapConfigToLegacyCategory(configured.code),
+    categoryCode: resolvedCode,
+    category: mapConfigToLegacyCategory(resolvedCode),
   }
 }
 
@@ -180,7 +179,20 @@ export async function updateOwnAchievement<TAchievement>(input: {
   const perm = input.principal.permissions.includes('achievement:edit_own') ? 'achievement:edit_own' : 'student_profile:edit_own'
   requirePermission(input.principal, perm)
   const parsed = achievementInput.parse(input.data)
-  const data = await normalizeAndValidateAchievementTaxonomy(input.principal.institutionId, parsed)
+  // Part 1: Always load actual persisted record for legacy value comparison (never trust client claims).
+  const persisted = await prisma.achievement.findFirst({
+    where: {
+      id: input.id,
+      institutionId: input.principal.institutionId,
+      studentProfile: { userId: input.principal.userId },
+    },
+    select: { categoryCode: true, subcategory: true },
+  })
+  const data = await normalizeAndValidateAchievementTaxonomy(
+    input.principal.institutionId,
+    parsed,
+    persisted ?? undefined,
+  )
   await validateDocumentUrls(input.principal, data.documentUrls)
   return input.repository.updateByUser({
     institutionId: input.principal.institutionId,

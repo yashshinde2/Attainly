@@ -16,6 +16,7 @@ import {
   FACULTY_FDP_MODE_OPTIONS,
   FACULTY_FDP_PROGRAM_TYPE_OPTIONS,
 } from '@/lib/classifications/catalog'
+import { SmartSelect } from '@/components/ui/smart-select'
 import {
   ACCREDITATION_CRITERIA,
   ActionMessage,
@@ -47,6 +48,7 @@ export function FacultyDevelopmentSection({
   const [certEditState, certEditAction, certEditPending] = useActionState(updateFacultyCertification, initialState)
   const [certDelState, certDelAction] = useActionState(deleteFacultyCertification, initialState)
   const [editingCertId, setEditingCertId] = useState<string | null>(null)
+  const [selectedProgramType, setSelectedProgramType] = useState<string>('FDP')
 
   return (
     <div className="mt-6 flex flex-col gap-6">
@@ -61,11 +63,19 @@ export function FacultyDevelopmentSection({
         <form action={fdpAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
           <div>
             <label htmlFor="fdp-type" className={studentLabelClass}>Program Type</label>
-            <select id="fdp-type" name="programType" className={studentFieldClass}>
-              {FACULTY_FDP_PROGRAM_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
-              ))}
-            </select>
+            <SmartSelect
+              id="fdp-type"
+              name="programType"
+              ariaLabel="Program Type"
+              value={selectedProgramType}
+              onChange={(next) => {
+                if (next) setSelectedProgramType(next)
+              }}
+              options={FACULTY_FDP_PROGRAM_TYPE_OPTIONS}
+              placeholder="Select program type…"
+              searchPlaceholder="Search program type (e.g. FDP, STTP)…"
+              recentScopeKey="faculty:fdp-program-type"
+            />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="fdp-title" className={studentLabelClass}>Title</label>

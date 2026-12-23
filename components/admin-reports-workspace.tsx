@@ -13,6 +13,7 @@ import {
   Save,
   ShieldAlert,
   Trash2,
+  X,
 } from 'lucide-react'
 import {
   createReportSnapshotAction,
@@ -30,7 +31,7 @@ import {
 } from '@/lib/report-types'
 import { REPORT_PRESETS_LIST, REPORT_REGISTRY } from '@/lib/reporting-registry'
 import { REPORT_DISCOVERY_GROUPS, REPORT_DISCOVERY_OPTIONS } from '@/lib/classifications/catalog'
-import { groupClassifications } from '@/lib/classifications/search'
+import { SmartSelect } from '@/components/ui/smart-select'
 import type { ReportSnapshot, SavedReport } from '@/generated/prisma/client'
 import type { DepartmentWithCourseCount } from '@/lib/server/repositories/department-repository'
 
@@ -77,6 +78,7 @@ export function AdminReportsWorkspace({
   const [statusMsg, setStatusMsg] = useState('')
   const [isPending, startTransition] = useTransition()
   const [isPdfGenerating, setIsPdfGenerating] = useState(false)
+  const requestSeqRef = useRef(0)
 
   const registry = useMemo(() => REPORT_REGISTRY[selectedType], [selectedType])
 
@@ -86,8 +88,11 @@ export function AdminReportsWorkspace({
   ) => {
     setErrorMsg('')
     setStatusMsg('')
+    const seq = ++requestSeqRef.current
     startTransition(async () => {
       const res = await runReportAction({ entityType, filters: overrideFilters })
+      // Stale-response guard: ignore responses from superseded report runs.
+      if (seq !== requestSeqRef.current) return
       if (res.status === 'success') {
         setActiveSnapshotId(null)
         setPreviewFilters(overrideFilters)
@@ -97,6 +102,117 @@ export function AdminReportsWorkspace({
       }
     })
   }
+
+  const filtersAreDirty = useMemo(() => {
+    if (!result || activeSnapshotId) return false
+    const norm = (f: ReportFilterValues) =>
+      JSON.stringify({
+        academicYearId: f.academicYearId ?? '',
+        departmentId: f.departmentId ?? '',
+        courseId: f.courseId ?? '',
+        batchYear: f.batchYear ?? '',
+        semester: f.semester ?? '',
+        dateFrom: f.dateFrom ?? '',
+        dateTo: f.dateTo ?? '',
+        categoryCode: f.categoryCode ?? '',
+        eventType: f.eventType ?? '',
+        participationLevel: f.participationLevel ?? '',
+        result: f.result ?? '',
+        verificationStatus: f.verificationStatus ?? '',
+        includeUnverified: Boolean(f.includeUnverified),
+        threshold: f.threshold ?? '',
+      })
+    return norm(filters) !== norm(previewFilters)
+  }, [result, activeSnapshotId, filters, previewFilters])
+
+  const activeFilterChips = useMemo(() => {
+    const source = activeSnapshotId ? previewFilters : filters
+    const chips: Array<{ key: string; label: string; remove?: () => void }> = []
+    if (source.academicYearId) {
+      const ayLabel = academicYears.find((a) => a.id === source.academicYearId)?.label ?? 'Selected AY'
+      chips.push({
+        key: 'academicYearId',
+        label: ayLabel,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, academicYearId: undefined, academicYearIds: undefined, page: 1 })),
+      })
+    }
+    if (source.departmentId) {
+      const deptLabel = departments.find((d) => d.id === source.departmentId)?.code ?? departments.find((d) => d.id === source.departmentId)?.name ?? 'Selected Dept'
+      chips.push({
+        key: 'departmentId',
+        label: deptLabel,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, departmentId: undefined, departmentIds: undefined, courseId: undefined, page: 1 })),
+      })
+    }
+    if (source.batchYear !== undefined && source.batchYear !== null) {
+      chips.push({
+        key: 'batchYear',
+        label: `${source.batchYear} Batch`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, batchYear: undefined, page: 1 })),
+      })
+    }
+    if (source.semester !== undefined && source.semester !== null) {
+      chips.push({
+        key: 'semester',
+        label: `Semester ${source.semester}`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, semester: undefined, page: 1 })),
+      })
+    }
+    if (source.dateFrom || source.dateTo) {
+      chips.push({
+        key: 'dateRange',
+        label: `${source.dateFrom || 'Start'} to ${source.dateTo || 'Present'}`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, dateFrom: undefined, dateTo: undefined, page: 1 })),
+      })
+    }
+    if (source.categoryCode) {
+      chips.push({
+        key: 'categoryCode',
+        label: `Category: ${source.categoryCode}`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, categoryCode: undefined, page: 1 })),
+      })
+    }
+    if (source.participationLevel) {
+      chips.push({
+        key: 'participationLevel',
+        label: `Level: ${source.participationLevel}`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, participationLevel: undefined, page: 1 })),
+      })
+    }
+    if (source.result) {
+      chips.push({
+        key: 'result',
+        label: `Result: ${source.result}`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, result: undefined, page: 1 })),
+      })
+    }
+    if (source.verificationStatus) {
+      chips.push({
+        key: 'verificationStatus',
+        label: `Status: ${source.verificationStatus}`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, verificationStatus: undefined, page: 1 })),
+      })
+    } else if (source.includeUnverified) {
+      chips.push({
+        key: 'includeUnverified',
+        label: 'Includes unverified',
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, includeUnverified: undefined, page: 1 })),
+      })
+    } else if (registry.allowedFilters.includes('verificationStatus') || registry.allowedFilters.includes('includeUnverified')) {
+      chips.push({
+        key: 'verifiedOnly',
+        label: 'Verified only',
+      })
+    }
+    if (source.threshold !== undefined && source.threshold !== null) {
+      chips.push({
+        key: 'threshold',
+        label: `< ${source.threshold}% complete`,
+        remove: activeSnapshotId ? undefined : () => setFilters((p) => ({ ...p, threshold: undefined, page: 1 })),
+      })
+    }
+    return chips
+  }, [activeSnapshotId, previewFilters, filters, academicYears, departments, registry])
 
   const handleSaveReport = () => {
     if (!saveName.trim()) return setErrorMsg('Enter a report name to save.')
@@ -245,26 +361,29 @@ export function AdminReportsWorkspace({
             <label htmlFor="report-preset" className="text-xs font-medium text-foreground">
               Report Preset ({REPORT_PRESETS_LIST.length} available)
             </label>
-            <select
-              id="report-preset"
-              value={selectedType}
-              onChange={(e) => {
-                const next = e.target.value as ReportEntityType
-                setSelectedType(next)
-                // Reset ALL filters when switching presets so stale filters never leak across reports
-                setFilters({ page: 1 })
-                setErrorMsg('')
-              }}
-              className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground"
-            >
-              {groupClassifications(REPORT_DISCOVERY_OPTIONS, REPORT_DISCOVERY_GROUPS).map((grp) => (
-                <optgroup key={grp.code} label={grp.label}>
-                  {grp.options.map((opt) => (
-                    <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            <div className="mt-1.5">
+              <SmartSelect
+                id="report-preset"
+                ariaLabel="Report preset"
+                value={selectedType}
+                onChange={(nextVal) => {
+                  if (!nextVal) return
+                  const next = nextVal as ReportEntityType
+                  requestSeqRef.current++
+                  setSelectedType(next)
+                  // Reset ALL filters and stale preview when switching presets
+                  setFilters({ page: 1 })
+                  setResult(null)
+                  setActiveSnapshotId(null)
+                  setErrorMsg('')
+                }}
+                options={REPORT_DISCOVERY_OPTIONS}
+                groups={REPORT_DISCOVERY_GROUPS}
+                placeholder="Select report preset…"
+                searchPlaceholder="Search reports (e.g. hackathon, placement, FDP)…"
+                recentScopeKey="admin:report-preset"
+              />
+            </div>
             <p className="mt-1.5 text-[11px] text-muted-foreground">
               <strong className="text-foreground">Unit:</strong> {registry.countingUnit} &middot;{' '}
               <strong className="text-foreground">Date:</strong> {registry.dateFieldSemantics}
@@ -512,6 +631,47 @@ export function AdminReportsWorkspace({
           {errorMsg && <span role="alert" className="text-xs font-medium text-destructive">{errorMsg}</span>}
           {statusMsg && <span role="status" className="text-xs font-medium text-primary">{statusMsg}</span>}
         </div>
+
+        {/* Active Filter Chips & Stale Result Notice */}
+        {(activeFilterChips.length > 0 || filtersAreDirty) && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              {activeSnapshotId ? 'Snapshot filters (read-only):' : 'Active filters:'}
+            </span>
+            {activeFilterChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+              >
+                <span>{chip.label}</span>
+                {chip.remove && (
+                  <button
+                    type="button"
+                    onClick={chip.remove}
+                    aria-label={`Remove filter ${chip.label}`}
+                    className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </span>
+            ))}
+            {!activeSnapshotId && activeFilterChips.some((c) => c.remove) && (
+              <button
+                type="button"
+                onClick={() => setFilters({ page: 1 })}
+                className="text-[11px] font-medium text-primary hover:underline"
+              >
+                Clear filters
+              </button>
+            )}
+            {filtersAreDirty && (
+              <span role="status" className="ml-auto text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                Filters changed — click Run Report to refresh results.
+              </span>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Report Results — A02: Discriminate Package Snapshots BEFORE touching any table fields */}

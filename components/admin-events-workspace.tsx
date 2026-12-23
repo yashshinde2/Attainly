@@ -21,6 +21,7 @@ import type { UserWithRole } from '@/lib/server/repositories/institution-user-re
 import { MultiEventUserPicker, SingleEventResultUserPicker } from '@/components/admin/event-user-picker'
 import { escapeCsvCell } from '@/lib/csv'
 import { buildEventCategoryOptions } from '@/lib/classifications/catalog'
+import { SmartSelect } from '@/components/ui/smart-select'
 import {
   Award,
   BarChart3,
@@ -208,21 +209,29 @@ function EventEditorForm({
       <div className="grid gap-4 sm:grid-cols-4">
         <div>
           <label htmlFor="evt-cat" className={labelClass}>Category</label>
-          <select
+          <SmartSelect
             id="evt-cat"
             name="categoryCode"
+            ariaLabel="Event category"
             value={selectedCat}
-            onChange={(e) => {
-              setSelectedCat(e.target.value)
-              // Reset child subcategory explicitly when parent changes without clearing unrelated fields
-              setSelectedSubcat('')
+            onChange={(nextCode) => {
+              if (!nextCode) return
+              const nextCat = categories.find((c) => c.code === nextCode)
+              setSelectedCat(nextCode)
+              if (
+                selectedSubcat &&
+                nextCat &&
+                nextCat.subcategories.length > 0 &&
+                !nextCat.subcategories.some((s) => s.toLowerCase() === selectedSubcat.toLowerCase())
+              ) {
+                setSelectedSubcat('')
+              }
             }}
-            className={fieldClass}
-          >
-            {categoryOptions.map((c) => (
-              <option key={c.code} value={c.businessValue}>{c.label}</option>
-            ))}
-          </select>
+            options={categoryOptions}
+            placeholder="Select event category…"
+            searchPlaceholder="Search event categories…"
+            recentScopeKey="admin:event-category"
+          />
         </div>
         <div>
           <label htmlFor="evt-subcat" className={labelClass}>Subcategory</label>

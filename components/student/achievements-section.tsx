@@ -10,7 +10,11 @@ import {
   buildAchievementCategoryOptions,
   PARTICIPATION_LEVEL_OPTIONS,
 } from '@/lib/classifications/catalog'
-import { groupClassifications } from '@/lib/classifications/search'
+import {
+  buildHierarchicalCategoryPathOptions,
+  resolveChildSubcategoryOptions,
+} from '@/lib/classifications/selection'
+import { SmartSelect } from '@/components/ui/smart-select'
 import {
   addStudentAchievement,
   deleteStudentAchievement,
@@ -90,8 +94,9 @@ export function StudentAchievementsSection({
   const addFormRef = useRef<HTMLFormElement>(null)
 
   const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
-  const groupedCategoryOptions = groupClassifications(categoryOptions, ACHIEVEMENT_DISCOVERY_GROUPS)
-  const activeCategoryConfig = categories.find((c) => c.code === selectedCatCode)
+  const activeCategoryOpt = categoryOptions.find((c) => c.code === selectedCatCode)
+  const subcategoryOptions = resolveChildSubcategoryOptions(activeCategoryOpt)
+  const pathOptions = buildHierarchicalCategoryPathOptions(categoryOptions)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const filteredItems = items
 
@@ -157,41 +162,52 @@ export function StudentAchievementsSection({
 
         <div>
           <label htmlFor="ach-cat-code" className={studentLabelClass}>Category</label>
-          <select
+          <SmartSelect
             id="ach-cat-code"
             name="categoryCode"
+            ariaLabel="Achievement category"
             value={selectedCatCode}
-            onChange={(e) => {
-              setSelectedCatCode(e.target.value)
-              // Reset child subcategory explicitly when parent changes without clearing unrelated fields
-              setSelectedSubcategory('')
+            onChange={(nextCode, opt) => {
+              if (!nextCode) return
+              // Handle direct parent -> child path selection (e.g. "Sports → Cricket")
+              const pathMatch = opt as { targetCategoryCode?: string; targetSubcategory?: string } | undefined
+              if (pathMatch?.targetCategoryCode && pathMatch?.targetSubcategory) {
+                setSelectedCatCode(pathMatch.targetCategoryCode)
+                setSelectedSubcategory(pathMatch.targetSubcategory)
+                return
+              }
+              const nextCat = categoryOptions.find((c) => c.code === nextCode)
+              setSelectedCatCode(nextCode)
+              // Keep existing child subcategory only if still valid under new parent; otherwise clear explicitly
+              if (
+                selectedSubcategory &&
+                !(nextCat?.subcategories ?? []).some((s) => s.toLowerCase() === selectedSubcategory.toLowerCase())
+              ) {
+                setSelectedSubcategory('')
+              }
             }}
-            className={studentFieldClass}
-          >
-            {groupedCategoryOptions.map((grp) => (
-              <optgroup key={grp.code} label={grp.label}>
-                {grp.options.map((c) => (
-                  <option key={c.code} value={c.code}>{c.label}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+            options={[...categoryOptions, ...pathOptions]}
+            groups={ACHIEVEMENT_DISCOVERY_GROUPS}
+            placeholder="Select category…"
+            searchPlaceholder="Search category or subcategory…"
+            recentScopeKey="student:achievement-category"
+          />
         </div>
 
         <div>
           <label htmlFor="ach-subcat" className={studentLabelClass}>Subcategory</label>
-          <select
+          <SmartSelect
             id="ach-subcat"
             name="subcategory"
+            ariaLabel="Achievement subcategory"
             value={selectedSubcategory}
-            onChange={(e) => setSelectedSubcategory(e.target.value)}
-            className={studentFieldClass}
-          >
-            <option value="">Select subcategory</option>
-            {(activeCategoryConfig?.subcategories ?? []).map((sub) => (
-              <option key={sub} value={sub}>{sub}</option>
-            ))}
-          </select>
+            onChange={(nextSub) => setSelectedSubcategory(nextSub)}
+            options={subcategoryOptions}
+            allowClear
+            placeholder={subcategoryOptions.length > 0 ? 'Select subcategory…' : 'No subcategories configured'}
+            searchPlaceholder="Search subcategory…"
+            disabled={subcategoryOptions.length === 0}
+          />
         </div>
 
         <div>

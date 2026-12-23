@@ -1,6 +1,8 @@
 import 'server-only'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '@/lib/server/api-error'
+import { validateEventCategorySelection } from './classifications'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import {
@@ -81,6 +83,16 @@ export async function createEvent<TEvent, TParticipation>(input: {
   const parsed = eventInput.parse(input.data)
   const allowedDepts = await resolveDepartmentScope(input.principal)
   assertDepartmentAccess(allowedDepts, parsed.departmentId)
+  if (parsed.categoryCode) {
+    const catCheck = await validateEventCategorySelection(
+      input.principal.institutionId,
+      parsed.categoryCode,
+      parsed.subcategory,
+    )
+    if (!catCheck.valid) {
+      throw new ClientError(catCheck.reason ?? 'Invalid event category selection.', 400)
+    }
+  }
   const resolvedType = parsed.type ?? mapCategoryToLegacyType(parsed.categoryCode)
   return input.repository.create({
     institutionId: input.principal.institutionId,
@@ -108,6 +120,23 @@ export async function updateEvent<TEvent, TParticipation>(input: {
 
   const parsed = eventInput.partial().parse(input.data)
   if (parsed.departmentId) assertDepartmentAccess(allowedDepts, parsed.departmentId)
+  const existingCat = (existing as { categoryCode?: string | null; subcategory?: string | null })
+  const effectiveCatCode = parsed.categoryCode !== undefined ? parsed.categoryCode : existingCat.categoryCode
+  const effectiveSubcat = parsed.subcategory !== undefined ? parsed.subcategory : existingCat.subcategory
+  if (parsed.categoryCode !== undefined || parsed.subcategory !== undefined) {
+    const catCheck = await validateEventCategorySelection(
+      input.principal.institutionId,
+      effectiveCatCode,
+      effectiveSubcat,
+      {
+        existingCategoryCode: existingCat.categoryCode ?? null,
+        existingSubcategory: existingCat.subcategory ?? null,
+      },
+    )
+    if (!catCheck.valid) {
+      throw new ClientError(catCheck.reason ?? 'Invalid event category selection.', 400)
+    }
+  }
   const resolvedType = parsed.type ?? (parsed.categoryCode ? mapCategoryToLegacyType(parsed.categoryCode) : undefined)
   return input.repository.update({
     institutionId: input.principal.institutionId,

@@ -12,7 +12,7 @@ import {
 import { DocumentPreviewDrawer } from '@/components/shared/attainly-ui'
 import { formatInstitutionTimestamp } from '@/lib/date-time'
 import { VERIFICATION_ENTITY_GROUPS, VERIFICATION_ENTITY_OPTIONS } from '@/lib/classifications/catalog'
-import { groupClassifications } from '@/lib/classifications/search'
+import { SmartSelect } from '@/components/ui/smart-select'
 import type { VerificationCenterItem } from '@/lib/server/services/verification'
 
 const initialState: VerificationActionState = { status: 'idle', message: '' }
@@ -225,6 +225,10 @@ export function AdminVerificationCenterClient({
   const [bulkReason, setBulkReason] = useState('')
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkFeedback, setBulkFeedback] = useState<string | null>(null)
+  const [selectedItemType, setSelectedItemType] = useState(filters.itemType ?? '')
+  useEffect(() => {
+    setSelectedItemType(filters.itemType ?? '')
+  }, [filters.itemType])
 
   const filterKey = `${page}|${filters.itemType ?? ''}|${filters.departmentId ?? ''}|${filters.academicYear ?? ''}|${filters.overdueOnly ?? ''}|${filters.assignedToMe ?? ''}`
   useEffect(() => {
@@ -397,21 +401,20 @@ export function AdminVerificationCenterClient({
         <form action="/admin/verifications" method="GET" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/20 p-3.5 text-sm">
           {filters.departmentId && <input type="hidden" name="departmentId" value={filters.departmentId} />}
           {filters.academicYear && <input type="hidden" name="academicYear" value={filters.academicYear} />}
-          <select
-            name="itemType"
-            aria-label="Filter by record type"
-            defaultValue={filters.itemType ?? ''}
-            className="min-h-[44px] rounded-xl border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-          >
-            <option value="">All Record Types</option>
-            {groupClassifications(VERIFICATION_ENTITY_OPTIONS, VERIFICATION_ENTITY_GROUPS).map((grp) => (
-              <optgroup key={grp.code} label={grp.label}>
-                {grp.options.map((opt) => (
-                  <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+          <div className="min-w-[230px]">
+            <SmartSelect
+              name="itemType"
+              ariaLabel="Filter by record type"
+              value={selectedItemType}
+              onChange={(nextVal) => setSelectedItemType(nextVal)}
+              options={VERIFICATION_ENTITY_OPTIONS}
+              groups={VERIFICATION_ENTITY_GROUPS}
+              allOptionLabel="All Record Types"
+              placeholder="All Record Types"
+              searchPlaceholder="Search record type (e.g. patent, FDP)…"
+              allowClear
+            />
+          </div>
           <label className="inline-flex items-center gap-1.5">
             <input type="checkbox" name="overdueOnly" value="1" defaultChecked={filters.overdueOnly === '1'} className="accent-indigo-600" />
             Overdue (&gt;7 days)
