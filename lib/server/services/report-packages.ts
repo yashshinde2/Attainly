@@ -12,6 +12,7 @@ import {
   REPORT_PACKAGES,
   type ReportPackageKey,
 } from '@/lib/report-packages'
+import { REPORT_REGISTRY } from '@/lib/reporting-registry'
 import type { ReportFilterValues, ReportSummaryMetric } from '@/lib/report-types'
 
 export interface ReportPackageSectionResult {
@@ -597,10 +598,22 @@ export async function generateReportPackage(
       (sec) => selectedIds.has(sec.id) && Boolean(sec.reportEntityType),
     )
     const studioResults = await Promise.all(
-      activeSections.map(async (sec) => ({
-        sec,
-        studioRes: await runStudioReport(principal, sec.reportEntityType!, filters),
-      })),
+      activeSections.map(async (sec) => {
+        // A03: Forward only filters declared as supported in REPORT_REGISTRY for this section preset.
+        const allowed = new Set<string>(REPORT_REGISTRY[sec.reportEntityType!].allowedFilters)
+        const secFilters: ReportFilterValues = {
+          ...(allowed.has('academicYearId') && input.academicYearId ? { academicYearId: input.academicYearId } : {}),
+          ...(allowed.has('departmentId') && input.departmentId ? { departmentId: input.departmentId } : {}),
+          ...(allowed.has('dateRange') && input.dateFrom ? { dateFrom: input.dateFrom } : {}),
+          ...(allowed.has('dateRange') && input.dateTo ? { dateTo: input.dateTo } : {}),
+          includeUnverified,
+          exportAll: true,
+        }
+        return {
+          sec,
+          studioRes: await runStudioReport(principal, sec.reportEntityType!, secFilters),
+        }
+      }),
     )
 
     for (const { sec, studioRes } of studioResults) {

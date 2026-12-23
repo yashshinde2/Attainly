@@ -52,8 +52,11 @@ export async function POST(request: Request) {
           for (let i = 0; i < stored.rows.length; i += 500) {
             await writeBatch(stored.columns, stored.rows.slice(i, i + 500))
           }
+          // A02: Return rows: [] because all stored rows were already streamed via writeBatch above;
+          // writeNativeXlsx calls writeBatch(result.columns, result.rows) once more after loadReport.
           return {
             ...stored,
+            rows: [],
             totalRows: stored.totalRows ?? stored.rows.length,
           }
         })

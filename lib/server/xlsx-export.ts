@@ -68,7 +68,15 @@ export async function writeNativeXlsx(
   workbook.creator = result.institutionName ?? 'Attainly'
   workbook.created = new Date(result.generatedAt)
   await writeBatch(result.columns, result.rows)
-  sheet!.commit()
+  if (!sheet) {
+    // Ensure header-only worksheet is initialized cleanly for 0-row exports/snapshots
+    sheet = workbook.addWorksheet('Report Data', { views: [{ state: 'frozen', ySplit: 1 }] })
+    sheet.columns = result.columns.map(({ key, label }) => ({
+      key, header: label, width: Math.max(16, label.length + 4),
+    }))
+    sheet.getRow(1).commit()
+  }
+  sheet.commit()
 
   const metaSheet = workbook.addWorksheet('Metadata & Audit')
   metaSheet.columns = [

@@ -355,7 +355,7 @@ export const REPORT_REGISTRY: Record<ReportEntityType, ReportRegistryEntry> = {
     countingUnit: 'Workload entries & unique faculty',
     dateFieldSemantics: 'academicYear & semester',
     requiredPermission: 'report:view',
-    allowedFilters: ['departmentId', 'semester'],
+    allowedFilters: ['academicYearId', 'departmentId', 'semester'],
     columns: [
       { key: 'facultyName', label: 'Faculty', defaultVisible: true },
       { key: 'departmentCode', label: 'Department', defaultVisible: true },

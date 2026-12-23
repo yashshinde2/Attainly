@@ -31,7 +31,7 @@ describe('Phase 13C.9 — Defect Closure Regressions', () => {
   })
 
   it('3. Admin command center aggregates all 15 pending sources and scopes CanonicalPublication by department', () => {
-    const cmdSrc = readFileSync(join(ROOT, 'lib/server/services/admin-command.ts'), 'utf8')
+    const cmdSrc = readFileSync(join(ROOT, 'lib/server/services/admin-command.ts'), 'utf8').replace(/\r\n/g, '\n')
     const pendingIdx = cmdSrc.indexOf(') AS pending_count,')
     assert.ok(pendingIdx > 0)
     const pendingBlock = cmdSrc.slice(cmdSrc.lastIndexOf('(\n', pendingIdx), pendingIdx)

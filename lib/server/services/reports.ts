@@ -7,6 +7,9 @@ import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { calculateFacultyCompleteness, calculateStudentCompleteness } from '@/lib/completeness'
 import { DEFAULT_ACCREDITATION_CRITERIA, type CriterionReferenceItem } from './institution'
 import { PrismaSavedReportRepository } from '../repositories/saved-report-repository'
+import { REPORT_REGISTRY, type ReportEntityType } from '@/lib/reporting-registry'
+import { validateReportFilters } from '../validate-report-filters'
+import type { ReportFilterValues } from '@/lib/report-types'
 
 export interface DateRangeFilter {
   from?: string | null
@@ -203,33 +206,36 @@ export async function eventParticipationStats(input: {
 export async function certificationResearchPatentStats(input: {
   principal: AuthenticatedPrincipal
   departmentId?: string | null
+  departmentIds?: string[] | null
   batchYear?: number | null
   dateRange?: DateRangeFilter | null
+  dateIntervals?: Array<{ from: Date; to: Date }> | null
   includeUnverified?: boolean
   verificationStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'ALL'
 }): Promise<CertResearchPatentStatRow[]> {
   requirePermission(input.principal, 'report:view')
   const { institutionId } = input.principal
   const allowedDepts = await resolveDepartmentScope(input.principal)
-  if (input.departmentId) assertDepartmentAccess(allowedDepts, input.departmentId)
+  const requestedDeptIds = Array.isArray(input.departmentIds) && input.departmentIds.length > 0
+    ? [...new Set(input.departmentIds.map((d) => String(d).trim()).filter(Boolean))]
+    : input.departmentId
+      ? [input.departmentId]
+      : []
+  for (const dId of requestedDeptIds) {
+    assertDepartmentAccess(allowedDepts, dId)
+  }
+  const effectiveDeptIds = requestedDeptIds.length > 0 ? requestedDeptIds : allowedDepts
   const includeUnverified = Boolean(input.includeUnverified)
   const createdAtFilter = buildDateRangeWhere(input.dateRange)
 
   const studentProfileFilter: Prisma.StudentProfileWhereInput = {}
   const facultyProfileFilter: Prisma.FacultyProfileWhereInput = {}
-  let emptyDeptScope = false
-  if (input.departmentId) {
-    studentProfileFilter.departmentId = input.departmentId
-    facultyProfileFilter.departmentId = input.departmentId
-  } else if (allowedDepts) {
-    if (allowedDepts.length === 0) {
-      emptyDeptScope = true
-    } else {
-      studentProfileFilter.departmentId = { in: allowedDepts }
-      facultyProfileFilter.departmentId = { in: allowedDepts }
-    }
+  if (effectiveDeptIds) {
+    if (effectiveDeptIds.length === 0) return []
+    const deptFilter = effectiveDeptIds.length === 1 ? effectiveDeptIds[0] : { in: effectiveDeptIds }
+    studentProfileFilter.departmentId = deptFilter
+    facultyProfileFilter.departmentId = deptFilter
   }
-  if (emptyDeptScope) return []
   if (input.batchYear) studentProfileFilter.admissionYear = input.batchYear
   const hasStudentFilter = Object.keys(studentProfileFilter).length > 0
   const hasFacultyDeptFilter = Object.keys(facultyProfileFilter).length > 0
@@ -242,8 +248,16 @@ export async function certificationResearchPatentStats(input: {
       : input.verificationStatus === 'ALL' || includeUnverified
         ? {}
         : { verificationStatus: 'VERIFIED' as const }
-  const activityOrCreatedFilter = (field: 'issuedAt' | 'publishedAt' | 'filedAt') =>
-    createdAtFilter
+  const activityOrCreatedFilter = (field: 'issuedAt' | 'publishedAt' | 'filedAt') => {
+    if (input.dateIntervals && input.dateIntervals.length > 0) {
+      return {
+        OR: input.dateIntervals.flatMap((iv) => [
+          { [field]: { gte: iv.from, lte: iv.to } },
+          { [field]: null, createdAt: { gte: iv.from, lte: iv.to } },
+        ]),
+      }
+    }
+    return createdAtFilter
       ? {
           OR: [
             { [field]: createdAtFilter },
@@ -251,6 +265,7 @@ export async function certificationResearchPatentStats(input: {
           ],
         }
       : {}
+  }
   const certDateFilter = activityOrCreatedFilter('issuedAt')
   const paperDateFilter = activityOrCreatedFilter('publishedAt')
   const patentDateFilter = activityOrCreatedFilter('filedAt')
@@ -397,9 +412,7 @@ export async function certificationResearchPatentStats(input: {
     const matchingContribs = hasFacultyDeptFilter
       ? row.contributors.filter((c) => {
           const deptId = c.facultyProfile?.departmentId ?? null
-          if (input.departmentId) return deptId === input.departmentId
-          if (allowedDepts) return deptId !== null && allowedDepts.includes(deptId)
-          return true
+          return deptId !== null && effectiveDeptIds !== null && effectiveDeptIds.includes(deptId)
         })
       : row.contributors
     const deptNames = new Set(
@@ -931,16 +944,11 @@ export async function getAdminAttentionInsights(input: {
   }
 }
 
+const REGISTERED_ENTITY_TYPES = Object.keys(REPORT_REGISTRY) as [ReportEntityType, ...ReportEntityType[]]
+
 const savedReportSchema = z.object({
   name: z.string().trim().min(1).max(140),
-  entityType: z.enum([
-    'ACHIEVEMENTS',
-    'EVENTS',
-    'CERT_RESEARCH_PATENT',
-    'VERIFICATION_AGING',
-    'COMPLETENESS_LAGGARDS',
-    'CRITERION_COVERAGE',
-  ]),
+  entityType: z.enum(REGISTERED_ENTITY_TYPES),
   filters: z.record(z.string(), z.unknown()),
 })
 
@@ -961,12 +969,13 @@ export async function saveReportDefinition(input: {
 }): Promise<SavedReport> {
   requirePermission(input.principal, 'report:view')
   const parsed = savedReportSchema.parse(input.data)
+  const cleanFilters = validateReportFilters(parsed.entityType, parsed.filters as ReportFilterValues)
   return savedReportRepository.create({
     institutionId: input.principal.institutionId,
     createdByUserId: input.principal.userId,
     name: parsed.name,
     entityType: parsed.entityType,
-    filters: parsed.filters as Prisma.InputJsonValue,
+    filters: cleanFilters as unknown as Prisma.InputJsonValue,
   })
 }
 
