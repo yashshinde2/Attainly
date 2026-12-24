@@ -46,9 +46,23 @@ export async function writeNativeXlsx(
     const sheet = new Transform({
       writableObjectMode: true,
       transform(chunk: string | Buffer | { toBuffer(): Buffer }, _encoding, callback) {
-        callback(null, typeof chunk === 'string' || Buffer.isBuffer(chunk) ? chunk : chunk.toBuffer())
+        callback(null, typeof chunk === 'string' || Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.toBuffer()))
       },
     })
+    // ExcelJS WorksheetWriter shares a single module-level mutable `xmlBuffer` (StringBuf)
+    // and calls `stream.write(xmlBuffer)` followed immediately by `xmlBuffer.reset()`.
+    // Snapshot to an immutable Buffer SYNCHRONOUSLY inside `write()` BEFORE Node queues it,
+    // preventing later writes (e.g. `</worksheet>`) from overwriting earlier ones (`</sheetData>`).
+    const origWrite = sheet.write.bind(sheet)
+    sheet.write = ((chunk: unknown, encoding?: unknown, cb?: unknown) => {
+      const snapshot =
+        chunk && typeof chunk === 'object' && 'toBuffer' in chunk && typeof (chunk as { toBuffer: () => Buffer }).toBuffer === 'function'
+          ? Buffer.from((chunk as { toBuffer: () => Buffer }).toBuffer())
+          : Buffer.isBuffer(chunk)
+            ? Buffer.from(chunk)
+            : chunk
+      return origWrite(snapshot as string | Buffer, encoding as BufferEncoding, cb as (error?: Error | null) => void)
+    }) as typeof sheet.write
     writer.zip.append(sheet, { name })
     sheet.on('error', () => {})
     sheet.on('finish', () => sheet.emit('zipped'))
