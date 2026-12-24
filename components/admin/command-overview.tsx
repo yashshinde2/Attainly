@@ -57,6 +57,7 @@ export function AdminCommandOverviewClient({
   facultyResearchAnalytics,
   verificationAnalytics,
   expiringDelegationsCount = 0,
+  showAccessManagementShortcut = false,
   departments,
   academicYears,
   selectedDepartmentId,
@@ -76,6 +77,7 @@ export function AdminCommandOverviewClient({
   facultyResearchAnalytics: FacultyResearchAnalyticsResult | null
   verificationAnalytics: VerificationAnalyticsResult | null
   expiringDelegationsCount?: number
+  showAccessManagementShortcut?: boolean
   departments: DepartmentWithCourseCount[]
   academicYears: AcademicYear[]
   selectedDepartmentId?: string
@@ -158,6 +160,15 @@ export function AdminCommandOverviewClient({
             >
               Report Studio &rarr;
             </Link>
+            {showAccessManagementShortcut && (
+              <Link
+                href="/admin/access-management"
+                prefetch={false}
+                className="inline-flex min-h-[42px] items-center rounded-xl border border-border bg-card px-4 text-sm font-semibold text-foreground transition hover:bg-muted"
+              >
+                Access Management
+              </Link>
+            )}
           </>
         }
       />

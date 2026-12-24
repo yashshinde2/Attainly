@@ -119,7 +119,7 @@ export default async function AdminPortalPage({
       ? getVerificationAnalytics(resolvedScope)
       : Promise.resolve(null),
     activeTab === 'overview' && isDelegatedAccessEnabled() && canManageDelegations(principal)
-      ? getAccessGrantOverviewCounts(principal).then((c) => c.expiringSoon7d)
+      ? getAccessGrantOverviewCounts(principal).then((c) => c.expiringSoon7d).catch(() => 0)
       : Promise.resolve(0),
   ])
 
@@ -139,6 +139,7 @@ export default async function AdminPortalPage({
           facultyResearchAnalytics={facultyResearchAnalytics}
           verificationAnalytics={verificationAnalytics}
           expiringDelegationsCount={expiringDelegationsCount}
+          showAccessManagementShortcut={isDelegatedAccessEnabled() && canManageDelegations(principal)}
           departments={departments}
           academicYears={academicYears}
           selectedDepartmentId={departmentId}
