@@ -1,6 +1,7 @@
 import 'server-only'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
+import { escapeCsvCell } from '@/lib/csv'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 
@@ -91,10 +92,12 @@ export async function listAdminDataRequests(principal: AuthenticatedPrincipal) {
 
 export async function sendDataRequestReminder(principal: AuthenticatedPrincipal, requestId: string) {
   requirePermission(principal, 'report:view')
+  const allowedDepts = await resolveDepartmentScope(principal)
   const existing = await prisma.dataCollectionRequest.findUnique({
     where: { institutionId_id: { institutionId: principal.institutionId, id: requestId } },
   })
   if (!existing) throw new Error('Data collection request not found.')
+  assertDepartmentAccess(allowedDepts, existing.departmentId)
   return prisma.dataCollectionRequest.update({
     where: { institutionId_id: { institutionId: principal.institutionId, id: requestId } },
     data: {
@@ -177,6 +180,9 @@ export async function completeMyDataRequest(principal: AuthenticatedPrincipal, r
   if (existing.targetUserId !== userId) {
     throw new AuthorizationError('You may only complete requests assigned to your account.')
   }
+  if (existing.status === 'CANCELLED') {
+    throw new Error('This data collection request has been cancelled.')
+  }
 
   if (existing.requireEvidence && !data.linkedDocumentId && !data.linkedEntityId) {
     throw new Error('Documentary evidence or a linked profile record is mandatory for this request.')
@@ -190,6 +196,11 @@ export async function completeMyDataRequest(principal: AuthenticatedPrincipal, r
     if (!doc || doc.ownerUserId !== userId) {
       throw new AuthorizationError('Selected document does not belong to your account.')
     }
+  }
+
+  // Part H: Prevent unauthorized cross-user/cross-tenant portfolio record references.
+  if (data.linkedEntityId && data.linkedEntityType) {
+    await verifyOwnedRecordReference(institutionId, userId, data.linkedEntityType, data.linkedEntityId)
   }
 
   const nextStatus = existing.requireEvidence || data.linkedDocumentId || data.linkedEntityId ? 'SUBMITTED' : 'COMPLETED'
@@ -227,6 +238,8 @@ export async function reviewDataCollectionRequest(principal: AuthenticatedPrinci
     where: { institutionId_id: { institutionId, id: data.requestId } },
   })
   if (!existing) throw new Error('Data collection request not found.')
+  const allowedDepts = await resolveDepartmentScope(principal)
+  assertDepartmentAccess(allowedDepts, existing.departmentId)
 
   return prisma.dataCollectionRequest.update({
     where: { institutionId_id: { institutionId, id: data.requestId } },
@@ -236,4 +249,169 @@ export async function reviewDataCollectionRequest(principal: AuthenticatedPrinci
       ...(data.status === 'COMPLETED' ? { completedAt: new Date() } : { completedAt: null }),
     },
   })
+}
+
+async function verifyOwnedRecordReference(
+  institutionId: string,
+  userId: string,
+  entityType: string,
+  entityId: string,
+): Promise<void> {
+  const denied = () => new AuthorizationError('Selected portfolio record does not belong to your account.')
+  if (entityType === 'ACHIEVEMENT') {
+    const row = await prisma.achievement.findUnique({
+      where: { institutionId_id: { institutionId, id: entityId } },
+      select: { studentProfile: { select: { userId: true } } },
+    })
+    if (!row || row.studentProfile.userId !== userId) throw denied()
+  } else if (entityType === 'CERTIFICATION') {
+    const row = await prisma.studentCertification.findUnique({
+      where: { institutionId_id: { institutionId, id: entityId } },
+      select: { studentProfile: { select: { userId: true } } },
+    })
+    if (!row || row.studentProfile.userId !== userId) throw denied()
+  } else if (entityType === 'INTERNSHIP') {
+    const row = await prisma.studentInternship.findUnique({
+      where: { institutionId_id: { institutionId, id: entityId } },
+      select: { studentProfile: { select: { userId: true } } },
+    })
+    if (!row || row.studentProfile.userId !== userId) throw denied()
+  } else if (entityType === 'FACULTY_FDP') {
+    const row = await prisma.facultyDevelopmentProgram.findUnique({
+      where: { institutionId_id: { institutionId, id: entityId } },
+      select: { facultyProfile: { select: { userId: true } } },
+    })
+    if (!row || row.facultyProfile.userId !== userId) throw denied()
+  } else if (entityType === 'FACULTY_CERTIFICATION') {
+    const row = await prisma.facultyCertification.findUnique({
+      where: { institutionId_id: { institutionId, id: entityId } },
+      select: { facultyProfile: { select: { userId: true } } },
+    })
+    if (!row || row.facultyProfile.userId !== userId) throw denied()
+  } else if (entityType === 'FACULTY_RESEARCH_PAPER') {
+    const row = await prisma.facultyResearchPaper.findUnique({
+      where: { institutionId_id: { institutionId, id: entityId } },
+      select: { facultyProfile: { select: { userId: true } } },
+    })
+    if (!row || row.facultyProfile.userId !== userId) throw denied()
+  } else {
+    throw denied()
+  }
+}
+
+export interface DataRequestTrackingSummary {
+  totalEligible: number
+  pendingCount: number
+  submittedCount: number
+  completedCount: number
+  returnedCount: number
+  overdueCount: number
+  completionPercentage: number
+  byDepartment: Array<{
+    departmentId: string | null
+    total: number
+    completed: number
+    overdue: number
+  }>
+}
+
+/**
+ * Part F: Authoritative admin tracking summary respecting coordinator department scope.
+ */
+export async function getAdminDataRequestTrackingSummary(
+  principal: AuthenticatedPrincipal,
+  now: Date = new Date(),
+): Promise<DataRequestTrackingSummary> {
+  requirePermission(principal, 'report:view')
+  const allowedDepts = await resolveDepartmentScope(principal)
+  const rows = await prisma.dataCollectionRequest.findMany({
+    where: {
+      institutionId: principal.institutionId,
+      status: { not: 'CANCELLED' },
+      ...(allowedDepts ? { departmentId: { in: allowedDepts } } : {}),
+    },
+    select: { departmentId: true, status: true, dueDate: true },
+  })
+
+  let pendingCount = 0
+  let submittedCount = 0
+  let completedCount = 0
+  let returnedCount = 0
+  let overdueCount = 0
+  const deptMap = new Map<string, { departmentId: string | null; total: number; completed: number; overdue: number }>()
+
+  for (const r of rows) {
+    const isOverdue = Boolean(r.dueDate && r.dueDate < now && r.status !== 'COMPLETED')
+    if (r.status === 'PENDING') pendingCount += 1
+    else if (r.status === 'SUBMITTED') submittedCount += 1
+    else if (r.status === 'COMPLETED') completedCount += 1
+    else if (r.status === 'CORRECTION_REQUIRED') returnedCount += 1
+    if (isOverdue) overdueCount += 1
+
+    const key = r.departmentId ?? '__UNASSIGNED__'
+    const bucket = deptMap.get(key) ?? { departmentId: r.departmentId, total: 0, completed: 0, overdue: 0 }
+    bucket.total += 1
+    if (r.status === 'COMPLETED') bucket.completed += 1
+    if (isOverdue) bucket.overdue += 1
+    deptMap.set(key, bucket)
+  }
+
+  const totalEligible = rows.length
+  const completionPercentage =
+    totalEligible > 0 ? Number(((completedCount / totalEligible) * 100).toFixed(1)) : 0
+
+  return {
+    totalEligible,
+    pendingCount,
+    submittedCount,
+    completedCount,
+    returnedCount,
+    overdueCount,
+    completionPercentage,
+    byDepartment: [...deptMap.values()],
+  }
+}
+
+/**
+ * Part G: Formula-safe CSV export for consolidated data collection requests.
+ */
+export async function exportAdminDataRequestsCsv(principal: AuthenticatedPrincipal): Promise<string> {
+  const rows = await listAdminDataRequests(principal)
+  const headers = [
+    'Request ID',
+    'Title',
+    'Recipient Name',
+    'Recipient Email',
+    'Role',
+    'Status',
+    'Overdue',
+    'Due Date',
+    'Evidence Required',
+    'Linked Record',
+    'Linked Document',
+    'Reminders Sent',
+    'Response Note',
+    'Review Feedback',
+  ]
+  const lines = rows.map((r) =>
+    [
+      r.id,
+      r.title,
+      r.targetUserName,
+      r.targetUserEmail,
+      r.targetUserRole,
+      r.status,
+      r.isOverdue ? 'YES' : 'NO',
+      r.dueDate ? r.dueDate.toISOString().slice(0, 10) : '',
+      r.requireEvidence ? 'YES' : 'NO',
+      r.linkedEntityType && r.linkedEntityId ? `${r.linkedEntityType}:${r.linkedEntityId}` : '',
+      r.linkedDocumentFilename ?? '',
+      r.reminderCount,
+      r.responseNote ?? '',
+      r.reviewFeedback ?? '',
+    ]
+      .map((cell) => escapeCsvCell(cell))
+      .join(','),
+  )
+  return [headers.map((h) => escapeCsvCell(h)).join(','), ...lines].join('\r\n')
 }
