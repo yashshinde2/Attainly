@@ -2,7 +2,7 @@ import 'server-only'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import type { AnalyticsMetricResult } from '@/lib/analytics/types'
-import type { ResolvedAnalyticsScope } from './scope'
+import { buildIntervalPredicate, type ResolvedAnalyticsScope } from './scope'
 
 export interface EventAnalyticsResult {
   totalEvents: AnalyticsMetricResult<number>
@@ -20,11 +20,19 @@ export interface EventAnalyticsResult {
     departmentCode: string
     eventCount: number
   }>
+  byParticipantDepartment: Array<{
+    departmentId: string | null
+    departmentCode: string
+    attendedCount: number
+    uniqueStudents: number
+  }>
 }
 
 export interface HackathonAnalyticsResult {
   externalAchievements: number
+  externalUniqueStudents: number
   internalParticipations: number
+  internalUniqueStudents: number
   combinedTotal: number
   uniqueStudents: number
   syncedDuplicatesExcluded: number
@@ -42,12 +50,12 @@ export async function getEventAnalytics(
   const eventDeptCond = departmentIds
     ? Prisma.sql`AND e."departmentId" = ANY(${departmentIds}::text[])`
     : Prisma.empty
-  const dateCond =
-    dateFrom && dateTo
-      ? Prisma.sql`AND e."startsAt" >= ${dateFrom} AND e."startsAt" <= ${dateTo}`
-      : Prisma.empty
+  const dateCond = buildIntervalPredicate(Prisma.sql`e."startsAt"`, scope)
+  const participantDeptCond = departmentIds
+    ? Prisma.sql`AND sp."departmentId" = ANY(${departmentIds}::text[])`
+    : Prisma.empty
 
-  const [[eventCounts], [partCounts], categoryRows, deptRows] = await Promise.all([
+  const [[eventCounts], [partCounts], categoryRows, deptRows, participantDeptRows] = await Promise.all([
     prisma.$queryRaw<
       Array<{
         total_events: number
@@ -81,7 +89,7 @@ export async function getEventAnalytics(
         COUNT(*) FILTER (WHERE ep."registrationStatus" = 'CANCELLED')::int AS cancelled_registrations,
         COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."confirmedAt" IS NOT NULL)::int AS confirmed_participations,
         COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS attended,
-        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND (ep.position IS NOT NULL AND TRIM(ep.position) <> '' AND LOWER(ep.position) !~ '^(participant|participated|attended)$'))::int AS winners,
+        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep.position ~* '(1st|2nd|3rd|first|second|third|winner|runner|gold|silver|bronze|rank|top|prize|award|best|champion|merit|finalist)')::int AS winners,
         COUNT(DISTINCT sp.id) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS unique_student_participants
       FROM "EventParticipation" ep
       JOIN "Event" e ON e.institution_id = ep.institution_id AND e.id = ep."eventId"
@@ -103,6 +111,27 @@ export async function getEventAnalytics(
       LEFT JOIN "Department" d ON d.institution_id = e.institution_id AND d.id = e."departmentId"
       WHERE e.institution_id = ${institutionId} ${eventDeptCond} ${dateCond}
       GROUP BY e."departmentId", d.code
+      ORDER BY department_code ASC
+    `,
+    prisma.$queryRaw<
+      Array<{
+        department_id: string | null
+        department_code: string
+        attended_count: number
+        unique_students: number
+      }>
+    >`
+      SELECT
+        sp."departmentId" AS department_id,
+        COALESCE(d.code, 'UNASSIGNED') AS department_code,
+        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS attended_count,
+        COUNT(DISTINCT sp.id) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS unique_students
+      FROM "EventParticipation" ep
+      JOIN "Event" e ON e.institution_id = ep.institution_id AND e.id = ep."eventId"
+      JOIN "StudentProfile" sp ON sp.institution_id = ep.institution_id AND sp."userId" = ep."userId"
+      LEFT JOIN "Department" d ON d.institution_id = sp.institution_id AND d.id = sp."departmentId"
+      WHERE ep.institution_id = ${institutionId} ${participantDeptCond} ${dateCond}
+      GROUP BY sp."departmentId", d.code
       ORDER BY department_code ASC
     `,
   ])
@@ -170,6 +199,12 @@ export async function getEventAnalytics(
       departmentCode: r.department_code,
       eventCount: r.event_count,
     })),
+    byParticipantDepartment: participantDeptRows.map((r) => ({
+      departmentId: r.department_id,
+      departmentCode: r.department_code,
+      attendedCount: r.attended_count,
+      uniqueStudents: r.unique_students,
+    })),
   }
 }
 
@@ -186,19 +221,15 @@ export async function getHackathonAnalytics(
   const studentDeptCond = departmentIds
     ? Prisma.sql`AND sp."departmentId" = ANY(${departmentIds}::text[])`
     : Prisma.empty
-  const achDateCond =
-    dateFrom && dateTo
-      ? Prisma.sql`AND a."awardedAt" >= ${dateFrom} AND a."awardedAt" <= ${dateTo}`
-      : Prisma.empty
-  const evtDateCond =
-    dateFrom && dateTo
-      ? Prisma.sql`AND e."startsAt" >= ${dateFrom} AND e."startsAt" <= ${dateTo}`
-      : Prisma.empty
+  const achDateCond = buildIntervalPredicate(Prisma.sql`a."awardedAt"`, scope)
+  const evtDateCond = buildIntervalPredicate(Prisma.sql`e."startsAt"`, scope)
 
   const [row] = await prisma.$queryRaw<
     Array<{
       external_count: number
+      external_unique_students: number
       internal_count: number
+      internal_unique_students: number
       unique_students: number
       synced_duplicates_excluded: number
     }>
@@ -240,14 +271,18 @@ export async function getHackathonAnalytics(
     )
     SELECT
       (SELECT COUNT(*)::int FROM external_deduped) AS external_count,
+      (SELECT COUNT(DISTINCT student_profile_id)::int FROM external_deduped) AS external_unique_students,
       (SELECT COUNT(*)::int FROM internal_parts) AS internal_count,
+      (SELECT COUNT(DISTINCT student_profile_id)::int FROM internal_parts) AS internal_unique_students,
       (SELECT COUNT(*)::int FROM combined_students) AS unique_students,
       (SELECT COUNT(*)::int FROM external_achs ea WHERE EXISTS (SELECT 1 FROM internal_parts ip WHERE ip."syncedAchievementId" = ea.id)) AS synced_duplicates_excluded
   `
 
   return {
     externalAchievements: row.external_count,
+    externalUniqueStudents: row.external_unique_students,
     internalParticipations: row.internal_count,
+    internalUniqueStudents: row.internal_unique_students,
     combinedTotal: row.external_count + row.internal_count,
     uniqueStudents: row.unique_students,
     syncedDuplicatesExcluded: row.synced_duplicates_excluded,

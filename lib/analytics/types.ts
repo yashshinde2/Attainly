@@ -60,9 +60,26 @@ export interface AnalyticsMetricDefinition {
   drillDownHref?: string
 }
 
+export interface AnalyticsDateInterval {
+  start: Date
+  end: Date
+}
+
+export interface AnalyticsEffectiveFilters {
+  departmentIds: string[] | null
+  academicYearIds: string[]
+  academicYearLabels: string[]
+  dateIntervals: Array<{ start: string; end: string }>
+  verificationMode: 'VERIFIED_ONLY' | 'ALL_STATUSES'
+}
+
 export interface AnalyticsScopeInput {
   departmentId?: string | null
+  departmentIds?: string[] | null
   academicYearId?: string | null
+  academicYearIds?: string[] | null
   academicYearLabel?: string | null
+  dateFrom?: string | Date | null
+  dateTo?: string | Date | null
   verificationMode?: 'VERIFIED_ONLY' | 'ALL_STATUSES'
 }

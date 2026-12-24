@@ -1393,10 +1393,21 @@ export async function getDelegatedDepartmentReport(
       institutionId: principal.institutionId,
       departmentIds: [grant.departmentId],
       academicYearId: grant.academicYearId,
+      academicYearIds: [grant.academicYearId],
       academicYearLabel: ay.label,
+      academicYearLabels: [ay.label],
       dateFrom: ay.startDate,
       dateTo: ay.endDate,
+      dateIntervals: [{ start: ay.startDate, end: ay.endDate }],
+      isEmptyWindow: false,
       verificationMode: 'VERIFIED_ONLY',
+      effectiveFilters: {
+        departmentIds: [grant.departmentId],
+        academicYearIds: [grant.academicYearId],
+        academicYearLabels: [ay.label],
+        dateIntervals: [{ start: ay.startDate.toISOString(), end: ay.endDate.toISOString() }],
+        verificationMode: 'VERIFIED_ONLY',
+      },
     },
     preset,
   )
@@ -1406,12 +1417,26 @@ export async function getDelegatedDepartmentReport(
     secondaryCount,
     secondaryLabel,
     externalCount,
+    externalDistinctStudents,
     internalCount,
+    internalDistinctStudents,
   } = agg
 
-  // A02: Small-group privacy protection is strictly based on DISTINCT contributing students (< 5),
-  // never raw record counts (prevents disclosure when 1 student has 10 records).
-  const primarySuppressed = rawTotal > 0 && distinctContributingStudents < SMALL_GROUP_THRESHOLD
+  // A02 & A06: Small-group privacy protection is strictly based on DISTINCT contributing students (< 5).
+  // For hackathons, evaluate external and internal breakdowns independently and suppress the
+  // combined total if EITHER individual breakdown is suppressed to prevent subtraction disclosure.
+  const externalSuppressed =
+    externalCount !== undefined &&
+    externalCount > 0 &&
+    (externalDistinctStudents ?? 0) < SMALL_GROUP_THRESHOLD
+  const internalSuppressed =
+    internalCount !== undefined &&
+    internalCount > 0 &&
+    (internalDistinctStudents ?? 0) < SMALL_GROUP_THRESHOLD
+  const primarySuppressed =
+    (rawTotal > 0 && distinctContributingStudents < SMALL_GROUP_THRESHOLD) ||
+    externalSuppressed ||
+    internalSuppressed
   const secondarySuppressed = secondaryCount > 0 && secondaryCount < SMALL_GROUP_THRESHOLD
   await prisma.accessGrantAuditLog.create({
     data: {
@@ -1439,8 +1464,8 @@ export async function getDelegatedDepartmentReport(
     totalRecords: primarySuppressed ? '<5' : rawTotal,
     secondaryMetricLabel: secondaryLabel,
     secondaryMetricValue: secondarySuppressed ? '<5' : secondaryCount,
-    ...(externalCount !== undefined ? { externalAchievements: primarySuppressed ? '<5' : externalCount } : {}),
-    ...(internalCount !== undefined ? { internalParticipations: primarySuppressed ? '<5' : internalCount } : {}),
+    ...(externalCount !== undefined ? { externalAchievements: externalSuppressed || primarySuppressed ? '<5' : externalCount } : {}),
+    ...(internalCount !== undefined ? { internalParticipations: internalSuppressed || primarySuppressed ? '<5' : internalCount } : {}),
   }
 }
 

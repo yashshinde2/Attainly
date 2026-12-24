@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import type { AnalyticsMetricResult } from '@/lib/analytics/types'
 import {
+  buildIntervalPredicate,
   computeNumericStats,
   parseSafeLpaAmount,
   type ResolvedAnalyticsScope,
@@ -56,14 +57,8 @@ export async function getPlacementAnalytics(
     verificationMode === 'VERIFIED_ONLY'
       ? Prisma.sql`AND t."verificationStatus" = 'VERIFIED'`
       : Prisma.empty
-  const offerDateCond =
-    dateFrom && dateTo
-      ? Prisma.sql`AND t."offeredAt" >= ${dateFrom} AND t."offeredAt" <= ${dateTo}`
-      : Prisma.empty
-  const outcomeDateCond =
-    dateFrom && dateTo
-      ? Prisma.sql`AND t."recordedAt" >= ${dateFrom} AND t."recordedAt" <= ${dateTo}`
-      : Prisma.empty
+  const offerDateCond = buildIntervalPredicate(Prisma.sql`t."offeredAt"`, scope)
+  const outcomeDateCond = buildIntervalPredicate(Prisma.sql`t."recordedAt"`, scope)
 
   const [[summary], deptRows, missingDateRow, ctcRows, [outcomeRow]] = await Promise.all([
     prisma.$queryRaw<

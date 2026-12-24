@@ -73,10 +73,21 @@ test('PG17 analytics engine: empty/isolated tenant, placement, internship, event
     institutionId: '__sprint32_empty_inst__',
     departmentIds: null,
     academicYearId: null,
+    academicYearIds: [],
     academicYearLabel: null,
+    academicYearLabels: [],
     dateFrom: null,
     dateTo: null,
+    dateIntervals: [],
+    isEmptyWindow: false,
     verificationMode: 'VERIFIED_ONLY' as const,
+    effectiveFilters: {
+      departmentIds: null,
+      academicYearIds: [],
+      academicYearLabels: [],
+      dateIntervals: [],
+      verificationMode: 'VERIFIED_ONLY' as const,
+    },
   }
 
   const [emptyPlacements, emptyInternships, emptyEvents, emptyHack, emptyFac] = await Promise.all([
@@ -111,10 +122,21 @@ test('PG17 analytics engine: empty/isolated tenant, placement, internship, event
     institutionId: inst.id,
     departmentIds: null,
     academicYearId: null,
+    academicYearIds: [],
     academicYearLabel: null,
+    academicYearLabels: [],
     dateFrom: null,
     dateTo: null,
+    dateIntervals: [],
+    isEmptyWindow: false,
     verificationMode: 'VERIFIED_ONLY' as const,
+    effectiveFilters: {
+      departmentIds: null,
+      academicYearIds: [],
+      academicYearLabels: [],
+      dateIntervals: [],
+      verificationMode: 'VERIFIED_ONLY' as const,
+    },
   }
 
   const [placements, internships, events, hack, fac] = await Promise.all([

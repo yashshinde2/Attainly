@@ -2,7 +2,7 @@ import 'server-only'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import type { AnalyticsMetricResult } from '@/lib/analytics/types'
-import { computeNumericStats, type ResolvedAnalyticsScope } from './scope'
+import { buildIntervalPredicate, computeNumericStats, type ResolvedAnalyticsScope } from './scope'
 
 export interface InternshipAnalyticsResult {
   totalInternships: AnalyticsMetricResult<number>
@@ -41,10 +41,7 @@ export async function getInternshipAnalytics(
     verificationMode === 'VERIFIED_ONLY'
       ? Prisma.sql`AND t."verificationStatus" = 'VERIFIED'`
       : Prisma.empty
-  const dateCond =
-    dateFrom && dateTo
-      ? Prisma.sql`AND t."startDate" >= ${dateFrom} AND t."startDate" <= ${dateTo}`
-      : Prisma.empty
+  const dateCond = buildIntervalPredicate(Prisma.sql`t."startDate"`, scope)
 
   const [[summary], deptRows, durationRows] = await Promise.all([
     prisma.$queryRaw<

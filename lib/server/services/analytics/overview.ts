@@ -96,7 +96,9 @@ export async function getDelegatedPresetAggregate(
   secondaryCount: number
   secondaryLabel: string
   externalCount?: number
+  externalDistinctStudents?: number
   internalCount?: number
+  internalDistinctStudents?: number
 }> {
   if (preset === 'PLACEMENTS') {
     const res = await getPlacementAnalytics(scope)
@@ -124,7 +126,9 @@ export async function getDelegatedPresetAggregate(
       secondaryCount: res.uniqueStudents,
       secondaryLabel: 'Distinct Students',
       externalCount: res.externalAchievements,
+      externalDistinctStudents: res.externalUniqueStudents,
       internalCount: res.internalParticipations,
+      internalDistinctStudents: res.internalUniqueStudents,
     }
   }
   // SPORTS_CULTURAL
