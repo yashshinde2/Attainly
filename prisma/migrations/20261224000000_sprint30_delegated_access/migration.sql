@@ -101,3 +101,32 @@ ALTER TABLE "AccessGrantAuditLog"
 ALTER TABLE "AccessGrantAuditLog"
     ADD CONSTRAINT "AccessGrantAuditLog_institution_id_grantId_fkey"
     FOREIGN KEY ("institution_id", "grantId") REFERENCES "AccessGrant"("institution_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- Row-Level Security & External Role Revocation (matches Phase 13A.5-P0.1 / P0.3)
+ALTER TABLE "AccessGrant" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "AccessGrantCapability" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "AccessGrantAuditLog" ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE "AccessGrant" FROM PUBLIC;
+REVOKE ALL ON TABLE "AccessGrantCapability" FROM PUBLIC;
+REVOKE ALL ON TABLE "AccessGrantAuditLog" FROM PUBLIC;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        REVOKE ALL ON TABLE "AccessGrant" FROM anon;
+        REVOKE ALL ON TABLE "AccessGrantCapability" FROM anon;
+        REVOKE ALL ON TABLE "AccessGrantAuditLog" FROM anon;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        REVOKE ALL ON TABLE "AccessGrant" FROM authenticated;
+        REVOKE ALL ON TABLE "AccessGrantCapability" FROM authenticated;
+        REVOKE ALL ON TABLE "AccessGrantAuditLog" FROM authenticated;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'attainly_runtime') THEN
+        GRANT SELECT, INSERT, UPDATE ON TABLE "AccessGrant" TO attainly_runtime;
+        GRANT SELECT, INSERT, UPDATE ON TABLE "AccessGrantCapability" TO attainly_runtime;
+        GRANT SELECT, INSERT ON TABLE "AccessGrantAuditLog" TO attainly_runtime;
+    END IF;
+END
+$$;

@@ -12,6 +12,7 @@ const P03_APPEND_ONLY = [
   'FacultyLifecycleEvent',
   'ReportSnapshot',
   'Batch',
+  'AccessGrantAuditLog',
 ]
 const P03_SELECT_UPDATE = ['Institution']
 const P03_NO_DELETE = [
@@ -32,6 +33,8 @@ const P03_NO_DELETE = [
   'CustomFieldDefinition',
   'CustomFieldValue',
   'AuthSession',
+  'AccessGrant',
+  'AccessGrantCapability',
 ]
 const P03_FULL_DML = [
   'Course',
@@ -81,7 +84,7 @@ test('Phase 13A.5-P0.3: every Prisma model is assigned an explicit least-privile
   const uniqueTiers = new Set(tiers)
 
   assert.equal(tiers.length, uniqueTiers.size, 'Duplicate table found across P0.3 privilege tiers')
-  assert.equal(models.length, 60, 'Expected 60 Prisma application models')
+  assert.equal(models.length, 63, 'Expected 63 Prisma application models')
   for (const model of models) {
     assert.ok(uniqueTiers.has(model), `Prisma model "${model}" is missing from P0.3 least-privilege matrix`)
   }
