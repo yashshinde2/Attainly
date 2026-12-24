@@ -7,6 +7,7 @@ import {
   createEventAccessGrantAction,
   renewAccessGrantAction,
   revokeEventAccessGrantAction,
+  searchDelegationEventsAction,
   searchDelegationRecipientsAction,
   type DelegatedActionState,
 } from '@/app/actions/delegated-access'
@@ -75,6 +76,7 @@ const STATE_BADGE: Record<GrantRow['state'], string> = {
 export function AccessManagementWorkspace({
   featureEnabled,
   statusFilter = 'ALL',
+  searchQuery = '',
   initialTab = 'grants',
   page = 1,
   totalGrants = 0,
@@ -84,11 +86,14 @@ export function AccessManagementWorkspace({
   grants,
   auditLogs,
   events,
+  eventTotal = 0,
+  initialRecipient = null,
   departments,
   academicYears,
 }: {
   featureEnabled: boolean
   statusFilter?: 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'EXPIRING_SOON' | 'EXPIRED' | 'REVOKED'
+  searchQuery?: string
   initialTab?: 'grants' | 'grant-new' | 'audit'
   page?: number
   totalGrants?: number
@@ -98,6 +103,8 @@ export function AccessManagementWorkspace({
   grants: GrantRow[]
   auditLogs: AuditRow[]
   events: Array<{ id: string; title: string; status: string }>
+  eventTotal?: number
+  initialRecipient?: RecipientOption | null
   departments: Array<{ id: string; code: string; name: string }>
   academicYears: Array<{ id: string; label: string }>
 }) {
@@ -112,16 +119,54 @@ export function AccessManagementWorkspace({
   const [resourceType, setResourceType] = useState<'EVENT' | 'DEPARTMENT_REPORT'>('EVENT')
   const [recipientQuery, setRecipientQuery] = useState('')
   const [recipientResults, setRecipientResults] = useState<RecipientOption[]>([])
-  const [selectedRecipient, setSelectedRecipient] = useState<RecipientOption | null>(null)
+  const [selectedRecipient, setSelectedRecipient] = useState<RecipientOption | null>(initialRecipient)
+  const [eventQuery, setEventQuery] = useState('')
+  const [eventItems, setEventItems] = useState<Array<{ id: string; title: string; status: string }>>(events)
+  const [eventTotalCount, setEventTotalCount] = useState(eventTotal || events.length)
+  const [eventPageNum, setEventPageNum] = useState(1)
+  const [eventSearching, startEventSearch] = useTransition()
   const [selectedEventId, setSelectedEventId] = useState('')
   const [selectedDeptId, setSelectedDeptId] = useState(departments[0]?.id ?? '')
   const [selectedAyId, setSelectedAyId] = useState(academicYears[0]?.id ?? '')
   const [selectedPreset, setSelectedPreset] = useState<DelegatedDeptReportPreset>('PLACEMENTS')
   const [responsibilityName, setResponsibilityName] = useState('')
+
+  const buildHref = (overrides: {
+    status?: string
+    q?: string
+    tab?: 'grants' | 'grant-new' | 'audit'
+    page?: number
+    auditPage?: number
+  }) => {
+    const sp = new URLSearchParams()
+    const nextStatus = overrides.status ?? statusFilter
+    const nextQ = overrides.q !== undefined ? overrides.q : searchQuery
+    const nextTab = overrides.tab ?? tab
+    const nextPage = overrides.page ?? (nextTab === 'grants' ? page : 1)
+    const nextAuditPage = overrides.auditPage ?? auditPage
+    if (nextStatus && nextStatus !== 'ALL') sp.set('status', nextStatus)
+    if (nextQ.trim()) sp.set('q', nextQ.trim())
+    if (nextTab && nextTab !== 'grants') sp.set('tab', nextTab)
+    if (nextPage > 1) sp.set('page', String(nextPage))
+    if (nextAuditPage > 1) sp.set('auditPage', String(nextAuditPage))
+    const qs = sp.toString()
+    return qs ? `/admin/access-management?${qs}` : '/admin/access-management'
+  }
+
+  const runEventSearch = (targetPage = 1) => {
+    startEventSearch(async () => {
+      const res = await searchDelegationEventsAction({ q: eventQuery, page: targetPage })
+      if (res.status === 'success') {
+        setEventItems(res.items)
+        setEventTotalCount(res.total)
+        setEventPageNum(res.page)
+      }
+    })
+  }
   const [selectedCaps, setSelectedCaps] = useState<DelegatedCapabilityKey[]>(['EVENT_SUMMARY_VIEW'])
   const [searching, startSearch] = useTransition()
 
-  const eventOptions = events.map((e) => ({
+  const eventOptions = eventItems.map((e) => ({
     id: e.id,
     code: e.id,
     label: e.title,
@@ -266,7 +311,7 @@ export function AccessManagementWorkspace({
         ].map((c) => (
           <Link
             key={c.label}
-            href={`/admin/access-management?status=${c.status}`}
+            href={buildHref({ status: c.status, tab: 'grants', page: 1 })}
             className="rounded-xl border border-border bg-card px-3.5 py-2.5 transition hover:bg-muted/40"
           >
             <div className="text-[11px] font-medium text-muted-foreground">{c.label}</div>
@@ -300,7 +345,7 @@ export function AccessManagementWorkspace({
             {(['ALL', 'ACTIVE', 'SCHEDULED', 'EXPIRING_SOON', 'EXPIRED', 'REVOKED'] as const).map((s) => (
               <Link
                 key={s}
-                href={s === 'ALL' ? '/admin/access-management' : `/admin/access-management?status=${s}`}
+                href={buildHref({ status: s, tab: 'grants', page: 1 })}
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                   statusFilter === s ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-muted'
                 }`}
@@ -387,12 +432,12 @@ export function AccessManagementWorkspace({
               <span>Page {page} of {Math.max(1, Math.ceil(totalGrants / 25))} ({totalGrants} total)</span>
               <div className="flex gap-1.5">
                 {page > 1 && (
-                  <Link href={`/admin/access-management?status=${statusFilter}&page=${page - 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                  <Link href={buildHref({ tab: 'grants', page: page - 1 })} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
                     Previous
                   </Link>
                 )}
                 {page < Math.ceil(totalGrants / 25) && (
-                  <Link href={`/admin/access-management?status=${statusFilter}&page=${page + 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                  <Link href={buildHref({ tab: 'grants', page: page + 1 })} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
                     Next
                   </Link>
                 )}
@@ -496,8 +541,31 @@ export function AccessManagementWorkspace({
           {/* Step 2: Target Resource */}
           <div className="grid gap-4 sm:grid-cols-2">
             {resourceType === 'EVENT' ? (
-              <div>
-                <label htmlFor="grant-event" className="mb-1 block text-xs font-medium text-foreground">2. Target Event *</label>
+              <div className="space-y-2 sm:col-span-2">
+                <label htmlFor="grant-event" className="block text-xs font-medium text-foreground">2. Target Event *</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={eventQuery}
+                    onChange={(e) => setEventQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        runEventSearch(1)
+                      }
+                    }}
+                    placeholder="Search events by title or category (includes older events)…"
+                    className="min-h-[38px] flex-1 rounded-xl border border-input bg-background px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={eventSearching}
+                    onClick={() => runEventSearch(1)}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
+                  >
+                    <Search size={13} /> {eventSearching ? 'Searching…' : 'Search'}
+                  </button>
+                </div>
                 <SmartSelect
                   id="grant-event"
                   name="eventId"
@@ -506,9 +574,26 @@ export function AccessManagementWorkspace({
                   onChange={(v) => setSelectedEventId(v)}
                   options={eventOptions}
                   placeholder="Select exact event…"
-                  searchPlaceholder="Search events…"
+                  searchPlaceholder="Filter loaded page…"
                   required
                 />
+                {eventTotalCount > 25 && (
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>Showing page {eventPageNum} of {Math.max(1, Math.ceil(eventTotalCount / 25))} ({eventTotalCount} events)</span>
+                    <div className="flex gap-1.5">
+                      {eventPageNum > 1 && (
+                        <button type="button" onClick={() => runEventSearch(eventPageNum - 1)} className="rounded border border-border px-2 py-0.5 hover:bg-muted">
+                          Prev
+                        </button>
+                      )}
+                      {eventPageNum < Math.ceil(eventTotalCount / 25) && (
+                        <button type="button" onClick={() => runEventSearch(eventPageNum + 1)} className="rounded border border-border px-2 py-0.5 hover:bg-muted">
+                          Next
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -706,12 +791,12 @@ export function AccessManagementWorkspace({
               <span>Page {auditPage} of {Math.max(1, Math.ceil(totalAuditLogs / 25))} ({totalAuditLogs} entries)</span>
               <div className="flex gap-1.5">
                 {auditPage > 1 && (
-                  <Link href={`/admin/access-management?tab=audit&auditPage=${auditPage - 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                  <Link href={buildHref({ tab: 'audit', auditPage: auditPage - 1 })} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
                     Previous
                   </Link>
                 )}
                 {auditPage < Math.ceil(totalAuditLogs / 25) && (
-                  <Link href={`/admin/access-management?tab=audit&auditPage=${auditPage + 1}`} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
+                  <Link href={buildHref({ tab: 'audit', auditPage: auditPage + 1 })} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">
                     Next
                   </Link>
                 )}

@@ -6,9 +6,11 @@ import { prisma } from '@/lib/server/db'
 import {
   canManageDelegations,
   getAccessGrantOverviewCounts,
+  getEligibleDelegationRecipientById,
   isDelegatedAccessEnabled,
   listAccessGrantAuditLogs,
   listInstitutionAccessGrants,
+  searchEligibleDelegationEvents,
 } from '@/lib/server/services/delegated-access'
 
 const PAGE_SIZE = 25
@@ -16,7 +18,14 @@ const PAGE_SIZE = 25
 export default async function AdminAccessManagementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; q?: string; tab?: string; page?: string; auditPage?: string }>
+  searchParams: Promise<{
+    status?: string
+    q?: string
+    tab?: string
+    page?: string
+    auditPage?: string
+    recipientUserId?: string
+  }>
 }) {
   const principal = await getCurrentPrincipal()
   if (!canManageDelegations(principal)) {
@@ -30,6 +39,7 @@ export default async function AdminAccessManagementPage({
     params.status && (validStatuses as readonly string[]).includes(params.status)
       ? (params.status as (typeof validStatuses)[number])
       : 'ALL'
+  const searchQuery = params.q?.trim() ?? ''
   const initialTab =
     params.tab === 'grant-new' || params.tab === 'audit' ? params.tab : 'grants'
   const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1)
@@ -43,6 +53,7 @@ export default async function AdminAccessManagementPage({
           <AccessManagementWorkspace
             featureEnabled={false}
             statusFilter={statusFilter}
+            searchQuery={searchQuery}
             initialTab={initialTab}
             page={1}
             totalGrants={0}
@@ -52,6 +63,7 @@ export default async function AdminAccessManagementPage({
             grants={[]}
             auditLogs={[]}
             events={[]}
+            eventTotal={0}
             departments={[]}
             academicYears={[]}
           />
@@ -60,11 +72,11 @@ export default async function AdminAccessManagementPage({
     )
   }
 
-  const [counts, grantList, auditList, events, departments, academicYears] = await Promise.all([
+  const [counts, grantList, auditList, eventPage, departments, academicYears, initialRecipient] = await Promise.all([
     getAccessGrantOverviewCounts(principal),
     listInstitutionAccessGrants(principal, {
       status: statusFilter,
-      q: params.q,
+      q: searchQuery || undefined,
       offset: (page - 1) * PAGE_SIZE,
       limit: PAGE_SIZE,
     }),
@@ -72,12 +84,7 @@ export default async function AdminAccessManagementPage({
       offset: (auditPage - 1) * PAGE_SIZE,
       limit: PAGE_SIZE,
     }),
-    prisma.event.findMany({
-      where: { institutionId: principal.institutionId },
-      select: { id: true, title: true, status: true },
-      orderBy: [{ startsAt: 'desc' }],
-      take: 250,
-    }),
+    searchEligibleDelegationEvents(principal, { page: 1, pageSize: PAGE_SIZE }),
     prisma.department.findMany({
       where: { institutionId: principal.institutionId },
       select: { id: true, code: true, name: true },
@@ -88,6 +95,9 @@ export default async function AdminAccessManagementPage({
       select: { id: true, label: true },
       orderBy: { startDate: 'desc' },
     }),
+    params.recipientUserId
+      ? getEligibleDelegationRecipientById(principal, params.recipientUserId)
+      : Promise.resolve(null),
   ])
 
   return (
@@ -97,6 +107,7 @@ export default async function AdminAccessManagementPage({
         <AccessManagementWorkspace
           featureEnabled
           statusFilter={statusFilter}
+          searchQuery={searchQuery}
           initialTab={initialTab}
           page={page}
           totalGrants={grantList.total}
@@ -105,7 +116,9 @@ export default async function AdminAccessManagementPage({
           counts={counts}
           grants={grantList.items}
           auditLogs={auditList.items}
-          events={events}
+          events={eventPage.items}
+          eventTotal={eventPage.total}
+          initialRecipient={initialRecipient}
           departments={departments}
           academicYears={academicYears}
         />

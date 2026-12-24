@@ -10,6 +10,7 @@ import {
   markDelegatedEventAttendance,
   renewAccessGrant,
   revokeEventAccessGrant,
+  searchEligibleDelegationEvents,
   searchEligibleDelegationRecipients,
 } from '@/lib/server/services/delegated-access'
 
@@ -119,6 +120,27 @@ export async function searchDelegationRecipientsAction(query: string) {
     return { status: 'success' as const, items }
   } catch (err) {
     return { status: 'error' as const, items: [], message: sanitizeExplicitClientError(err, 'Unable to search recipients.') }
+  }
+}
+
+export async function searchDelegationEventsAction(input: { q?: string; page?: number }) {
+  try {
+    const principal = await getCurrentPrincipal()
+    const result = await searchEligibleDelegationEvents(principal, {
+      q: input.q,
+      page: input.page,
+      pageSize: 25,
+    })
+    return { status: 'success' as const, ...result }
+  } catch (err) {
+    return {
+      status: 'error' as const,
+      items: [] as Array<{ id: string; title: string; status: string }>,
+      total: 0,
+      page: 1,
+      pageSize: 25,
+      message: sanitizeExplicitClientError(err, 'Unable to search events.'),
+    }
   }
 }
 

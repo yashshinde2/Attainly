@@ -184,3 +184,28 @@ export function filterNavGroupsByPermissions(
     }))
     .filter((group) => group.items.length > 0)
 }
+
+export interface CreateTargetConfig {
+  label: string
+  href: string
+  /** Optional canonical nav route checked against permittedHrefs when href contains query parameters. */
+  permissionHref?: string
+  hint: string
+}
+
+/**
+ * Filters Quick Actions / Create targets against exact authorized navigation paths.
+ * Separates the authorized route from the validated destination URL (e.g. `?tab=grant-new`).
+ */
+export function filterCreateTargetsByPermittedHrefs<T extends CreateTargetConfig>(
+  targets: readonly T[],
+  permittedHrefs: ReadonlySet<string>,
+): T[] {
+  return targets.filter((t) => {
+    const baseHref = (t.permissionHref ?? t.href).split('?')[0]?.split('#')[0] ?? ''
+    if (!baseHref || !t.href.startsWith('/')) return false
+    // Prevent arbitrary redirect schemes or protocol-relative paths.
+    if (t.href.startsWith('//')) return false
+    return permittedHrefs.has(t.permissionHref ?? baseHref)
+  })
+}

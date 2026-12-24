@@ -27,7 +27,14 @@ import { performCentralizedLogout } from '@/lib/client-logout'
 import { InstallPrompt } from '@/components/install-prompt'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { AttainlyLogo } from '@/components/shared/attainly-logo'
-import { PORTAL_META, type NavGroupConfig, type NavItemConfig, type PortalType } from '@/lib/portal-navigation'
+import {
+  PORTAL_META,
+  filterCreateTargetsByPermittedHrefs,
+  type CreateTargetConfig,
+  type NavGroupConfig,
+  type NavItemConfig,
+  type PortalType,
+} from '@/lib/portal-navigation'
 import styles from './portal.module.css'
 
 interface PortalTopItem {
@@ -38,7 +45,7 @@ interface PortalTopItem {
   menuItems?: Array<{ label: string; href: string }>
 }
 
-const CREATE_TARGETS: Record<PortalType, Array<{ label: string; href: string; hint: string }>> = {
+const CREATE_TARGETS: Record<PortalType, CreateTargetConfig[]> = {
   student: [
     { label: 'Achievement', href: '/student/achievements', hint: 'Hackathons, awards & competitions' },
     { label: 'Certification or skill', href: '/student/certifications', hint: 'Credentials & expiry tracking' },
@@ -61,7 +68,7 @@ const CREATE_TARGETS: Record<PortalType, Array<{ label: string; href: string; hi
     { label: 'Create or manage events', href: '/admin/events', hint: 'Campus events & attendance sync' },
     { label: 'Bulk Import', href: '/admin/imports', hint: 'Stage & confirm CSV/XLSX records' },
     { label: 'Users & Access', href: '/admin/people', hint: 'Provision student & faculty accounts' },
-    { label: 'Grant Access', href: '/admin/access-management?tab=grant-new', hint: 'Assign time-bound event or report access' },
+    { label: 'Grant Access', href: '/admin/access-management?tab=grant-new', permissionHref: '/admin/access-management', hint: 'Assign time-bound event or report access' },
     { label: 'Report Studio', href: '/admin/reports', hint: '20 accreditation & institutional reports' },
   ],
 }
@@ -119,7 +126,7 @@ export function PortalShell({
 
   const allItems: NavItemConfig[] = navGroups.flatMap((g) => g.items)
   const permittedHrefs = new Set(allItems.map((i) => i.href))
-  const createItems = CREATE_TARGETS[portal].filter((t) => permittedHrefs.has(t.href))
+  const createItems = filterCreateTargetsByPermittedHrefs(CREATE_TARGETS[portal], permittedHrefs)
 
   useEffect(() => {
     setOpenMenu(null)

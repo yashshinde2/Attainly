@@ -31,10 +31,12 @@ export function AdminStudentDossierView({
   profile,
   participations,
   documents,
+  canGrantAccess = false,
 }: {
   profile: FullStudentProfile
   participations: EventParticipationWithEvent[]
   documents: DocRecord[]
+  canGrantAccess?: boolean
 }) {
   const [downloading, setDownloading] = useState(false)
   const [verifiedOnly, setVerifiedOnly] = useState(false)
@@ -94,6 +96,14 @@ export function AdminStudentDossierView({
             <input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} className="accent-indigo-600" />
             Verified claims only
           </label>
+          {canGrantAccess && profile.user.isActive && (
+            <Link
+              href={`/admin/access-management?tab=grant-new&recipientUserId=${encodeURIComponent(profile.user.id)}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              Grant Access
+            </Link>
+          )}
           <button
             type="button"
             disabled={downloading}

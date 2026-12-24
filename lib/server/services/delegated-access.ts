@@ -21,6 +21,7 @@ import {
   type DelegationEffectiveState,
   type RecipientRoleCategory,
 } from '@/lib/delegation/capabilities'
+import { getDelegatedPresetAggregate } from '@/lib/server/services/analytics/overview'
 
 /**
  * Feature activation gate — defaults to DISABLED until schema migration is deployed
@@ -1387,104 +1388,26 @@ export async function getDelegatedDepartmentReport(
   if (!dept || !ay) throw new ClientError('Report scope is no longer available.', 404)
 
   const preset = grant.reportPreset as DelegatedDeptReportPreset
-  let rawTotal = 0
-  let distinctContributingStudents = 0
-  let secondaryCount = 0
-  let secondaryLabel = 'Distinct Students'
-  let externalCount: number | undefined
-  let internalCount: number | undefined
-
-  if (preset === 'PLACEMENTS') {
-    const offers = await prisma.studentPlacementOffer.findMany({
-      where: {
-        institutionId: principal.institutionId,
-        verificationStatus: 'VERIFIED',
-        studentProfile: { departmentId: grant.departmentId },
-        offeredAt: { gte: ay.startDate, lte: ay.endDate },
-      },
-      select: { studentProfileId: true, status: true },
-    })
-    rawTotal = offers.length
-    distinctContributingStudents = new Set(offers.map((o) => o.studentProfileId)).size
-    secondaryCount = new Set(offers.filter((o) => o.status === 'ACCEPTED').map((o) => o.studentProfileId)).size
-    secondaryLabel = 'Unique Placed Students (Accepted)'
-  } else if (preset === 'INTERNSHIPS') {
-    const rows = await prisma.studentInternship.findMany({
-      where: {
-        institutionId: principal.institutionId,
-        verificationStatus: 'VERIFIED',
-        studentProfile: { departmentId: grant.departmentId },
-        startDate: { gte: ay.startDate, lte: ay.endDate },
-      },
-      select: { studentProfileId: true },
-    })
-    rawTotal = rows.length
-    distinctContributingStudents = new Set(rows.map((r) => r.studentProfileId)).size
-    secondaryCount = distinctContributingStudents
-  } else if (preset === 'HACKATHONS') {
-    // A01: Include BOTH external verified hackathon achievements AND internal qualifying
-    // event participations, deduplicating internally synchronized achievements.
-    const [achRows, internalParts] = await Promise.all([
-      prisma.achievement.findMany({
-        where: {
-          institutionId: principal.institutionId,
-          verificationStatus: 'VERIFIED',
-          studentProfile: { departmentId: grant.departmentId },
-          awardedAt: { gte: ay.startDate, lte: ay.endDate },
-          OR: [
-            { categoryCode: 'HACKATHON' },
-            { subcategory: { contains: 'hackathon', mode: 'insensitive' } },
-          ],
-        },
-        select: { id: true, studentProfileId: true },
-      }),
-      prisma.eventParticipation.findMany({
-        where: {
-          institutionId: principal.institutionId,
-          registrationStatus: { not: 'CANCELLED' },
-          confirmedAt: { not: null },
-          attendanceStatus: { in: ['PRESENT', 'ATTENDED'] },
-          event: {
-            OR: [
-              { categoryCode: 'HACKATHON' },
-              { subcategory: { contains: 'hackathon', mode: 'insensitive' } },
-            ],
-            startsAt: { gte: ay.startDate, lte: ay.endDate },
-          },
-          user: { student: { departmentId: grant.departmentId } },
-        },
-        select: { syncedAchievementId: true, user: { select: { student: { select: { id: true } } } } },
-      }),
-    ])
-    const syncedAchIds = new Set(
-      internalParts.map((p) => p.syncedAchievementId).filter((id): id is string => Boolean(id)),
-    )
-    const externalOnly = achRows.filter((a) => !syncedAchIds.has(a.id))
-    const uniqueStudents = new Set<string>()
-    for (const a of externalOnly) uniqueStudents.add(a.studentProfileId)
-    for (const p of internalParts) {
-      if (p.user.student?.id) uniqueStudents.add(p.user.student.id)
-    }
-    externalCount = externalOnly.length
-    internalCount = internalParts.length
-    rawTotal = externalCount + internalCount
-    distinctContributingStudents = uniqueStudents.size
-    secondaryCount = distinctContributingStudents
-  } else if (preset === 'SPORTS_CULTURAL') {
-    const rows = await prisma.achievement.findMany({
-      where: {
-        institutionId: principal.institutionId,
-        verificationStatus: 'VERIFIED',
-        studentProfile: { departmentId: grant.departmentId },
-        awardedAt: { gte: ay.startDate, lte: ay.endDate },
-        category: { in: ['SPORTS', 'CULTURAL'] },
-      },
-      select: { studentProfileId: true },
-    })
-    rawTotal = rows.length
-    distinctContributingStudents = new Set(rows.map((r) => r.studentProfileId)).size
-    secondaryCount = distinctContributingStudents
-  }
+  const agg = await getDelegatedPresetAggregate(
+    {
+      institutionId: principal.institutionId,
+      departmentIds: [grant.departmentId],
+      academicYearId: grant.academicYearId,
+      academicYearLabel: ay.label,
+      dateFrom: ay.startDate,
+      dateTo: ay.endDate,
+      verificationMode: 'VERIFIED_ONLY',
+    },
+    preset,
+  )
+  const {
+    rawTotal,
+    distinctContributingStudents,
+    secondaryCount,
+    secondaryLabel,
+    externalCount,
+    internalCount,
+  } = agg
 
   // A02: Small-group privacy protection is strictly based on DISTINCT contributing students (< 5),
   // never raw record counts (prevents disclosure when 1 student has 10 records).
@@ -1574,4 +1497,232 @@ export async function getDelegatedDepartmentReportCsv(
     headers.map((h) => escapeCsvCell(h)).join(','),
     values.map((v) => escapeCsvCell(v)).join(','),
   ].join('\n')
+}
+
+const MAX_EVENT_SEARCH_PAGE_SIZE = 25
+
+/**
+ * Bounded server-side event search and pagination for the Grant Access wizard.
+ * Avoids loading the full institution event catalogue and allows locating older events.
+ */
+export async function searchEligibleDelegationEvents(
+  principal: AuthenticatedPrincipal,
+  input: { q?: string; page?: number; pageSize?: number } = {},
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can search delegation events.')
+  }
+  const pageSize = Math.min(MAX_EVENT_SEARCH_PAGE_SIZE, Math.max(1, Math.trunc(input.pageSize ?? 25)))
+  const page = Math.max(1, Math.trunc(input.page ?? 1))
+  const q = input.q?.trim() ?? ''
+
+  const where: Prisma.EventWhereInput = {
+    institutionId: principal.institutionId,
+    ...(q.length > 0
+      ? {
+          OR: [
+            { title: { contains: q, mode: 'insensitive' } },
+            { category: { contains: q, mode: 'insensitive' } },
+          ],
+        }
+      : {}),
+  }
+
+  const [total, rows] = await Promise.all([
+    prisma.event.count({ where }),
+    prisma.event.findMany({
+      where,
+      select: { id: true, title: true, status: true, startsAt: true },
+      orderBy: [{ startsAt: 'desc' }, { id: 'asc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+  ])
+
+  return {
+    items: rows.map((e) => ({ id: e.id, title: e.title, status: e.status })),
+    total,
+    page,
+    pageSize,
+  }
+}
+
+/**
+ * Revalidates a prefilled recipientUserId server-side for contextual Grant Access links.
+ */
+export async function getEligibleDelegationRecipientById(
+  principal: AuthenticatedPrincipal,
+  userId: string,
+) {
+  if (!canManageDelegations(principal)) {
+    throw new AuthorizationError('Only institution administrators can resolve delegation recipients.')
+  }
+  const id = userId.trim()
+  if (!id || id === principal.userId) return null
+
+  const u = await prisma.user.findFirst({
+    where: {
+      institutionId: principal.institutionId,
+      id,
+      isActive: true,
+      role: { key: { in: ['FACULTY', 'STUDENT'] } },
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      role: { select: { key: true } },
+      faculty: { select: { employeeId: true, department: { select: { code: true } } } },
+      student: { select: { enrollmentNumber: true, department: { select: { code: true } } } },
+    },
+  })
+  if (!u) return null
+  return {
+    id: u.id,
+    name: `${u.firstName} ${u.lastName}`.trim(),
+    roleKey: u.role.key as RecipientRoleCategory,
+    departmentCode: u.faculty?.department?.code ?? u.student?.department?.code ?? null,
+    identifier: u.faculty?.employeeId ?? u.student?.enrollmentNumber ?? null,
+  }
+}
+
+export interface DelegationNotificationItem {
+  id: string
+  category: 'delegation'
+  severity: 'action_required' | 'info' | 'success'
+  title: string
+  message: string
+  timestamp: string
+  href: string
+}
+
+/**
+ * Idempotently derives internal delegation notifications from AccessGrant state and audit logs.
+ * Covers: granted, activated, renewed, expiring soon (<=7d), revoked, and expired.
+ * Safe internal links only; no external messages dispatched.
+ */
+export async function listMyDelegationNotifications(
+  principal: AuthenticatedPrincipal,
+  now: Date = new Date(),
+): Promise<DelegationNotificationItem[]> {
+  if (!isDelegatedAccessEnabled()) return []
+  const soonMs = 7 * 24 * 60 * 60 * 1000
+  const soonCutoff = new Date(now.getTime() + soonMs)
+  const lookbackCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+
+  const grants = await prisma.accessGrant.findMany({
+    where: {
+      institutionId: principal.institutionId,
+      recipientUserId: principal.userId,
+      OR: [
+        { revokedAt: null, expiresAt: { gt: lookbackCutoff } },
+        { revokedAt: { gte: lookbackCutoff } },
+      ],
+    },
+    select: {
+      id: true,
+      responsibilityName: true,
+      resourceType: true,
+      validFrom: true,
+      expiresAt: true,
+      revokedAt: true,
+      revocationReason: true,
+      replacedByGrantId: true,
+      createdAt: true,
+      event: { select: { title: true } },
+    },
+    orderBy: [{ createdAt: 'desc' }],
+    take: 50,
+  })
+
+  const items: DelegationNotificationItem[] = []
+  const seen = new Set<string>()
+  const pushUnique = (item: DelegationNotificationItem) => {
+    if (seen.has(item.id)) return
+    seen.add(item.id)
+    items.push(item)
+  }
+
+  for (const g of grants) {
+    const scopeLabel = g.event?.title ?? g.responsibilityName
+    const href = '/responsibilities'
+
+    if (g.revokedAt) {
+      if (g.replacedByGrantId) {
+        pushUnique({
+          id: `deleg:${g.id}:renewed`,
+          category: 'delegation',
+          severity: 'info',
+          title: `Responsibility renewed: ${g.responsibilityName}`,
+          message: `Your delegated access for "${scopeLabel}" was replaced by a renewed grant.`,
+          timestamp: g.revokedAt.toISOString(),
+          href,
+        })
+      } else {
+        pushUnique({
+          id: `deleg:${g.id}:revoked`,
+          category: 'delegation',
+          severity: 'action_required',
+          title: `Delegated access revoked: ${g.responsibilityName}`,
+          message: g.revocationReason
+            ? `Access for "${scopeLabel}" was revoked (${g.revocationReason}).`
+            : `Access for "${scopeLabel}" has been revoked.`,
+          timestamp: g.revokedAt.toISOString(),
+          href,
+        })
+      }
+      continue
+    }
+
+    if (g.expiresAt <= now) {
+      pushUnique({
+        id: `deleg:${g.id}:expired`,
+        category: 'delegation',
+        severity: 'info',
+        title: `Delegated access expired: ${g.responsibilityName}`,
+        message: `Your time-bound access for "${scopeLabel}" has ended.`,
+        timestamp: g.expiresAt.toISOString(),
+        href,
+      })
+      continue
+    }
+
+    if (g.validFrom > now) {
+      pushUnique({
+        id: `deleg:${g.id}:granted`,
+        category: 'delegation',
+        severity: 'info',
+        title: `Responsibility scheduled: ${g.responsibilityName}`,
+        message: `Delegated access for "${scopeLabel}" is scheduled to activate soon.`,
+        timestamp: g.createdAt.toISOString(),
+        href,
+      })
+      continue
+    }
+
+    // Active grant
+    pushUnique({
+      id: `deleg:${g.id}:activated`,
+      category: 'delegation',
+      severity: 'success',
+      title: `Responsibility active: ${g.responsibilityName}`,
+      message: `You have active delegated access for "${scopeLabel}".`,
+      timestamp: g.validFrom.toISOString(),
+      href,
+    })
+
+    if (g.expiresAt <= soonCutoff) {
+      pushUnique({
+        id: `deleg:${g.id}:expiring_soon`,
+        category: 'delegation',
+        severity: 'action_required',
+        title: `Access expiring soon: ${g.responsibilityName}`,
+        message: `Your delegated access for "${scopeLabel}" expires within 7 days.`,
+        timestamp: now.toISOString(),
+        href,
+      })
+    }
+  }
+
+  return items.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0))
 }
