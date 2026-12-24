@@ -114,7 +114,8 @@ export async function writeNativeXlsx(
     headerRow.commit()
   }
   if (rowCount === 0 && result.columns.length > 0) {
-    sheet.addRow(['No records matched the selected filters and authorized scope.']).commit()
+    // Keep Report Data strictly header-only for 0-row machine-readable exports;
+    // record the empty-state message in Metadata & Audit.
   }
   sheet.commit()
 
@@ -140,6 +141,9 @@ export async function writeNativeXlsx(
     ['Generated At', result.generatedAt],
     ['Total Rows', String(result.totalRows ?? rowCount)],
     ['Exported Rows', String(rowCount)],
+    ...(rowCount === 0
+      ? [['Empty Result Note', 'No records matched the selected filters and authorized scope.'] as [string, string]]
+      : []),
     ...(typeof result.excludedMissingDateCount === 'number' && result.excludedMissingDateCount > 0
       ? [['Excluded (Missing Activity Date)', String(result.excludedMissingDateCount)] as [string, string]]
       : []),

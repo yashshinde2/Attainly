@@ -108,8 +108,7 @@ test('buildNativeXlsxBuffer writes formula-safe populated and empty workbooks pa
   const emptySheet = emptyWb.getWorksheet('Report Data')
   assert.ok(emptySheet)
   assert.equal(emptySheet.getRow(1).getCell(1).value, 'Student Name')
-  assert.equal(
-    emptySheet.getRow(2).getCell(1).value,
-    'No records matched the selected filters and authorized scope.',
-  )
+  assert.equal(emptySheet.rowCount, 1, 'Empty Report Data sheet must stay header-only (0 data rows)')
+  const emptyMeta = emptyWb.getWorksheet('Metadata & Audit')
+  assert.ok(emptyMeta)
 })
