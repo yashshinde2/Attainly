@@ -25,7 +25,9 @@ export interface PlacementAnalyticsResult {
   graduateOutcomes: {
     higherStudies: number
     entrepreneurship: number
-    competitiveExams: number
+    alumni: number
+    seeking: number
+    other: number
     placedOutcomeRecords: number
   }
   byDepartment: Array<{
@@ -131,14 +133,18 @@ export async function getPlacementAnalytics(
       Array<{
         higher_studies: number
         entrepreneurship: number
-        competitive_exams: number
+        alumni: number
+        seeking: number
+        other_outcome: number
         placed_outcome_records: number
       }>
     >`
       SELECT
         COUNT(*) FILTER (WHERE t."outcomeType" = 'HIGHER_STUDIES')::int AS higher_studies,
         COUNT(*) FILTER (WHERE t."outcomeType" = 'ENTREPRENEURSHIP')::int AS entrepreneurship,
-        COUNT(*) FILTER (WHERE t."outcomeType" = 'COMPETITIVE_EXAMS')::int AS competitive_exams,
+        COUNT(*) FILTER (WHERE t."outcomeType" = 'ALUMNI')::int AS alumni,
+        COUNT(*) FILTER (WHERE t."outcomeType" = 'SEEKING')::int AS seeking,
+        COUNT(*) FILTER (WHERE t."outcomeType" = 'OTHER')::int AS other_outcome,
         COUNT(*) FILTER (WHERE t."outcomeType" = 'PLACED')::int AS placed_outcome_records
       FROM "StudentGraduateOutcome" t
       JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId"
@@ -254,7 +260,9 @@ export async function getPlacementAnalytics(
     graduateOutcomes: {
       higherStudies: outcomeRow?.higher_studies ?? 0,
       entrepreneurship: outcomeRow?.entrepreneurship ?? 0,
-      competitiveExams: outcomeRow?.competitive_exams ?? 0,
+      alumni: outcomeRow?.alumni ?? 0,
+      seeking: outcomeRow?.seeking ?? 0,
+      other: outcomeRow?.other_outcome ?? 0,
       placedOutcomeRecords: outcomeRow?.placed_outcome_records ?? 0,
     },
     byDepartment: deptRows.map((r) => ({

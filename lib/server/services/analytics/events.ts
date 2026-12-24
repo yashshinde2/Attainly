@@ -81,7 +81,7 @@ export async function getEventAnalytics(
         COUNT(*) FILTER (WHERE ep."registrationStatus" = 'CANCELLED')::int AS cancelled_registrations,
         COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."confirmedAt" IS NOT NULL)::int AS confirmed_participations,
         COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS attended,
-        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND (ep.result IS NOT NULL AND TRIM(ep.result) <> '' AND LOWER(ep.result) !~ '^(participant|participated|attended)$'))::int AS winners,
+        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND (ep.position IS NOT NULL AND TRIM(ep.position) <> '' AND LOWER(ep.position) !~ '^(participant|participated|attended)$'))::int AS winners,
         COUNT(DISTINCT sp.id) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS unique_student_participants
       FROM "EventParticipation" ep
       JOIN "Event" e ON e.institution_id = ep.institution_id AND e.id = ep."eventId"
@@ -89,7 +89,7 @@ export async function getEventAnalytics(
       WHERE ep.institution_id = ${institutionId} ${eventDeptCond} ${dateCond}
     `,
     prisma.$queryRaw<Array<{ category: string; event_count: number }>>`
-      SELECT COALESCE(e."categoryCode", e.category, 'OTHER') AS category, COUNT(e.id)::int AS event_count
+      SELECT COALESCE(e."categoryCode", e.type, 'OTHER') AS category, COUNT(e.id)::int AS event_count
       FROM "Event" e
       WHERE e.institution_id = ${institutionId} ${eventDeptCond} ${dateCond}
       GROUP BY 1

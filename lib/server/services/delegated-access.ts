@@ -1522,7 +1522,8 @@ export async function searchEligibleDelegationEvents(
       ? {
           OR: [
             { title: { contains: q, mode: 'insensitive' } },
-            { category: { contains: q, mode: 'insensitive' } },
+            { categoryCode: { contains: q, mode: 'insensitive' } },
+            { type: { contains: q, mode: 'insensitive' } },
           ],
         }
       : {}),
