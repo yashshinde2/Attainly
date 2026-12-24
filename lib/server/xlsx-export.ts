@@ -6,6 +6,32 @@ import type { ReportTableResult } from '@/lib/report-types'
 
 type BatchWriter = (columns: ReportTableResult['columns'], rows: ReportTableResult['rows']) => Promise<void>
 
+/**
+ * Neutralizes spreadsheet formula injection (CWE-1236) while preserving real
+ * numeric and boolean values so calculations and sorting remain intact in Excel.
+ */
+export function sanitizeSpreadsheetCell(value: unknown): string | number | boolean {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'number') return Number.isFinite(value) ? value : ''
+  if (typeof value === 'boolean') return value
+  const str = String(value)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`
+  }
+  return str
+}
+
+function styleDarkHeaderRow(row: ExcelJS.Row) {
+  row.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  row.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF1E293B' },
+  }
+  row.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+  row.height = 24
+}
+
 export async function writeNativeXlsx(
   stream: Writable,
   loadReport: (writeBatch: BatchWriter) => Promise<ReportTableResult>,
@@ -39,26 +65,30 @@ export async function writeNativeXlsx(
   const writeBatch: BatchWriter = async (columns, rows) => {
     if (stream.destroyed) throw stream.errored ?? new Error('Export output closed')
     if (!sheet) {
-      sheet = workbook.addWorksheet('Report Data', { views: [{ state: 'frozen', ySplit: 1 }] })
+      sheet = workbook.addWorksheet('Report Data', {
+        views: [{ state: 'frozen', ySplit: 1 }],
+        pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+      })
       sheet.columns = columns.map(({ key, label }) => ({
-        key, header: label, width: Math.max(16, label.length + 4),
+        key,
+        header: label,
+        width: Math.min(48, Math.max(16, label.length + 5)),
       }))
-      const dataSheet = sheet
-      const headerRow = dataSheet.getRow(1)
-      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } }
-      headerRow.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FF1E293B' },
+      const headerRow = sheet.getRow(1)
+      styleDarkHeaderRow(headerRow)
+      if (columns.length > 0) {
+        sheet.autoFilter = {
+          from: { row: 1, column: 1 },
+          to: { row: 1, column: columns.length },
+        }
       }
-      headerRow.alignment = { vertical: 'middle', horizontal: 'left' }
-      headerRow.height = 24
-
       headerRow.commit()
     }
     const worksheetStream = (sheet as typeof sheet & { stream: Transform }).stream
     for (const row of rows) {
-      sheet.addRow(columns.map(({ key }) => row[key] ?? '')).commit()
+      const added = sheet.addRow(columns.map(({ key }) => sanitizeSpreadsheetCell(row[key])))
+      added.alignment = { vertical: 'top', wrapText: true }
+      added.commit()
       if (worksheetStream.writableNeedDrain) await once(worksheetStream, 'drain')
       rowCount++
     }
@@ -69,21 +99,36 @@ export async function writeNativeXlsx(
   workbook.created = new Date(result.generatedAt)
   await writeBatch(result.columns, result.rows)
   if (!sheet) {
-    // Ensure header-only worksheet is initialized cleanly for 0-row exports/snapshots
-    sheet = workbook.addWorksheet('Report Data', { views: [{ state: 'frozen', ySplit: 1 }] })
+    // Ensure header-only worksheet + explicit empty-state note for 0-row exports/snapshots
+    sheet = workbook.addWorksheet('Report Data', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+      pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    })
     sheet.columns = result.columns.map(({ key, label }) => ({
-      key, header: label, width: Math.max(16, label.length + 4),
+      key,
+      header: label,
+      width: Math.min(48, Math.max(16, label.length + 5)),
     }))
-    sheet.getRow(1).commit()
+    const headerRow = sheet.getRow(1)
+    styleDarkHeaderRow(headerRow)
+    headerRow.commit()
+  }
+  if (rowCount === 0 && result.columns.length > 0) {
+    sheet.addRow(['No records matched the selected filters and authorized scope.']).commit()
   }
   sheet.commit()
 
-  const metaSheet = workbook.addWorksheet('Metadata & Audit')
+  const metaSheet = workbook.addWorksheet('Metadata & Audit', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+    pageSetup: { orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  })
   metaSheet.columns = [
     { header: 'Field', key: 'field', width: 28 },
-    { header: 'Value', key: 'value', width: 64 },
+    { header: 'Value', key: 'value', width: 68 },
   ]
-  metaSheet.getRow(1).font = { bold: true }
+  const metaHeader = metaSheet.getRow(1)
+  styleDarkHeaderRow(metaHeader)
+  metaHeader.commit()
 
   const metaEntries: Array<[string, string]> = [
     ['Institution', result.institutionName ?? 'Attainly Institution'],
@@ -95,6 +140,9 @@ export async function writeNativeXlsx(
     ['Generated At', result.generatedAt],
     ['Total Rows', String(result.totalRows ?? rowCount)],
     ['Exported Rows', String(rowCount)],
+    ...(typeof result.excludedMissingDateCount === 'number' && result.excludedMissingDateCount > 0
+      ? [['Excluded (Missing Activity Date)', String(result.excludedMissingDateCount)] as [string, string]]
+      : []),
     ...(result.truncated
       ? [['Truncation Warning', `Export truncated at ${rowCount} of ${result.totalRows ?? rowCount} total rows.`] as [string, string]]
       : []),
@@ -107,7 +155,19 @@ export async function writeNativeXlsx(
   ]
 
   for (const [field, value] of metaEntries) {
-    metaSheet.addRow({ field, value }).commit()
+    const r = metaSheet.addRow({ field, value: sanitizeSpreadsheetCell(value) })
+    r.alignment = { vertical: 'top', wrapText: true }
+    r.commit()
+  }
+
+  if (result.summaryMetrics && result.summaryMetrics.length > 0) {
+    metaSheet.addRow({ field: '', value: '' }).commit()
+    const sumHeader = metaSheet.addRow({ field: 'Summary Metric', value: 'Value' })
+    sumHeader.font = { bold: true }
+    sumHeader.commit()
+    for (const m of result.summaryMetrics) {
+      metaSheet.addRow({ field: m.label, value: sanitizeSpreadsheetCell(m.value) }).commit()
+    }
   }
 
   metaSheet.commit()

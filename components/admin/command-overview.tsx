@@ -22,6 +22,11 @@ import {
   AnalyticsScopeDisclosure,
 } from '@/components/admin/analytics-ui'
 import { formatInstitutionTimestamp } from '@/lib/date-time'
+import {
+  buildDirectoryHref,
+  buildReportStudioHref,
+  buildVerificationQueueHref,
+} from '@/lib/report-links'
 
 export type AdminDashboardTab =
   | 'overview'
@@ -110,13 +115,24 @@ export function AdminCommandOverviewClient({
   const deptLabel = selectedDeptObj ? `${selectedDeptObj.name} (${selectedDeptObj.code})` : 'All Authorized Departments'
   const ayLabel = selectedAcademicYear ? `AY ${selectedAcademicYear}` : 'All Academic Years'
 
-  const scopeParams = new URLSearchParams()
-  if (selectedDepartmentId) scopeParams.set('departmentId', selectedDepartmentId)
-  if (selectedAcademicYear) scopeParams.set('academicYear', selectedAcademicYear)
-  const scopeQs = scopeParams.toString()
-  const verifHref = scopeQs ? `/admin/verifications?${scopeQs}` : '/admin/verifications'
-  const studentsHref = selectedDepartmentId ? `/admin/students?departmentId=${encodeURIComponent(selectedDepartmentId)}` : '/admin/students'
-  const facultyHref = selectedDepartmentId ? `/admin/faculty?departmentId=${encodeURIComponent(selectedDepartmentId)}` : '/admin/faculty'
+  const verifHref = buildVerificationQueueHref({
+    departmentId: selectedDepartmentId,
+    academicYear: selectedAcademicYear,
+  })
+  const overdueVerifHref = buildVerificationQueueHref({
+    departmentId: selectedDepartmentId,
+    academicYear: selectedAcademicYear,
+    overdueOnly: true,
+  })
+  const studentsHref = buildDirectoryHref('students', selectedDepartmentId)
+  const facultyHref = buildDirectoryHref('faculty', selectedDepartmentId)
+  const reportLink = (type: Parameters<typeof buildReportStudioHref>[0]['type']) =>
+    buildReportStudioHref({
+      type,
+      departmentId: selectedDepartmentId,
+      academicYear: selectedAcademicYear,
+      verificationMode: selectedVerificationMode,
+    })
 
   return (
     <div className="space-y-5">
@@ -332,7 +348,7 @@ export function AdminCommandOverviewClient({
               label="Verified Records"
               value={verificationAnalytics?.verifiedCount ?? overview.verifiedRecordsCount}
               subtitle="Across all 15 supported verification types"
-              href="/admin/reports?type=ACHIEVEMENTS"
+              href={reportLink('ACHIEVEMENTS')}
             />
             <AnalyticsKpi
               label="Research Contributions"
@@ -356,7 +372,7 @@ export function AdminCommandOverviewClient({
                 count: verificationAnalytics?.overduePending7dCount ?? attentionInsights?.pendingOver7DaysCount ?? 0,
                 explanation: 'Pending submissions waiting more than 7 days for review.',
                 priority: 'HIGH',
-                href: '/admin/verifications?overdueOnly=1',
+                href: overdueVerifHref,
               },
               {
                 id: 'missing-evidence',
@@ -364,7 +380,7 @@ export function AdminCommandOverviewClient({
                 count: verificationAnalytics?.missingEvidenceCount ?? overview.missingEvidenceCount,
                 explanation: 'Certifications, papers, FDPs, or canonical pubs without attached proof.',
                 priority: 'MEDIUM',
-                href: '/admin/reports?type=CERT_RESEARCH_PATENT',
+                href: reportLink('DATA_QUALITY'),
               },
               {
                 id: 'incomplete-depts',
@@ -372,7 +388,7 @@ export function AdminCommandOverviewClient({
                 count: attentionInsights?.departmentsBelow50Count ?? 0,
                 explanation: 'Departments with sampled profile completeness below target.',
                 priority: 'MEDIUM',
-                href: '/admin/reports?type=COMPLETENESS_LAGGARDS',
+                href: reportLink('COMPLETENESS_LAGGARDS'),
               },
               {
                 id: 'zero-coverage',
@@ -380,7 +396,7 @@ export function AdminCommandOverviewClient({
                 count: attentionInsights?.zeroCoverageCriteriaCount ?? 0,
                 explanation: 'Accreditation criteria without verified supporting records.',
                 priority: 'MEDIUM',
-                href: '/admin/reports?type=CRITERION_COVERAGE',
+                href: reportLink('CRITERION_COVERAGE'),
               },
               ...(expiringDelegationsCount > 0
                 ? [
@@ -403,7 +419,7 @@ export function AdminCommandOverviewClient({
       {activeTab === 'placements' && placementAnalytics && (
         <div className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <AnalyticsKpi label="Qualifying Offers" value={placementAnalytics.totalOffers.value} state={placementAnalytics.totalOffers.state} countingUnit="offers" href="/admin/reports?type=PLACEMENTS" />
+            <AnalyticsKpi label="Qualifying Offers" value={placementAnalytics.totalOffers.value} state={placementAnalytics.totalOffers.state} countingUnit="offers" href={reportLink('PLACEMENTS')} />
             <AnalyticsKpi label="Accepted Offers" value={placementAnalytics.acceptedOffers.value} state={placementAnalytics.acceptedOffers.state} countingUnit="offers" />
             <AnalyticsKpi label="Unique Placed Students" value={placementAnalytics.uniqueStudentsPlaced.value} state={placementAnalytics.uniqueStudentsPlaced.state} countingUnit="students" subtitle={`${placementAnalytics.multiOfferStudents.value ?? 0} with multiple offers`} />
             <AnalyticsKpi
@@ -561,10 +577,10 @@ export function AdminCommandOverviewClient({
         <div className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <AnalyticsKpi label="Pending Review" value={verificationAnalytics.pendingCount} subtitle="Current operational queue" href={verifHref} />
-            <AnalyticsKpi label="Overdue (>7 days)" value={verificationAnalytics.overduePending7dCount} href="/admin/verifications?overdueOnly=1" />
+            <AnalyticsKpi label="Overdue (>7 days)" value={verificationAnalytics.overduePending7dCount} href={overdueVerifHref} />
             <AnalyticsKpi label="Verified Records" value={verificationAnalytics.verifiedCount} subtitle="All 15 entity types" />
             <AnalyticsKpi label="Rejected Records" value={verificationAnalytics.rejectedCount} />
-            <AnalyticsKpi label="Missing Evidence" value={verificationAnalytics.missingEvidenceCount} href="/admin/reports?type=CERT_RESEARCH_PATENT" />
+            <AnalyticsKpi label="Missing Evidence" value={verificationAnalytics.missingEvidenceCount} href={reportLink('DATA_QUALITY')} />
           </div>
           <p className="text-xs text-muted-foreground">{verificationAnalytics.scopeNote}</p>
         </div>

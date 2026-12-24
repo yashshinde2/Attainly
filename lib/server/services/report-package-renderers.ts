@@ -20,6 +20,7 @@ import {
   StreamingZipWriter,
   allocateUniqueArchivePath,
 } from '@/lib/server/streaming-zip'
+import { sanitizeSpreadsheetCell } from '@/lib/server/xlsx-export'
 import type { GeneratedReportPackage } from './report-packages'
 
 const pdfStyles = StyleSheet.create({
@@ -284,7 +285,13 @@ export async function buildReportPackagePdfBuffer(
 
       return e(
         Page,
-        { key: section.id, size: 'A4', style: pdfStyles.page, wrap: true },
+        {
+          key: section.id,
+          size: 'A4',
+          orientation: visibleColumns.length > 5 ? 'landscape' : 'portrait',
+          style: pdfStyles.page,
+          wrap: true,
+        },
         e(
           View,
           { style: pdfStyles.sectionBlock },
@@ -333,7 +340,7 @@ export async function buildReportPackagePdfBuffer(
                 { style: pdfStyles.table },
                 e(
                   View,
-                  { style: pdfStyles.tableHeaderRow, wrap: false },
+                  { style: pdfStyles.tableHeaderRow, wrap: false, fixed: true },
                   ...visibleColumns.map((col) =>
                     e(
                       Text,
@@ -451,6 +458,7 @@ export async function buildReportPackageXlsxBuffer(
     const sheetName = sanitizeSheetName(section.title, usedSheetNames)
     const sheet = workbook.addWorksheet(sheetName, {
       views: [{ state: 'frozen', ySplit: 4 }],
+      pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     })
 
     sheet.addRow([section.title]).font = { bold: true, size: 12 }
@@ -463,15 +471,25 @@ export async function buildReportPackageXlsxBuffer(
     sheet.addRow([summaryText || 'Summary: —'])
 
     const headerRow = sheet.addRow(section.columns.map((c) => c.label))
-    headerRow.font = { bold: true }
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } }
     headerRow.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FFF1F5F9' },
+      fgColor: { argb: 'FF1E293B' },
+    }
+    if (section.columns.length > 0) {
+      sheet.autoFilter = {
+        from: { row: 4, column: 1 },
+        to: { row: 4, column: section.columns.length },
+      }
     }
 
-    for (const row of section.rows) {
-      sheet.addRow(section.columns.map((c) => formatCellValue(row[c.key])))
+    if (section.rows.length === 0) {
+      sheet.addRow(['No matching records in the selected reporting period and scope.'])
+    } else {
+      for (const row of section.rows) {
+        sheet.addRow(section.columns.map((c) => sanitizeSpreadsheetCell(formatCellValue(row[c.key]))))
+      }
     }
 
     section.columns.forEach((col, idx) => {
