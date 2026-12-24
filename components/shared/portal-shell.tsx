@@ -344,6 +344,12 @@ export function PortalShell({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setOpenMenu('search')
+        requestAnimationFrame(() => searchInputRef.current?.focus())
+        return
+      }
       if (e.key === 'Escape') {
         setOpenMenu(null)
         return
