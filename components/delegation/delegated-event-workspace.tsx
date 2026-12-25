@@ -1,8 +1,9 @@
 'use client'
 
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useState, useTransition } from 'react'
-import { ArrowLeft, Download, ShieldAlert } from 'lucide-react'
+import { ArrowLeft, Download, Search, ShieldAlert } from 'lucide-react'
 import { markDelegatedAttendanceAction } from '@/app/actions/delegated-access'
 
 interface EventSummary {
@@ -69,17 +70,23 @@ export function DelegatedEventWorkspace({
     const qs = sp.toString()
     return qs ? `/responsibilities/${event.id}?${qs}` : `/responsibilities/${event.id}`
   }
+  const router = useRouter()
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
-  function handleMark(participationId: string, status: 'PRESENT' | 'ABSENT') {
+  function handleMark(
+    participationId: string,
+    expectedAttendanceStatus: string,
+    status: 'PRESENT' | 'ABSENT',
+  ) {
     setFeedback(null)
     setPendingId(participationId)
     startTransition(async () => {
       const res = await markDelegatedAttendanceAction({
         eventId: event.id,
         participationId,
+        expectedAttendanceStatus,
         attendanceStatus: status,
       })
       setPendingId(null)
@@ -87,7 +94,16 @@ export function DelegatedEventWorkspace({
         kind: res.status === 'success' ? 'ok' : 'err',
         text: res.message,
       })
+      router.refresh()
     })
+  }
+
+  const buildFilterHref = (nextStatus: string) => {
+    const sp = new URLSearchParams()
+    if (search) sp.set('q', search)
+    if (nextStatus) sp.set('attendanceStatus', nextStatus)
+    const qs = sp.toString()
+    return qs ? `/responsibilities/${event.id}?${qs}` : `/responsibilities/${event.id}`
   }
 
   return (
@@ -162,6 +178,56 @@ export function DelegatedEventWorkspace({
               </span>
             )}
           </div>
+
+          {/* Search & Attendance Status Filters */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <form method="GET" action={`/responsibilities/${event.id}`} className="flex flex-1 flex-wrap items-center gap-2 min-w-[220px]">
+              {attendanceStatus && <input type="hidden" name="attendanceStatus" value={attendanceStatus} />}
+              <input
+                type="search"
+                name="q"
+                defaultValue={search}
+                placeholder="Search participant name…"
+                aria-label="Search participant name"
+                className="min-h-[36px] flex-1 min-w-[160px] rounded-xl border border-input bg-background px-3 text-xs"
+              />
+              <button
+                type="submit"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
+              >
+                <Search size={13} /> Search
+              </button>
+              {(search || attendanceStatus) && (
+                <Link
+                  href={`/responsibilities/${event.id}`}
+                  className="inline-flex min-h-[36px] items-center rounded-xl border border-border px-2.5 text-xs text-muted-foreground hover:bg-muted"
+                >
+                  Clear filters
+                </Link>
+              )}
+            </form>
+            <div className="flex flex-wrap gap-1" role="navigation" aria-label="Attendance status filter">
+              {[
+                { label: 'All', val: '' },
+                { label: 'Pending', val: 'PENDING' },
+                { label: 'Present', val: 'PRESENT' },
+                { label: 'Absent', val: 'ABSENT' },
+              ].map((opt) => (
+                <Link
+                  key={opt.label}
+                  href={buildFilterHref(opt.val)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                    attendanceStatus === opt.val
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                  }`}
+                >
+                  {opt.label}
+                </Link>
+              ))}
+            </div>
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] text-left text-xs">
               <thead className="border-b border-border bg-muted/40 text-muted-foreground">
@@ -195,7 +261,7 @@ export function DelegatedEventWorkspace({
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => handleMark(p.participationId, 'PRESENT')}
+                                onClick={() => handleMark(p.participationId, p.attendanceStatus, 'PRESENT')}
                                 className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-50"
                               >
                                 Present
@@ -203,7 +269,7 @@ export function DelegatedEventWorkspace({
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => handleMark(p.participationId, 'ABSENT')}
+                                onClick={() => handleMark(p.participationId, p.attendanceStatus, 'ABSENT')}
                                 className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-50"
                               >
                                 Absent

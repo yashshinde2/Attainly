@@ -1,5 +1,5 @@
 import 'server-only'
-import { z } from 'zod'
+import { isEventWinnerParticipation } from '@/lib/event-winner'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/server/db'
 import { ClientError } from '@/lib/server/api-error'
@@ -64,9 +64,11 @@ const revokeGrantSchema = z.object({
   revocationReason: z.string().trim().min(3).max(500),
 })
 
+import { z } from 'zod'
 const attendanceMarkSchema = z.object({
   eventId: z.string().trim().min(1),
   participationId: z.string().trim().min(1),
+  expectedAttendanceStatus: z.string().trim().min(1).optional(),
   expectedVersion: z.number().int().positive().optional(),
   attendanceStatus: z.enum(['PRESENT', 'ABSENT']),
 })
@@ -644,12 +646,22 @@ export async function markDelegatedEventAttendance(
       throw new ClientError('This record requires administrator review.', 409)
     }
 
+    if (
+      input.expectedAttendanceStatus !== undefined &&
+      part.attendanceStatus !== input.expectedAttendanceStatus
+    ) {
+      throw new ClientError(
+        'Attendance was updated by another operator. Refresh the roster and try again.',
+        409,
+      )
+    }
+
     const conditionalUpdate = await tx.eventParticipation.updateMany({
       where: {
         institutionId: principal.institutionId,
         id: part.id,
         eventId: input.eventId,
-        attendanceStatus: part.attendanceStatus,
+        attendanceStatus: input.expectedAttendanceStatus ?? part.attendanceStatus,
         ...(decision.source === 'DELEGATED_GRANT'
           ? {
               userId: { not: principal.userId },
@@ -739,7 +751,7 @@ export async function getDelegatedEventReport(
     if (r.attendanceStatus === 'PRESENT' || r.attendanceStatus === 'ATTENDED') attended++
     else if (r.attendanceStatus === 'ABSENT') absent++
     else pending++
-    if (r.role === 'WINNER' || Boolean((r as { position?: string | null }).position?.trim())) winners++
+    if (isEventWinnerParticipation(r)) winners++
     if (r.certificateUrl) certificates++
   }
 

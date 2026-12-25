@@ -89,7 +89,7 @@ export async function getEventAnalytics(
         COUNT(*) FILTER (WHERE ep."registrationStatus" = 'CANCELLED')::int AS cancelled_registrations,
         COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."confirmedAt" IS NOT NULL)::int AS confirmed_participations,
         COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS attended,
-        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep.position ~* '(1st|2nd|3rd|first|second|third|winner|runner|gold|silver|bronze|rank|top|prize|award|best|champion|merit|finalist)')::int AS winners,
+        COUNT(*) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND (ep.role = 'WINNER' OR ep.position ~* '(1st|2nd|3rd|first|second|third|winner|runner|gold|silver|bronze|rank|top|prize|award|best|champion|merit|finalist)'))::int AS winners,
         COUNT(DISTINCT sp.id) FILTER (WHERE ep."registrationStatus" <> 'CANCELLED' AND ep."attendanceStatus" IN ('PRESENT', 'ATTENDED'))::int AS unique_student_participants
       FROM "EventParticipation" ep
       JOIN "Event" e ON e.institution_id = ep.institution_id AND e.id = ep."eventId"

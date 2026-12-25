@@ -147,6 +147,7 @@ export async function searchDelegationEventsAction(input: { q?: string; page?: n
 export async function markDelegatedAttendanceAction(input: {
   eventId: string
   participationId: string
+  expectedAttendanceStatus: string
   attendanceStatus: 'PRESENT' | 'ABSENT'
 }): Promise<DelegatedActionState> {
   try {
