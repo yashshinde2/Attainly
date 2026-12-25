@@ -1,7 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useState, useTransition } from 'react'
+import { useActionState, useEffect, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import { KeyRound, Plus, RefreshCw, Search, ShieldAlert, X } from 'lucide-react'
 import {
   createEventAccessGrantAction,
@@ -108,6 +109,7 @@ export function AccessManagementWorkspace({
   departments: Array<{ id: string; code: string; name: string }>
   academicYears: Array<{ id: string; label: string }>
 }) {
+  const router = useRouter()
   const [tab, setTab] = useState<'grants' | 'grant-new' | 'audit'>(initialTab)
   const [renewNow, setRenewNow] = useState(true)
   const [createState, createAction, createPending] = useActionState(createEventAccessGrantAction, initialState)
@@ -115,6 +117,31 @@ export function AccessManagementWorkspace({
   const [renewState, renewAction, renewPending] = useActionState(renewAccessGrantAction, initialState)
   const [revokingGrant, setRevokingGrant] = useState<GrantRow | null>(null)
   const [renewingGrant, setRenewingGrant] = useState<GrantRow | null>(null)
+  const [renewModalError, setRenewModalError] = useState<string | null>(null)
+  const [revokeModalError, setRevokeModalError] = useState<string | null>(null)
+  const [modalFeedback, setModalFeedback] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (renewState.status === 'success') {
+      setRenewingGrant(null)
+      setRenewModalError(null)
+      setModalFeedback(renewState.message)
+      router.refresh()
+    } else if (renewState.status === 'error' && renewingGrant) {
+      setRenewModalError(renewState.message)
+    }
+  }, [renewState]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (revokeState.status === 'success') {
+      setRevokingGrant(null)
+      setRevokeModalError(null)
+      setModalFeedback(revokeState.message)
+      router.refresh()
+    } else if (revokeState.status === 'error' && revokingGrant) {
+      setRevokeModalError(revokeState.message)
+    }
+  }, [revokeState]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [resourceType, setResourceType] = useState<'EVENT' | 'DEPARTMENT_REPORT'>('EVENT')
   const [recipientQuery, setRecipientQuery] = useState('')
@@ -236,15 +263,33 @@ export function AccessManagementWorkspace({
 
   function toggleCap(cap: DelegatedCapabilityKey) {
     setSelectedCaps((prev) => {
-      if (prev.includes(cap)) {
-        return prev.filter(
-          (k) => k !== cap && !DELEGATED_CAPABILITY_REGISTRY[k].requiresCapabilities.includes(cap),
-        )
-      }
       const next = new Set(prev)
-      next.add(cap)
-      for (const req of DELEGATED_CAPABILITY_REGISTRY[cap].requiresCapabilities) {
-        next.add(req)
+      if (next.has(cap)) {
+        // Recursively remove this capability and all transitive dependents
+        const queue: DelegatedCapabilityKey[] = [cap]
+        while (queue.length > 0) {
+          const current = queue.shift()!
+          if (!next.delete(current)) continue
+          for (const candidate of activeCapKeys) {
+            if (
+              next.has(candidate) &&
+              DELEGATED_CAPABILITY_REGISTRY[candidate].requiresCapabilities.includes(current)
+            ) {
+              queue.push(candidate)
+            }
+          }
+        }
+        return [...next]
+      }
+      // Recursively add this capability and all transitive prerequisites
+      const queue: DelegatedCapabilityKey[] = [cap]
+      while (queue.length > 0) {
+        const current = queue.shift()!
+        if (next.has(current)) continue
+        next.add(current)
+        for (const req of DELEGATED_CAPABILITY_REGISTRY[current].requiresCapabilities) {
+          if (!next.has(req)) queue.push(req)
+        }
       }
       return [...next]
     })
@@ -343,7 +388,13 @@ export function AccessManagementWorkspace({
             </button>
           ))}
         </div>
-        {tab === 'grants' && (
+        {tab === 'grants' && modalFeedback && (
+        <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+          {modalFeedback}
+        </div>
+      )}
+
+      {tab === 'grants' && (
           <div className="flex flex-wrap gap-1">
             {(['ALL', 'ACTIVE', 'SCHEDULED', 'EXPIRING_SOON', 'EXPIRED', 'REVOKED'] as const).map((s) => (
               <Link
@@ -359,6 +410,12 @@ export function AccessManagementWorkspace({
           </div>
         )}
       </div>
+
+      {tab === 'grants' && modalFeedback && (
+        <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+          {modalFeedback}
+        </div>
+      )}
 
       {tab === 'grants' && (
         <div className="overflow-x-auto rounded-xl border border-border bg-card">
@@ -410,14 +467,22 @@ export function AccessManagementWorkspace({
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setRenewingGrant(g)}
+                            onClick={() => {
+                              setRenewModalError(null)
+                              setModalFeedback(null)
+                              setRenewingGrant(g)
+                            }}
                             className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
                           >
                             <RefreshCw size={11} /> Renew
                           </button>
                           <button
                             type="button"
-                            onClick={() => setRevokingGrant(g)}
+                            onClick={() => {
+                              setRevokeModalError(null)
+                              setModalFeedback(null)
+                              setRevokingGrant(g)
+                            }}
                             className="rounded-lg border border-destructive/30 px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
                           >
                             Revoke
@@ -851,10 +916,7 @@ export function AccessManagementWorkspace({
       {renewingGrant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
           <form
-            action={async (fd) => {
-              await renewAction(fd)
-              setRenewingGrant(null)
-            }}
+            action={renewAction}
             className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-xl"
           >
             <h3 className="text-base font-semibold">Renew delegated access</h3>
@@ -897,8 +959,8 @@ export function AccessManagementWorkspace({
                 {renewPending ? 'Renewing…' : 'Confirm Renewal'}
               </button>
             </div>
-            {renewState.status === 'error' && (
-              <p className="text-xs text-destructive">{renewState.message}</p>
+            {renewModalError && (
+              <p role="alert" className="text-xs font-medium text-destructive">{renewModalError}</p>
             )}
           </form>
         </div>
@@ -908,10 +970,7 @@ export function AccessManagementWorkspace({
       {revokingGrant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
           <form
-            action={async (fd) => {
-              await revokeAction(fd)
-              setRevokingGrant(null)
-            }}
+            action={revokeAction}
             className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-xl"
           >
             <h3 className="text-base font-semibold">Revoke delegated access?</h3>
@@ -937,8 +996,8 @@ export function AccessManagementWorkspace({
                 {revokePending ? 'Revoking…' : 'Confirm Revoke'}
               </button>
             </div>
-            {revokeState.status === 'error' && (
-              <p className="text-xs text-destructive">{revokeState.message}</p>
+            {revokeModalError && (
+              <p role="alert" className="text-xs font-medium text-destructive">{revokeModalError}</p>
             )}
           </form>
         </div>

@@ -132,7 +132,7 @@ export function DataIntegrityPanel({
   audit: DataIntegrityAuditResult
   departments: Array<{ id: string; code: string; name: string }>
 }) {
-  const checkRows = [
+  const checkRows: Array<{ label: string; count: number | null }> = [
     { label: 'Students missing department', count: audit.checks.studentsMissingDepartment },
     { label: 'Faculty missing department', count: audit.checks.facultyMissingDepartment },
     { label: 'Duplicate normalized emails', count: audit.checks.duplicateNormalizedEmails },
@@ -177,12 +177,24 @@ export function DataIntegrityPanel({
             className="flex items-center justify-between rounded-xl border border-border bg-muted/20 px-3 py-2 text-xs"
           >
             <span className="text-muted-foreground">{item.label}</span>
-            <strong className={item.count > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-foreground'}>
-              {item.count}
-            </strong>
+            {item.count === null ? (
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                Unavailable
+              </span>
+            ) : (
+              <strong className={item.count > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-foreground'}>
+                {item.count}
+              </strong>
+            )}
           </div>
         ))}
       </div>
+
+      {audit.delegationSchemaNote && (
+        <p className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          {audit.delegationSchemaNote}
+        </p>
+      )}
 
       {audit.missingDepartmentProfiles.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-border">

@@ -24,9 +24,11 @@ export interface DataIntegrityAuditResult {
     cancelledRegistrationsWithConfirmedAt: number
     confirmedRegistrationsWithoutAttendance: number
     duplicatePublicationContributors: number
-    invalidAccessGrantWindows: number
-    selfReplacedAccessGrants: number
+    invalidAccessGrantWindows: number | null
+    selfReplacedAccessGrants: number | null
   }
+  delegationChecksAvailable: boolean
+  delegationSchemaNote: string | null
   healthy: boolean
   missingDepartmentProfiles: MissingDepartmentProfile[]
 }
@@ -46,7 +48,13 @@ export async function runDataIntegrityAudit(
 
   const { institutionId } = principal
 
-  const [countsRows, missingStudents, missingFaculty] = await Promise.all([
+  // Explicitly detect whether delegation tables exist (supports legacy pre-delegation schema without broad catch-all).
+  const regRows = await prisma.$queryRaw<Array<{ has_access_grant: boolean }>>`
+    SELECT (to_regclass('public."AccessGrant"') IS NOT NULL) AS has_access_grant
+  `
+  const delegationChecksAvailable = Boolean(regRows[0]?.has_access_grant)
+
+  const [countsRows, delegationRows, missingStudents, missingFaculty] = await Promise.all([
     prisma.$queryRaw<
       Array<{
         students_missing_dept: number
@@ -55,8 +63,6 @@ export async function runDataIntegrityAudit(
         cancelled_confirmed: number
         confirmed_no_attendance: number
         dup_pub_contributors: number
-        invalid_grant_windows: number
-        self_replaced_grants: number
       }>
     >`
       SELECT
@@ -76,21 +82,31 @@ export async function runDataIntegrityAudit(
         (SELECT COUNT(*)::int FROM "EventParticipation"
          WHERE institution_id = ${institutionId}
            AND "confirmedAt" IS NOT NULL
-           AND "attendanceStatus" <> 'PRESENT') AS confirmed_no_attendance,
+           AND "attendanceStatus" NOT IN ('PRESENT', 'ATTENDED')) AS confirmed_no_attendance,
         (SELECT COUNT(*)::int FROM (
           SELECT "canonicalPublicationId", "facultyProfileId"
           FROM "PublicationContributor"
           WHERE institution_id = ${institutionId}
           GROUP BY "canonicalPublicationId", "facultyProfileId"
           HAVING COUNT(*) > 1
-        ) pc) AS dup_pub_contributors,
-        (SELECT COUNT(*)::int FROM "AccessGrant"
-         WHERE institution_id = ${institutionId}
-           AND "expiresAt" <= "validFrom") AS invalid_grant_windows,
-        (SELECT COUNT(*)::int FROM "AccessGrant"
-         WHERE institution_id = ${institutionId}
-           AND "replacedByGrantId" = id) AS self_replaced_grants
+        ) pc) AS dup_pub_contributors
     `,
+    delegationChecksAvailable
+      ? prisma.$queryRaw<
+          Array<{
+            invalid_grant_windows: number
+            self_replaced_grants: number
+          }>
+        >`
+          SELECT
+            (SELECT COUNT(*)::int FROM "AccessGrant"
+             WHERE institution_id = ${institutionId}
+               AND "expiresAt" <= "validFrom") AS invalid_grant_windows,
+            (SELECT COUNT(*)::int FROM "AccessGrant"
+             WHERE institution_id = ${institutionId}
+               AND "replacedByGrantId" = id) AS self_replaced_grants
+        `
+      : Promise.resolve(null),
     prisma.studentProfile.findMany({
       where: { institutionId, departmentId: null },
       take: 50,
@@ -114,6 +130,7 @@ export async function runDataIntegrityAudit(
   ])
 
   const row = countsRows[0]
+  const dRow = delegationRows?.[0]
   const checks = {
     studentsMissingDepartment: row?.students_missing_dept ?? 0,
     facultyMissingDepartment: row?.faculty_missing_dept ?? 0,
@@ -121,11 +138,14 @@ export async function runDataIntegrityAudit(
     cancelledRegistrationsWithConfirmedAt: row?.cancelled_confirmed ?? 0,
     confirmedRegistrationsWithoutAttendance: row?.confirmed_no_attendance ?? 0,
     duplicatePublicationContributors: row?.dup_pub_contributors ?? 0,
-    invalidAccessGrantWindows: row?.invalid_grant_windows ?? 0,
-    selfReplacedAccessGrants: row?.self_replaced_grants ?? 0,
+    invalidAccessGrantWindows: delegationChecksAvailable ? (dRow?.invalid_grant_windows ?? 0) : null,
+    selfReplacedAccessGrants: delegationChecksAvailable ? (dRow?.self_replaced_grants ?? 0) : null,
   }
 
-  const healthy = Object.values(checks).every((v) => v === 0)
+  const healthy = Object.values(checks).every((v) => v === null || v === 0)
+  const delegationSchemaNote = delegationChecksAvailable
+    ? null
+    : 'Delegated access integrity checks are unavailable until the pending delegation migrations are applied.'
 
   const missingDepartmentProfiles: MissingDepartmentProfile[] = [
     ...missingStudents.map((s) => ({
@@ -151,6 +171,8 @@ export async function runDataIntegrityAudit(
   return {
     generatedAtIso: new Date().toISOString(),
     checks,
+    delegationChecksAvailable,
+    delegationSchemaNote,
     healthy,
     missingDepartmentProfiles,
   }

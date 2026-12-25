@@ -21,6 +21,7 @@ import {
 } from '../lib/server/services/data-integrity'
 import { listVerificationCenterQueuePaged } from '../lib/server/services/verification'
 import { prisma } from '../lib/server/db'
+import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
 
 const createdIds: {
   userIds: string[]
@@ -40,6 +41,7 @@ let studentPrincipal: AuthenticatedPrincipal
 let syntheticStudentProfileId = ''
 
 before(async () => {
+  await assertSafeDisposablePgTargets(RUNTIME_URL, ADMIN_URL)
   const admin = await prisma.user.findFirst({
     where: {
       isActive: true,

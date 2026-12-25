@@ -22,6 +22,7 @@ import {
   requeueFailedExportJob,
 } from '../lib/server/services/system-health'
 import { prisma } from '../lib/server/db'
+import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
 
 let institutionId = ''
 let adminPrincipal: AuthenticatedPrincipal
@@ -30,6 +31,7 @@ let syntheticExportJobId = ''
 let exhaustedExportJobId = ''
 
 before(async () => {
+  await assertSafeDisposablePgTargets(RUNTIME_URL, ADMIN_URL)
   const admin = await prisma.user.findFirst({
     where: {
       isActive: true,

@@ -279,7 +279,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Manage time-bound event and department report delegations',
     href: '/admin/access-management',
     aliases: ['manage access', 'grant access', 'revoke access', 'access management', 'delegation'],
-    requiredAnyPermission: ['institution:manage', 'user:manage'],
+    requiredAnyPermission: ['institution:manage', 'role:manage'],
   },
   {
     id: 'intent:admin:expiring-delegations',
@@ -288,7 +288,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Delegated responsibilities expiring within 7 days',
     href: '/admin/access-management?status=EXPIRING_SOON',
     aliases: ['expiring responsibilities', 'expiring grants', 'expiring delegations', 'renew access'],
-    requiredAnyPermission: ['institution:manage', 'user:manage'],
+    requiredAnyPermission: ['institution:manage', 'role:manage'],
   },
   {
     id: 'intent:shared:my-responsibilities',

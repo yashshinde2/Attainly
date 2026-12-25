@@ -34,6 +34,7 @@ export interface RecentJobFailure {
 export interface AdminSystemHealthResult {
   generatedAtIso: string
   overallSeverity: HealthSeverity
+  queuesAvailable: boolean
   database: {
     status: 'connected' | 'unreachable'
     latencyMs: number
@@ -43,10 +44,11 @@ export interface AdminSystemHealthResult {
   dataQuality: {
     totalIssues: number
     healthy: boolean
+    delegationChecksAvailable: boolean
     studentsMissingDepartment: number
     facultyMissingDepartment: number
     duplicateNormalizedEmails: number
-    invalidAccessGrantWindows: number
+    invalidAccessGrantWindows: number | null
   }
   recentFailures: RecentJobFailure[]
   guidance: Array<{ severity: HealthSeverity; message: string }>
@@ -91,6 +93,42 @@ export async function getAdminSystemHealth(
   } catch {
     dbStatus = 'unreachable'
     dbLatencyMs = Math.round((performance.now() - t0) * 100) / 100
+    const emptyQueue: QueueHealthSummary = {
+      queued: 0,
+      processing: 0,
+      completed: 0,
+      failed: 0,
+      partiallyFailed: 0,
+      cancelled: 0,
+      staleLeases: 0,
+      lastCompletedAt: null,
+      lastHeartbeatAt: null,
+    }
+    return {
+      generatedAtIso: new Date().toISOString(),
+      overallSeverity: 'critical',
+      queuesAvailable: false,
+      database: { status: 'unreachable', latencyMs: dbLatencyMs },
+      exportQueue: emptyQueue,
+      importQueue: emptyQueue,
+      dataQuality: {
+        totalIssues: 0,
+        healthy: false,
+        delegationChecksAvailable: false,
+        studentsMissingDepartment: 0,
+        facultyMissingDepartment: 0,
+        duplicateNormalizedEmails: 0,
+        invalidAccessGrantWindows: null,
+      },
+      recentFailures: [],
+      guidance: [
+        {
+          severity: 'critical',
+          message:
+            'Database connectivity check failed. Queue and integrity metrics are unavailable until connectivity is restored.',
+        },
+      ],
+    }
   }
 
   const [exportRows, importRows, failedExports, failedImports, integrity] = await Promise.all([
@@ -202,7 +240,10 @@ export async function getAdminSystemHealth(
     lastHeartbeatAt: imp?.last_heartbeat_at ? new Date(imp.last_heartbeat_at).toISOString() : null,
   }
 
-  const totalDataQualityIssues = Object.values(integrity.checks).reduce((sum, n) => sum + n, 0)
+  const totalDataQualityIssues = Object.values(integrity.checks).reduce<number>(
+    (sum, n) => sum + (n ?? 0),
+    0,
+  )
 
   const recentFailures: RecentJobFailure[] = [
     ...failedExports.map((j) => ({
@@ -232,12 +273,6 @@ export async function getAdminSystemHealth(
     .slice(0, 8)
 
   const guidance: Array<{ severity: HealthSeverity; message: string }> = []
-  if (dbStatus === 'unreachable') {
-    guidance.push({
-      severity: 'critical',
-      message: 'Database connectivity check failed. Retry shortly or verify database service availability.',
-    })
-  }
   if (exportQueue.staleLeases > 0 || importQueue.staleLeases > 0) {
     guidance.push({
       severity: 'critical',
@@ -278,6 +313,7 @@ export async function getAdminSystemHealth(
   return {
     generatedAtIso: new Date().toISOString(),
     overallSeverity,
+    queuesAvailable: true,
     database: {
       status: dbStatus,
       latencyMs: dbLatencyMs,
@@ -287,6 +323,7 @@ export async function getAdminSystemHealth(
     dataQuality: {
       totalIssues: totalDataQualityIssues,
       healthy: integrity.healthy,
+      delegationChecksAvailable: integrity.delegationChecksAvailable,
       studentsMissingDepartment: integrity.checks.studentsMissingDepartment,
       facultyMissingDepartment: integrity.checks.facultyMissingDepartment,
       duplicateNormalizedEmails: integrity.checks.duplicateNormalizedEmails,
