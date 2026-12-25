@@ -17,6 +17,7 @@ import { getStudentDevelopmentAnalytics } from '@/lib/server/services/analytics/
 import { getFacultyResearchAnalytics } from '@/lib/server/services/analytics/faculty-research'
 import { getVerificationAnalytics } from '@/lib/server/services/analytics/verification'
 import { runDataIntegrityAudit } from '@/lib/server/services/data-integrity'
+import { getAdminSystemHealth } from '@/lib/server/services/system-health'
 import {
   getAccessGrantOverviewCounts,
   canManageDelegations,
@@ -91,6 +92,7 @@ export default async function AdminPortalPage({
     facultyResearchAnalytics,
     verificationAnalytics,
     dataIntegrityAudit,
+    systemHealth,
     expiringDelegationsCount,
   ] = await Promise.all([
     activeTab === 'overview' && !filterError
@@ -125,6 +127,11 @@ export default async function AdminPortalPage({
     principal.permissions.includes('user:manage')
       ? runDataIntegrityAudit(principal)
       : Promise.resolve(null),
+    activeTab === 'data-quality' &&
+    allowedDeptIds === null &&
+    principal.permissions.includes('user:manage')
+      ? getAdminSystemHealth(principal)
+      : Promise.resolve(null),
     activeTab === 'overview' && isDelegatedAccessEnabled() && canManageDelegations(principal)
       ? getAccessGrantOverviewCounts(principal).then((c) => c.expiringSoon7d).catch(() => 0)
       : Promise.resolve(0),
@@ -146,6 +153,7 @@ export default async function AdminPortalPage({
           facultyResearchAnalytics={facultyResearchAnalytics}
           verificationAnalytics={verificationAnalytics}
           dataIntegrityAudit={dataIntegrityAudit}
+          systemHealth={systemHealth}
           expiringDelegationsCount={expiringDelegationsCount}
           showAccessManagementShortcut={isDelegatedAccessEnabled() && canManageDelegations(principal)}
           departments={departments}

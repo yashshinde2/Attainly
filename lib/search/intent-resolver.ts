@@ -176,10 +176,10 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
   {
     id: 'intent:admin:data-quality',
     category: 'PAGE',
-    title: 'Data Quality & Integrity',
-    subtitle: 'Institutional integrity checks and missing department review',
+    title: 'Data Quality & System Health',
+    subtitle: 'Operational health, queue status, integrity checks & missing departments',
     href: '/admin?tab=data-quality',
-    aliases: ['data quality', 'data integrity', 'missing department', 'integrity audit'],
+    aliases: ['data quality', 'data integrity', 'missing department', 'integrity audit', 'system health', 'health center', 'failed jobs', 'export queue'],
     requiredAnyPermission: ['user:manage', 'report:view'],
   },
   {
