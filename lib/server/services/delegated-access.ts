@@ -68,7 +68,7 @@ import { z } from 'zod'
 const attendanceMarkSchema = z.object({
   eventId: z.string().trim().min(1),
   participationId: z.string().trim().min(1),
-  expectedAttendanceStatus: z.string().trim().min(1).optional(),
+  expectedAttendanceStatus: z.string().trim().min(1),
   expectedVersion: z.number().int().positive().optional(),
   attendanceStatus: z.enum(['PRESENT', 'ABSENT']),
 })
@@ -646,10 +646,7 @@ export async function markDelegatedEventAttendance(
       throw new ClientError('This record requires administrator review.', 409)
     }
 
-    if (
-      input.expectedAttendanceStatus !== undefined &&
-      part.attendanceStatus !== input.expectedAttendanceStatus
-    ) {
+    if (part.attendanceStatus !== input.expectedAttendanceStatus) {
       throw new ClientError(
         'Attendance was updated by another operator. Refresh the roster and try again.',
         409,
@@ -661,7 +658,7 @@ export async function markDelegatedEventAttendance(
         institutionId: principal.institutionId,
         id: part.id,
         eventId: input.eventId,
-        attendanceStatus: input.expectedAttendanceStatus ?? part.attendanceStatus,
+        attendanceStatus: input.expectedAttendanceStatus,
         ...(decision.source === 'DELEGATED_GRANT'
           ? {
               userId: { not: principal.userId },

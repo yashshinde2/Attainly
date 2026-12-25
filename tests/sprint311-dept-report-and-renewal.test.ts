@@ -243,6 +243,7 @@ test('Sprint 3.1.1 PG17: department report delegation, student denial, aggregate
       () => markDelegatedEventAttendance(facP, {
         eventId: openEvt.id,
         participationId: winnerPart.id,
+        expectedAttendanceStatus: winnerPart.attendanceStatus,
         attendanceStatus: 'ABSENT',
       }),
       /requires administrator review/i,

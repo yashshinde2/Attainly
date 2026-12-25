@@ -291,6 +291,7 @@ test('Sprint 3.0 Security Matrix PG17: faculty/student grants, isolation, expiry
         () => markDelegatedEventAttendance(stuAP, {
           eventId: evt1.id,
           participationId: selfPart.id,
+          expectedAttendanceStatus: selfPart.attendanceStatus,
           attendanceStatus: 'PRESENT',
         }),
         /own attendance/i,

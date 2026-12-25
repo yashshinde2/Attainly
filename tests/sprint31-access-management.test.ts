@@ -154,6 +154,7 @@ test('Sprint 3.1 PG17: overview counts, protected attendance, aggregate export, 
         () => markDelegatedEventAttendance(facP, {
           eventId: openEvent.id,
           participationId: protectedPart!.id,
+          expectedAttendanceStatus: protectedPart!.attendanceStatus,
           attendanceStatus: 'PRESENT',
         }),
         /requires administrator review/i,
