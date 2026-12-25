@@ -6,10 +6,13 @@ const RUNTIME_URL =
   process.env.DATABASE_URL ??
   'postgresql://attainly_runtime:ci_pg17_runtime_pw@127.0.0.1:55435/attainly_13d'
 const ADMIN_URL =
+  process.env.DIRECT_URL ??
   process.env.ADMIN_DATABASE_URL ??
   'postgresql://postgres:postgres@127.0.0.1:55435/attainly_13d'
 
-process.env.DATABASE_URL = RUNTIME_URL
+if (!process.env.DATABASE_URL) {
+  process.env.DATABASE_URL = RUNTIME_URL
+}
 
 import type { AuthenticatedPrincipal } from '../lib/server/authorization'
 import {
