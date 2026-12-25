@@ -10,11 +10,18 @@ import { DelegatedEventWorkspace } from '@/components/delegation/delegated-event
 
 export default async function DelegatedEventPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ eventId: string }>
+  searchParams: Promise<{ page?: string; q?: string; attendanceStatus?: string }>
 }) {
   const principal = await getCurrentPrincipal()
   const { eventId } = await params
+  const sp = await searchParams
+  const page = Math.max(1, Number.parseInt(sp.page ?? '1', 10) || 1)
+  const pageSize = 25
+  const search = sp.q?.trim() || undefined
+  const attendanceStatus = sp.attendanceStatus?.trim() || undefined
 
   const [sumDec, partDec, attDec, repDec, expDec] = await Promise.all([
     authorizeResourceAction(principal, { resourceType: 'EVENT', eventId, capability: 'EVENT_SUMMARY_VIEW' }),
@@ -45,7 +52,14 @@ export default async function DelegatedEventPage({
 
   const [summary, participants, report] = await Promise.all([
     getDelegatedEventSummary(principal, eventId),
-    partDec.allowed ? listDelegatedEventParticipants(principal, eventId, { limit: 25 }) : Promise.resolve(null),
+    partDec.allowed
+      ? listDelegatedEventParticipants(principal, eventId, {
+          offset: (page - 1) * pageSize,
+          limit: pageSize,
+          search,
+          attendanceStatus,
+        })
+      : Promise.resolve(null),
     repDec.allowed ? getDelegatedEventReport(principal, eventId) : Promise.resolve(null),
   ])
 
@@ -54,6 +68,10 @@ export default async function DelegatedEventPage({
       <DelegatedEventWorkspace
         event={summary}
         participants={participants}
+        page={page}
+        pageSize={pageSize}
+        search={search ?? ''}
+        attendanceStatus={attendanceStatus ?? ''}
         report={report}
         canMarkAttendance={attDec.allowed}
         canExportReport={expDec.allowed}

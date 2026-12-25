@@ -42,16 +42,33 @@ interface EventReport {
 export function DelegatedEventWorkspace({
   event,
   participants,
+  page = 1,
+  pageSize = 25,
+  search = '',
+  attendanceStatus = '',
   report,
   canMarkAttendance,
   canExportReport,
 }: {
   event: EventSummary
   participants: { total: number; items: ParticipantRow[] } | null
+  page?: number
+  pageSize?: number
+  search?: string
+  attendanceStatus?: string
   report: EventReport | null
   canMarkAttendance: boolean
   canExportReport: boolean
 }) {
+  const totalPages = participants ? Math.max(1, Math.ceil(participants.total / pageSize)) : 1
+  const buildPageHref = (targetPage: number) => {
+    const sp = new URLSearchParams()
+    if (search) sp.set('q', search)
+    if (attendanceStatus) sp.set('attendanceStatus', attendanceStatus)
+    if (targetPage > 1) sp.set('page', String(targetPage))
+    const qs = sp.toString()
+    return qs ? `/responsibilities/${event.id}?${qs}` : `/responsibilities/${event.id}`
+  }
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
@@ -201,6 +218,29 @@ export function DelegatedEventWorkspace({
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <nav aria-label="Participant pagination" className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+              <span>
+                Page {page} of {totalPages} ({participants.total} matching)
+              </span>
+              <div className="flex gap-1.5">
+                {page > 1 ? (
+                  <Link href={buildPageHref(page - 1)} className="rounded-lg border border-border px-2.5 py-1 text-foreground hover:bg-muted">
+                    Previous
+                  </Link>
+                ) : (
+                  <span className="rounded-lg border border-border/50 px-2.5 py-1 opacity-50">Previous</span>
+                )}
+                {page < totalPages ? (
+                  <Link href={buildPageHref(page + 1)} className="rounded-lg border border-border px-2.5 py-1 text-foreground hover:bg-muted">
+                    Next
+                  </Link>
+                ) : (
+                  <span className="rounded-lg border border-border/50 px-2.5 py-1 opacity-50">Next</span>
+                )}
+              </div>
+            </nav>
+          )}
         </section>
       )}
     </div>

@@ -296,6 +296,9 @@ export async function createEventAccessGrant(
   if (input.expiresAt.getTime() <= input.validFrom.getTime()) {
     throw new ClientError('expiresAt must be strictly after validFrom.', 400)
   }
+  if (input.expiresAt.getTime() <= Date.now()) {
+    throw new ClientError('New delegated grants cannot already be expired at creation.', 400)
+  }
 
   return prisma.$transaction(async (tx) => {
     const [recipient, event] = await Promise.all([
@@ -319,6 +322,13 @@ export async function createEventAccessGrant(
       throw new ClientError('Event not found in this institution.', 404)
     }
     const validatedCaps = validateCapabilitySetForRecipient(input.capabilities, roleCat)
+    const nonEventCap = validatedCaps.find((c) => !c.startsWith('EVENT_'))
+    if (nonEventCap) {
+      throw new ClientError(
+        `Capability "${nonEventCap}" is not valid for EVENT delegated access grants.`,
+        400,
+      )
+    }
 
     // Advisory lock scoped to (institution, recipient, event) prevents concurrent duplicate active grants.
     const lockKey = `${principal.institutionId}:${input.recipientUserId}:${input.eventId}`
@@ -475,7 +485,7 @@ export async function getDelegatedEventSummary(
 export async function listDelegatedEventParticipants(
   principal: AuthenticatedPrincipal,
   eventId: string,
-  options: { offset?: number; limit?: number } = {},
+  options: { offset?: number; limit?: number; search?: string; attendanceStatus?: string } = {},
 ) {
   const decision = await requireResourceAccess(principal, {
     resourceType: 'EVENT',
@@ -485,10 +495,27 @@ export async function listDelegatedEventParticipants(
   const take = Math.min(100, Math.max(1, options.limit ?? 50))
   const skip = Math.max(0, options.offset ?? 0)
   const isMinimalStudent = decision.visibility === 'MINIMAL_STUDENT'
+  const q = options.search?.trim() ?? ''
+  const attFilter = options.attendanceStatus?.trim().toUpperCase() ?? ''
 
   const where: Prisma.EventParticipationWhereInput = {
     institutionId: principal.institutionId,
     eventId,
+    ...(q.length >= 2
+      ? {
+          user: {
+            OR: [
+              { firstName: { contains: q, mode: 'insensitive' } },
+              { lastName: { contains: q, mode: 'insensitive' } },
+            ],
+          },
+        }
+      : {}),
+    ...(attFilter && ['PENDING', 'PRESENT', 'ABSENT', 'ATTENDED'].includes(attFilter)
+      ? attFilter === 'PRESENT'
+        ? { attendanceStatus: { in: ['PRESENT', 'ATTENDED'] } }
+        : { attendanceStatus: attFilter }
+      : {}),
   }
   const [total, rows] = await Promise.all([
     prisma.eventParticipation.count({ where }),
@@ -622,6 +649,7 @@ export async function markDelegatedEventAttendance(
         institutionId: principal.institutionId,
         id: part.id,
         eventId: input.eventId,
+        attendanceStatus: part.attendanceStatus,
         ...(decision.source === 'DELEGATED_GRANT'
           ? {
               userId: { not: principal.userId },
@@ -690,6 +718,7 @@ export async function getDelegatedEventReport(
       attendanceStatus: true,
       confirmedAt: true,
       role: true,
+      position: true,
       certificateUrl: true,
     },
   })
@@ -710,7 +739,7 @@ export async function getDelegatedEventReport(
     if (r.attendanceStatus === 'PRESENT' || r.attendanceStatus === 'ATTENDED') attended++
     else if (r.attendanceStatus === 'ABSENT') absent++
     else pending++
-    if (r.role === 'WINNER') winners++
+    if (r.role === 'WINNER' || Boolean((r as { position?: string | null }).position?.trim())) winners++
     if (r.certificateUrl) certificates++
   }
 
@@ -1062,6 +1091,9 @@ export async function renewAccessGrant(
   if (input.expiresAt.getTime() <= input.validFrom.getTime()) {
     throw new ClientError('expiresAt must be strictly after validFrom.', 400)
   }
+  if (input.expiresAt.getTime() <= Date.now()) {
+    throw new ClientError('New delegated grants cannot already be expired at creation.', 400)
+  }
   const now = new Date()
 
   return prisma.$transaction(async (tx) => {
@@ -1239,6 +1271,9 @@ export async function createDepartmentReportGrant(
   }
   if (input.expiresAt.getTime() <= input.validFrom.getTime()) {
     throw new ClientError('expiresAt must be strictly after validFrom.', 400)
+  }
+  if (input.expiresAt.getTime() <= Date.now()) {
+    throw new ClientError('New delegated grants cannot already be expired at creation.', 400)
   }
 
   return prisma.$transaction(async (tx) => {

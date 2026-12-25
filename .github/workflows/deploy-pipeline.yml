@@ -67,7 +67,9 @@ jobs:
       - name: TypeScript typecheck
         run: pnpm exec tsc --noEmit
       - name: Run mandatory PG17 automated tests (restricted runtime role)
-        run: pnpm test
+        run: |
+          pnpm exec tsx --import ./tests/server-only-stub.mjs --test --test-concurrency=2 $(ls tests/*.test.ts | grep -v 'phase13d4a-and-13d5.test.ts')
+          pnpm exec tsx --import ./tests/server-only-stub.mjs --test tests/phase13d4a-and-13d5.test.ts
       - name: Production Next.js build
         run: pnpm build
 

@@ -253,60 +253,59 @@ export async function getAdminCommandOverview(input: {
     ...(deptIdsParam ? { departmentId: { in: deptIdsParam } } : {}),
   }
 
-  const [studentCompletenessRows, facultyCompletenessRows] = await Promise.all([
-    prisma.studentProfile.findMany({
-      where: studentScope,
-      take: 250,
-      orderBy: { updatedAt: 'desc' },
-      select: {
-        phone: true,
-        enrollmentNumber: true,
-        departmentId: true,
-        user: { select: { _count: { select: { eventEntries: true } } } },
-        _count: {
-          select: {
-            education: true,
-            semesterRecords: true,
-            achievements: true,
-            certifications: true,
-            researchPapers: true,
-            patents: true,
-            projects: true,
-            internships: true,
-            skills: true,
-          },
+  // Run sequentially to halve peak pool connection demand under concurrent dashboard bursts.
+  const studentCompletenessRows = await prisma.studentProfile.findMany({
+    where: studentScope,
+    take: 250,
+    orderBy: { updatedAt: 'desc' },
+    select: {
+      phone: true,
+      enrollmentNumber: true,
+      departmentId: true,
+      user: { select: { _count: { select: { eventEntries: true } } } },
+      _count: {
+        select: {
+          education: true,
+          semesterRecords: true,
+          achievements: true,
+          certifications: true,
+          researchPapers: true,
+          patents: true,
+          projects: true,
+          internships: true,
+          skills: true,
         },
       },
-    }),
-    prisma.facultyProfile.findMany({
-      where: facultyScope,
-      take: 250,
-      orderBy: { updatedAt: 'desc' },
-      select: {
-        phone: true,
-        office: true,
-        linkedinUrl: true,
-        orcidId: true,
-        employeeId: true,
-        departmentId: true,
-        _count: {
-          select: {
-            education: true,
-            experiences: true,
-            certifications: true,
-            researchPapers: true,
-            patents: true,
-            developmentPrograms: true,
-            teachingLoads: true,
-            publicationLinks: true,
-            researchGrants: true,
-            consultancies: true,
-            contributions: true,
-          },
+    },
+  })
+  const facultyCompletenessRows = await prisma.facultyProfile.findMany({
+    where: facultyScope,
+    take: 250,
+    orderBy: { updatedAt: 'desc' },
+    select: {
+      phone: true,
+      office: true,
+      linkedinUrl: true,
+      orcidId: true,
+      employeeId: true,
+      departmentId: true,
+      _count: {
+        select: {
+          education: true,
+          experiences: true,
+          certifications: true,
+          researchPapers: true,
+          patents: true,
+          developmentPrograms: true,
+          teachingLoads: true,
+          publicationLinks: true,
+          researchGrants: true,
+          consultancies: true,
+          contributions: true,
         },
       },
-    }),
-  ])
+    },
+  })
 
   const studentAvgPct =
     studentCompletenessRows.length > 0
