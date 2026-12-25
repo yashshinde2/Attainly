@@ -646,6 +646,7 @@ export async function listVerificationCenterQueuePaged(input: {
   overdueOnly?: boolean
   assignedToMe?: boolean
   unassignedOnly?: boolean
+  missingEvidenceOnly?: boolean
   limit?: number
   offset?: number
 }): Promise<VerificationCenterPageResult> {
@@ -666,6 +667,7 @@ export async function listVerificationCenterQueue(input: {
   overdueOnly?: boolean
   assignedToMe?: boolean
   unassignedOnly?: boolean
+  missingEvidenceOnly?: boolean
   limit?: number
   offset?: number
 }): Promise<VerificationCenterItem[]> {
@@ -682,6 +684,7 @@ async function listVerificationCenterQueueInternal(input: {
   overdueOnly?: boolean
   assignedToMe?: boolean
   unassignedOnly?: boolean
+  missingEvidenceOnly?: boolean
   limit?: number
   offset?: number
 }): Promise<{ rows: VerificationCenterItem[]; totalCount: number }> {
@@ -984,10 +987,18 @@ async function listVerificationCenterQueueInternal(input: {
   if (selectedBranches.length === 0) return { rows: [], totalCount: 0 }
 
   const unionSql = Prisma.join(selectedBranches.map((b) => b.sql), ' UNION ALL ')
-  const assignedCond = input.assignedToMe
-    ? Prisma.sql`WHERE va."assignedToUserId" = ${input.principal.userId}`
-    : input.unassignedOnly
-      ? Prisma.sql`WHERE va."assignedToUserId" IS NULL`
+  const whereClauses: Prisma.Sql[] = []
+  if (input.assignedToMe) {
+    whereClauses.push(Prisma.sql`va."assignedToUserId" = ${input.principal.userId}`)
+  } else if (input.unassignedOnly) {
+    whereClauses.push(Prisma.sql`va."assignedToUserId" IS NULL`)
+  }
+  if (input.missingEvidenceOnly) {
+    whereClauses.push(Prisma.sql`q.file_url IS NULL`)
+  }
+  const assignedCond =
+    whereClauses.length > 0
+      ? Prisma.sql`WHERE ${Prisma.join(whereClauses, ' AND ')}`
       : Prisma.empty
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 500)
   const offset = Math.max(input.offset ?? 0, 0)

@@ -255,7 +255,10 @@ export function AccessManagementWorkspace({
 
   const selectedDeptLabel = departments.find((d) => d.id === selectedDeptId)?.code ?? '—'
   const selectedAyLabel = academicYears.find((a) => a.id === selectedAyId)?.label ?? '—'
-  const selectedEventLabel = events.find((e) => e.id === selectedEventId)?.title ?? '—'
+  const selectedEventLabel =
+    eventItems.find((e) => e.id === selectedEventId)?.title ??
+    events.find((e) => e.id === selectedEventId)?.title ??
+    '—'
   const canSubmitNew =
     !createPending &&
     Boolean(selectedRecipient) &&
@@ -721,22 +724,60 @@ export function AccessManagementWorkspace({
             </div>
           </div>
 
-          {/* Human-readable Review Summary */}
-          <div className="rounded-xl border border-border/80 bg-muted/30 p-3.5 text-xs space-y-1">
-            <div className="font-semibold text-foreground">Review Summary</div>
-            <p className="text-muted-foreground">
-              Recipient: <strong className="text-foreground">{selectedRecipient?.name ?? 'Not selected'}</strong>
-              {selectedRecipient ? ` (${selectedRecipient.roleKey})` : ''} ·{' '}
-              Scope:{' '}
-              <strong className="text-foreground">
-                {resourceType === 'EVENT'
-                  ? selectedEventLabel
-                  : `${selectedDeptLabel} · AY ${selectedAyLabel} · ${selectedPreset.replace(/_/g, ' ')}`}
-              </strong>
-            </p>
-            <p className="text-muted-foreground">
-              Allowed: <strong className="text-foreground">{selectedCaps.map((c) => DELEGATED_CAPABILITY_REGISTRY[c].label).join(', ') || 'None'}</strong>
-            </p>
+          {/* Human-readable Permission Review */}
+          <div className="rounded-xl border border-border/80 bg-muted/30 p-4 text-xs space-y-2" data-testid="grant-permission-preview">
+            <div className="font-semibold text-foreground">Permission Review (Before Confirming)</div>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              <p className="text-muted-foreground">
+                Recipient:{' '}
+                <strong className="text-foreground">
+                  {selectedRecipient
+                    ? `${selectedRecipient.name} (${selectedRecipient.roleKey}${selectedRecipient.departmentCode ? ` · ${selectedRecipient.departmentCode}` : ''})`
+                    : 'Not selected'}
+                </strong>
+              </p>
+              <p className="text-muted-foreground">
+                Scope:{' '}
+                <strong className="text-foreground">
+                  {resourceType === 'EVENT'
+                    ? selectedEventLabel
+                    : `${selectedDeptLabel} · AY ${selectedAyLabel} · ${selectedPreset.replace(/_/g, ' ')}`}
+                </strong>
+              </p>
+            </div>
+            <div className="grid gap-2 pt-1 sm:grid-cols-2">
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5">
+                <div className="font-semibold text-emerald-800 dark:text-emerald-300">Will be able to</div>
+                {selectedCaps.length > 0 ? (
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                    {selectedCaps.map((c) => (
+                      <li key={c}>{DELEGATED_CAPABILITY_REGISTRY[c].label}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-muted-foreground">No capabilities selected.</p>
+                )}
+              </div>
+              <div className="rounded-lg border border-border bg-background/70 p-2.5">
+                <div className="font-semibold text-foreground">Will NOT be able to</div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                  <li>Change permanent RBAC role or institution settings</li>
+                  <li>Verify or approve institutional records</li>
+                  {resourceType === 'EVENT' ? (
+                    <>
+                      <li>Mark or alter their own event attendance</li>
+                      <li>Edit confirmed, winner, or issued certificate records</li>
+                      <li>Access other events outside this selection</li>
+                    </>
+                  ) : (
+                    <>
+                      <li>View other departments, academic years, or report presets</li>
+                      <li>Modify institutional data (read-only delegated view)</li>
+                    </>
+                  )}
+                </ul>
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

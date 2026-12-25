@@ -14,6 +14,8 @@ import type { EventAnalyticsResult, HackathonAnalyticsResult } from '@/lib/serve
 import type { StudentDevelopmentAnalyticsResult } from '@/lib/server/services/analytics/student-development'
 import type { FacultyResearchAnalyticsResult } from '@/lib/server/services/analytics/faculty-research'
 import type { VerificationAnalyticsResult } from '@/lib/server/services/analytics/verification'
+import type { DataIntegrityAuditResult } from '@/lib/server/services/data-integrity'
+import { DataIntegrityPanel } from '@/components/admin/data-integrity-panel'
 import { PageHeader } from '@/components/shared/attainly-ui'
 import {
   AnalyticsActionCenter,
@@ -56,6 +58,7 @@ export function AdminCommandOverviewClient({
   studentDevAnalytics,
   facultyResearchAnalytics,
   verificationAnalytics,
+  dataIntegrityAudit = null,
   expiringDelegationsCount = 0,
   showAccessManagementShortcut = false,
   departments,
@@ -76,6 +79,7 @@ export function AdminCommandOverviewClient({
   studentDevAnalytics: StudentDevelopmentAnalyticsResult | null
   facultyResearchAnalytics: FacultyResearchAnalyticsResult | null
   verificationAnalytics: VerificationAnalyticsResult | null
+  dataIntegrityAudit?: DataIntegrityAuditResult | null
   expiringDelegationsCount?: number
   showAccessManagementShortcut?: boolean
   departments: DepartmentWithCourseCount[]
@@ -594,6 +598,9 @@ export function AdminCommandOverviewClient({
             <AnalyticsKpi label="Missing Evidence" value={verificationAnalytics.missingEvidenceCount} href={reportLink('DATA_QUALITY')} />
           </div>
           <p className="text-xs text-muted-foreground">{verificationAnalytics.scopeNote}</p>
+          {dataIntegrityAudit && (
+            <DataIntegrityPanel audit={dataIntegrityAudit} departments={departments} />
+          )}
         </div>
       )}
     </div>

@@ -220,7 +220,13 @@ export function AdminVerificationCenterClient({
     createdAt: Date
   }>
   filters: Record<string, string>
-  quickViewCounts?: { allPending: number; assignedToMe: number; overdue: number }
+  quickViewCounts?: {
+    allPending: number
+    unassigned?: number
+    assignedToMe: number
+    overdue: number
+    missingEvidence?: number
+  }
 }) {
   const router = useRouter()
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
@@ -232,7 +238,7 @@ export function AdminVerificationCenterClient({
     setSelectedItemType(filters.itemType ?? '')
   }, [filters.itemType])
 
-  const filterKey = `${page}|${filters.itemType ?? ''}|${filters.departmentId ?? ''}|${filters.academicYear ?? ''}|${filters.overdueOnly ?? ''}|${filters.assignedToMe ?? ''}`
+  const filterKey = `${page}|${filters.itemType ?? ''}|${filters.departmentId ?? ''}|${filters.academicYear ?? ''}|${filters.overdueOnly ?? ''}|${filters.assignedToMe ?? ''}|${filters.unassignedOnly ?? ''}|${filters.missingEvidenceOnly ?? ''}`
   useEffect(() => {
     setSelectedKeys([])
   }, [filterKey])
@@ -258,6 +264,8 @@ export function AdminVerificationCenterClient({
     if (filters.academicYear) sp.set('academicYear', filters.academicYear)
     if (filters.overdueOnly) sp.set('overdueOnly', filters.overdueOnly)
     if (filters.assignedToMe) sp.set('assignedToMe', filters.assignedToMe)
+    if (filters.unassignedOnly) sp.set('unassignedOnly', filters.unassignedOnly)
+    if (filters.missingEvidenceOnly) sp.set('missingEvidenceOnly', filters.missingEvidenceOnly)
     if (targetPage > 1) sp.set('page', String(targetPage))
     const qs = sp.toString()
     return qs ? `/admin/verifications?${qs}` : '/admin/verifications'
@@ -401,19 +409,23 @@ export function AdminVerificationCenterClient({
         )}
 
         {quickViewCounts && (() => {
-          const buildViewHref = (view: 'all' | 'assigned' | 'overdue') => {
+          const buildViewHref = (view: 'all' | 'unassigned' | 'assigned' | 'overdue' | 'missing-evidence') => {
             const sp = new URLSearchParams()
             if (filters.departmentId) sp.set('departmentId', filters.departmentId)
             if (filters.academicYear) sp.set('academicYear', filters.academicYear)
             if (filters.itemType) sp.set('itemType', filters.itemType)
+            if (view === 'unassigned') sp.set('unassignedOnly', '1')
             if (view === 'assigned') sp.set('assignedToMe', '1')
             if (view === 'overdue') sp.set('overdueOnly', '1')
+            if (view === 'missing-evidence') sp.set('missingEvidenceOnly', '1')
             const qs = sp.toString()
             return qs ? `/admin/verifications?${qs}` : '/admin/verifications'
           }
+          const isUnassigned = filters.unassignedOnly === '1'
           const isAssigned = filters.assignedToMe === '1'
           const isOverdue = filters.overdueOnly === '1'
-          const isAll = !isAssigned && !isOverdue
+          const isMissingEvidence = filters.missingEvidenceOnly === '1'
+          const isAll = !isUnassigned && !isAssigned && !isOverdue && !isMissingEvidence
           const pillCls = (active: boolean) =>
             `inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
               active
@@ -428,6 +440,14 @@ export function AdminVerificationCenterClient({
                   {quickViewCounts.allPending}
                 </span>
               </Link>
+              {typeof quickViewCounts.unassigned === 'number' && (
+                <Link href={buildViewHref('unassigned')} className={pillCls(isUnassigned)}>
+                  <span>Unassigned</span>
+                  <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] dark:bg-white/15">
+                    {quickViewCounts.unassigned}
+                  </span>
+                </Link>
+              )}
               <Link href={buildViewHref('assigned')} className={pillCls(isAssigned)}>
                 <span>Assigned to Me</span>
                 <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] dark:bg-white/15">
@@ -440,6 +460,14 @@ export function AdminVerificationCenterClient({
                   {quickViewCounts.overdue}
                 </span>
               </Link>
+              {typeof quickViewCounts.missingEvidence === 'number' && (
+                <Link href={buildViewHref('missing-evidence')} className={pillCls(isMissingEvidence)}>
+                  <span>Missing Evidence</span>
+                  <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] dark:bg-white/15">
+                    {quickViewCounts.missingEvidence}
+                  </span>
+                </Link>
+              )}
             </nav>
           )
         })()}
@@ -554,40 +582,6 @@ export function AdminVerificationCenterClient({
               </div>
             ))}
           </div>
-        )}
-
-        {totalPages > 1 && (
-          <nav aria-label="Verification pagination" className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm">
-            <span className="text-muted-foreground">
-              Page {page} of {totalPages} ({totalCount} total)
-            </span>
-            <div className="flex items-center gap-2">
-              {page > 1 ? (
-                <Link
-                  href={buildPageHref(page - 1)}
-                  className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3.5 font-medium hover:bg-muted"
-                >
-                  Previous
-                </Link>
-              ) : (
-                <span className="inline-flex min-h-[40px] items-center rounded-xl border border-border/50 px-3.5 text-muted-foreground/50">
-                  Previous
-                </span>
-              )}
-              {page < totalPages ? (
-                <Link
-                  href={buildPageHref(page + 1)}
-                  className="inline-flex min-h-[40px] items-center rounded-xl border border-border px-3.5 font-medium hover:bg-muted"
-                >
-                  Next
-                </Link>
-              ) : (
-                <span className="inline-flex min-h-[40px] items-center rounded-xl border border-border/50 px-3.5 text-muted-foreground/50">
-                  Next
-                </span>
-              )}
-            </div>
-          </nav>
         )}
       </section>
     </div>

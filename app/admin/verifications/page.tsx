@@ -42,6 +42,8 @@ export default async function AdminVerificationsPage({
     academicYear,
     overdueOnly: params.overdueOnly === '1',
     assignedToMe: params.assignedToMe === '1',
+    unassignedOnly: params.unassignedOnly === '1',
+    missingEvidenceOnly: params.missingEvidenceOnly === '1',
     limit: PAGE_SIZE,
   }
 
@@ -54,7 +56,16 @@ export default async function AdminVerificationsPage({
     offset: 0,
   }
 
-  let [queueResult, history, reviewerUsers, allPendingCountRes, assignedCountRes, overdueCountRes] = await Promise.all([
+  let [
+    queueResult,
+    history,
+    reviewerUsers,
+    allPendingCountRes,
+    unassignedCountRes,
+    assignedCountRes,
+    overdueCountRes,
+    missingEvidenceCountRes,
+  ] = await Promise.all([
     listVerificationCenterQueuePaged({
       ...queueQuery,
       offset: (requestedPage - 1) * PAGE_SIZE,
@@ -80,14 +91,18 @@ export default async function AdminVerificationsPage({
       orderBy: { firstName: 'asc' },
     }),
     listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: false, assignedToMe: false }),
+    listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: false, assignedToMe: false, unassignedOnly: true }),
     listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: false, assignedToMe: true }),
     listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: true, assignedToMe: false }),
+    listVerificationCenterQueuePaged({ ...baseCountScope, overdueOnly: false, assignedToMe: false, missingEvidenceOnly: true }),
   ])
 
   const quickViewCounts = {
     allPending: allPendingCountRes.totalCount,
+    unassigned: unassignedCountRes.totalCount,
     assignedToMe: assignedCountRes.totalCount,
     overdue: overdueCountRes.totalCount,
+    missingEvidence: missingEvidenceCountRes.totalCount,
   }
 
   const totalPages = Math.max(1, Math.ceil(queueResult.totalCount / PAGE_SIZE))
