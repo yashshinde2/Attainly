@@ -69,6 +69,7 @@ export function redactOperationalErrorMessage(raw: string | null | undefined): s
 
 export async function getAdminSystemHealth(
   principal: AuthenticatedPrincipal,
+  precomputedIntegrity?: Awaited<ReturnType<typeof runDataIntegrityAudit>>,
 ): Promise<AdminSystemHealthResult> {
   requirePermission(principal, 'user:manage')
   const allowedDepts = await resolveDepartmentScope(principal)
@@ -171,7 +172,7 @@ export async function getAdminSystemHealth(
         errorMessage: true,
       },
     }),
-    runDataIntegrityAudit(principal),
+    precomputedIntegrity ? Promise.resolve(precomputedIntegrity) : runDataIntegrityAudit(principal),
   ])
 
   const exp = exportRows[0]

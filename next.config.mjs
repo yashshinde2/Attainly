@@ -34,6 +34,11 @@ const withPWA = withPWAInit({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   turbopack: {},
+  compress: true,
+  poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ['lucide-react', '@base-ui/react'],
+  },
   serverExternalPackages: ['exceljs'],
   outputFileTracingIncludes: {
     '/**': ['./certificates/prod-ca-2021.crt'],

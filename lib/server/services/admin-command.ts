@@ -897,12 +897,16 @@ const batchSchema = z.object({
   courseId: z.string().trim().nullable().optional(),
 })
 
+const getCachedAcademicYears = cache(async (institutionId: string) =>
+  prisma.academicYear.findMany({
+    where: { institutionId },
+    orderBy: { startDate: 'desc' },
+  }),
+)
+
 export async function listAcademicYears(principal: AuthenticatedPrincipal) {
   checkAdminViewPermission(principal)
-  return prisma.academicYear.findMany({
-    where: { institutionId: principal.institutionId },
-    orderBy: { startDate: 'desc' },
-  })
+  return getCachedAcademicYears(principal.institutionId)
 }
 
 export async function createAcademicYear(principal: AuthenticatedPrincipal, raw: unknown) {

@@ -118,6 +118,9 @@ export function PortalShell({
     Array<{ id: string; category: string; title: string; subtitle: string; href: string }>
   >([])
   const searchSeqRef = useRef(0)
+  const searchCacheRef = useRef<
+    Map<string, { ts: number; results: Array<{ id: string; category: string; title: string; subtitle: string; href: string }> }>
+  >(new Map())
   const searchInputRef = useRef<HTMLInputElement>(null)
   const sheetPanelRef = useRef<HTMLDivElement>(null)
   const sheetCloseRef = useRef<HTMLButtonElement>(null)
@@ -138,6 +141,12 @@ export function PortalShell({
       setSearchResults([])
       return
     }
+    const cacheKey = q.toLowerCase()
+    const cached = searchCacheRef.current.get(cacheKey)
+    if (cached && Date.now() - cached.ts < 30_000) {
+      setSearchResults(cached.results)
+      return
+    }
     const seq = ++searchSeqRef.current
     const controller = new AbortController()
     const timer = setTimeout(async () => {
@@ -145,7 +154,14 @@ export function PortalShell({
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
         if (res.ok && seq === searchSeqRef.current) {
           const json = (await res.json()) as { results: typeof searchResults }
-          if (seq === searchSeqRef.current) setSearchResults(json.results ?? [])
+          const items = json.results ?? []
+          // Bounded in-memory per-tab cache (never persisted to browser storage)
+          if (searchCacheRef.current.size >= 30) {
+            const firstKey = searchCacheRef.current.keys().next().value
+            if (firstKey) searchCacheRef.current.delete(firstKey)
+          }
+          searchCacheRef.current.set(cacheKey, { ts: Date.now(), results: items })
+          if (seq === searchSeqRef.current) setSearchResults(items)
         }
       } catch {
         // Ignore aborted or transient search errors

@@ -80,7 +80,15 @@ export default async function AdminPortalPage({
     filterError = err instanceof Error ? err.message : 'Invalid filter selection.'
   }
 
+  // Run data integrity audit once and share it with System Health Center on the data-quality tab.
+  const canViewSystemHealth =
+    activeTab === 'data-quality' &&
+    allowedDeptIds === null &&
+    principal.permissions.includes('user:manage')
+
   // Lazy tab loading: fetch ONLY the active tab's analytics to keep TTFB fast and DB load bounded.
+  const dataIntegrityAudit = canViewSystemHealth ? await runDataIntegrityAudit(principal) : null
+
   const [
     overview,
     attentionInsights,
@@ -91,7 +99,6 @@ export default async function AdminPortalPage({
     studentDevAnalytics,
     facultyResearchAnalytics,
     verificationAnalytics,
-    dataIntegrityAudit,
     systemHealth,
     expiringDelegationsCount,
   ] = await Promise.all([
@@ -122,15 +129,8 @@ export default async function AdminPortalPage({
     (activeTab === 'overview' || activeTab === 'data-quality') && resolvedScope
       ? getVerificationAnalytics(resolvedScope)
       : Promise.resolve(null),
-    activeTab === 'data-quality' &&
-    allowedDeptIds === null &&
-    principal.permissions.includes('user:manage')
-      ? runDataIntegrityAudit(principal)
-      : Promise.resolve(null),
-    activeTab === 'data-quality' &&
-    allowedDeptIds === null &&
-    principal.permissions.includes('user:manage')
-      ? getAdminSystemHealth(principal)
+    canViewSystemHealth && dataIntegrityAudit
+      ? getAdminSystemHealth(principal, dataIntegrityAudit)
       : Promise.resolve(null),
     activeTab === 'overview' && isDelegatedAccessEnabled() && canManageDelegations(principal)
       ? getAccessGrantOverviewCounts(principal).then((c) => c.expiringSoon7d).catch(() => 0)
