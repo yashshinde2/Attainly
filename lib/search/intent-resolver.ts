@@ -41,7 +41,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Build and export student resume PDF',
     href: '/student/resume',
     aliases: ['my resume', 'resume', 'cv', 'download resume'],
-    requiredAnyPermission: ['student_profile:view_own'],
+    requiredAnyPermission: ['student_profile:read_own'],
   },
   {
     id: 'intent:student:research',
@@ -50,7 +50,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Research papers, publications, and patents',
     href: '/student/research',
     aliases: ['research paper', 'paper', 'patent', 'publication'],
-    requiredAnyPermission: ['student_profile:view_own'],
+    requiredAnyPermission: ['student_profile:read_own'],
   },
   {
     id: 'intent:student:career',
@@ -59,7 +59,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Placement offers and graduate outcome',
     href: '/student/career',
     aliases: ['job', 'placement', 'offer', 'career', 'package'],
-    requiredAnyPermission: ['student_profile:view_own'],
+    requiredAnyPermission: ['student_profile:read_own'],
   },
   {
     id: 'intent:student:documents',
@@ -68,7 +68,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Uploaded certificates and evidence vault',
     href: '/student/documents',
     aliases: ['my documents', 'documents', 'evidence', 'uploads'],
-    requiredAnyPermission: ['student_profile:view_own'],
+    requiredAnyPermission: ['student_profile:read_own'],
   },
 
   // Faculty destinations & actions
@@ -88,7 +88,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Academic year subjects, divisions & hours',
     href: '/faculty/experience',
     aliases: ['workload', 'teaching', 'teaching load', 'experience'],
-    requiredAnyPermission: ['faculty_profile:view_own'],
+    requiredAnyPermission: ['faculty_profile:read_own'],
   },
   {
     id: 'intent:faculty:cv',
@@ -97,7 +97,7 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'Faculty curriculum vitae & PDF export',
     href: '/faculty/cv',
     aliases: ['academic cv', 'cv', 'curriculum vitae', 'faculty cv'],
-    requiredAnyPermission: ['faculty_profile:view_own'],
+    requiredAnyPermission: ['faculty_profile:read_own'],
   },
   {
     id: 'intent:faculty:research',
@@ -105,8 +105,8 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     title: 'Faculty Research & Grants',
     subtitle: 'Publications, DOIs, patents, grants',
     href: '/faculty/research',
-    aliases: ['research paper', 'publication', 'grant', 'patent', 'doi', 'paper'],
-    requiredAnyPermission: ['faculty_profile:view_own'],
+    aliases: ['research paper', 'publication', 'grant', 'patent', 'doi', 'paper', 'faculty grants'],
+    requiredAnyPermission: ['faculty_profile:read_own'],
   },
 
   // Admin / Coordinator destinations & reports
@@ -154,6 +154,42 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     href: '/admin/verifications?assignedToMe=1',
     aliases: ['assigned to me', 'my verifications', 'my queue'],
     requiredAnyPermission: ['record:verify'],
+  },
+  {
+    id: 'intent:admin:unassigned-verifications',
+    category: 'ACTION',
+    title: 'Unassigned Verifications',
+    subtitle: 'Pending records awaiting reviewer assignment',
+    href: '/admin/verifications?unassignedOnly=1',
+    aliases: ['unassigned', 'unassigned verifications', 'unassigned queue'],
+    requiredAnyPermission: ['record:verify'],
+  },
+  {
+    id: 'intent:admin:missing-evidence',
+    category: 'ACTION',
+    title: 'Missing Evidence Queue',
+    subtitle: 'Pending records submitted without supporting documents',
+    href: '/admin/verifications?missingEvidenceOnly=1',
+    aliases: ['missing evidence', 'no attachment', 'missing documents', 'students with missing documents'],
+    requiredAnyPermission: ['record:verify'],
+  },
+  {
+    id: 'intent:admin:data-quality',
+    category: 'PAGE',
+    title: 'Data Quality & Integrity',
+    subtitle: 'Institutional integrity checks and missing department review',
+    href: '/admin?tab=data-quality',
+    aliases: ['data quality', 'data integrity', 'missing department', 'integrity audit'],
+    requiredAnyPermission: ['user:manage', 'report:view'],
+  },
+  {
+    id: 'intent:admin:report-data-quality',
+    category: 'REPORT',
+    title: 'Data Quality Report',
+    subtitle: 'Missing evidence, unverified records & audit gaps',
+    href: '/admin/reports?type=DATA_QUALITY',
+    aliases: ['data quality report', 'missing documents report', 'incomplete evidence'],
+    requiredAnyPermission: ['report:view'],
   },
   {
     id: 'intent:admin:report-placements',
@@ -242,8 +278,17 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     title: 'Access Management',
     subtitle: 'Manage time-bound event and department report delegations',
     href: '/admin/access-management',
-    aliases: ['manage access', 'grant access', 'revoke access', 'access management', 'expiring responsibilities'],
-    requiredAnyPermission: ['institution:manage', 'role:manage'],
+    aliases: ['manage access', 'grant access', 'revoke access', 'access management', 'delegation'],
+    requiredAnyPermission: ['institution:manage', 'user:manage'],
+  },
+  {
+    id: 'intent:admin:expiring-delegations',
+    category: 'ACTION',
+    title: 'Expiring Responsibilities',
+    subtitle: 'Delegated responsibilities expiring within 7 days',
+    href: '/admin/access-management?status=EXPIRING_SOON',
+    aliases: ['expiring responsibilities', 'expiring grants', 'expiring delegations', 'renew access'],
+    requiredAnyPermission: ['institution:manage', 'user:manage'],
   },
   {
     id: 'intent:shared:my-responsibilities',
@@ -252,9 +297,32 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     subtitle: 'View assigned event and department report responsibilities',
     href: '/responsibilities',
     aliases: ['my responsibilities', 'my assigned events', 'my delegated reports', 'responsibilities'],
-    requiredAnyPermission: ['faculty_profile:view_own', 'student_profile:view_own'],
+    requiredAnyPermission: ['faculty_profile:read_own', 'student_profile:read_own'],
   },
 ]
+
+function editDistanceAtMostOne(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  let j = 0
+  let edits = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++
+      j++
+    } else {
+      if (++edits > 1) return false
+      if (a.length > b.length) i++
+      else if (b.length > a.length) j++
+      else {
+        i++
+        j++
+      }
+    }
+  }
+  if (i < a.length || j < b.length) edits++
+  return edits <= 1
+}
 
 /**
  * Resolves up to `limit` deterministic, authorized navigation/action/report suggestions.
@@ -288,6 +356,15 @@ export function resolveAuthorizedSearchIntents(
     else {
       const hay = [title, subtitle, ...aliases].join(' ')
       if (tokens.every((t) => hay.includes(t))) rank = 3
+      else {
+        const hayWords = hay.split(' ').filter((w) => w.length >= 4)
+        const fuzzyHit = tokens.every(
+          (t) =>
+            hay.includes(t) ||
+            (t.length >= 4 && hayWords.some((w) => editDistanceAtMostOne(t, w))),
+        )
+        if (fuzzyHit) rank = 4
+      }
     }
     if (rank !== null) scored.push({ item, rank })
   }

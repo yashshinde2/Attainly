@@ -30,9 +30,11 @@ export function FacultyOverviewDashboard({
 }) {
   const { profileSummary, completeness, counts, notifications } = data
   const mandatory = completeness.mandatory
+  const nextRequirement = mandatory?.items.find((item) => !item.complete && item.href)
   const optional = completeness.optional
   const actionNotifications = notifications.filter((n) => n.severity === 'action_required')
   const infoNotifications = notifications.filter((n) => n.severity !== 'action_required')
+  const attentionCount = actionNotifications.length + (nextRequirement ? 1 : 0)
 
   const subtitleParts = [
     profileSummary.designation,
@@ -81,9 +83,9 @@ export function FacultyOverviewDashboard({
             <div className={`${styles.heading} pb-3`}>
               <div className="flex items-center gap-2.5">
                 <h2>Needs attention</h2>
-                {actionNotifications.length > 0 && (
+                {attentionCount > 0 && (
                   <span className="rounded-lg bg-[var(--canvas)] px-2.5 py-0.5 text-sm font-semibold text-[var(--ink)]">
-                    {actionNotifications.length}
+                    {attentionCount}
                   </span>
                 )}
               </div>
@@ -97,7 +99,27 @@ export function FacultyOverviewDashboard({
             </div>
 
             <div className="divide-y divide-[var(--stroke)] border-t border-[var(--stroke)]">
-              {actionNotifications.length === 0 ? (
+              {nextRequirement?.href && (
+                <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                  <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#fff0e5] text-[#c34917] dark:bg-[#382315] dark:text-[#ff9c73]">
+                      <Award size={20} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-base font-semibold text-[var(--ink)]">{nextRequirement.label}</p>
+                      <p className="text-sm text-[var(--subtle)]">Required for institutional profile &amp; Academic CV completeness</p>
+                    </div>
+                  </div>
+                  <Link
+                    href={nextRequirement.href}
+                    prefetch={false}
+                    className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-4 text-[15px] font-semibold text-[var(--ink)] hover:border-[var(--focus)] hover:text-[var(--focus)]"
+                  >
+                    Complete section
+                  </Link>
+                </div>
+              )}
+              {actionNotifications.length === 0 && !nextRequirement ? (
                 <div className="flex items-center gap-2.5 py-5 text-[15px] text-[var(--subtle)]">
                   <CheckCircle2 size={18} className="text-[#118565]" aria-hidden="true" />
                   <span>You are all caught up. No actions required.</span>

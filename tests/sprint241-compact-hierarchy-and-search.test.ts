@@ -40,7 +40,7 @@ test('Sprint 2.4.1 Search: bounded typo tolerance finds hackthon while keeping e
 })
 
 test('Sprint 2.4.1 Universal Search: deterministic intents are strictly authorized by principal permissions', () => {
-  const studentPerms = ['achievement:create_own', 'student_profile:edit_own', 'student_profile:view_own']
+  const studentPerms = ['achievement:create_own', 'student_profile:edit_own', 'student_profile:read_own']
   const studentHits = resolveAuthorizedSearchIntents(studentPerms, 'add achievement')
   assert.equal(studentHits[0]?.href, '/student/achievements')
 
@@ -49,7 +49,7 @@ test('Sprint 2.4.1 Universal Search: deterministic intents are strictly authoriz
   assert.deepEqual(resolveAuthorizedSearchIntents(studentPerms, 'placement report'), [])
 
   // Faculty receives Academic CV & FDP
-  const facultyPerms = ['faculty_profile:edit_own', 'faculty_profile:view_own']
+  const facultyPerms = ['faculty_profile:edit_own', 'faculty_profile:read_own']
   assert.equal(resolveAuthorizedSearchIntents(facultyPerms, 'academic cv')[0]?.href, '/faculty/cv')
   assert.equal(resolveAuthorizedSearchIntents(facultyPerms, 'fdp')[0]?.href, '/faculty/development')
 
