@@ -7,6 +7,9 @@ import { PrismaFacultyProfileRepository } from '@/lib/server/repositories/facult
 import { readOwnFacultyProfile } from '@/lib/server/services/faculty'
 import { getProfileCustomFields } from '@/lib/server/services/institution-config'
 import { CustomProfileFieldsCard } from '@/components/shared/custom-profile-fields'
+import { ProfileProjectShowcase, type ProfileShowcaseProject } from '@/components/shared/profile-project-showcase'
+import { prisma } from '@/lib/server/db'
+import { hasSprint708SyncColumns } from '@/lib/server/github/sync-service'
 import {
   isGitHubContributionsEnabled,
   isGitHubEnabled,
@@ -43,6 +46,43 @@ export default async function FacultyProfilePage() {
     ? await getProfileCustomFields(principal, { profileType: 'FACULTY', profileId: profile.id })
     : []
 
+  let showcaseProjects: ProfileShowcaseProject[] = []
+  if (profile) {
+    const hasSrc = await prisma.$queryRaw<Array<{ present: boolean }>>`
+      SELECT to_regclass('public."GitHubProjectSource"') IS NOT NULL AS "present"
+    `
+    if (hasSrc[0]?.present) {
+      const hasNewCols = await hasSprint708SyncColumns()
+      const rows = await prisma.gitHubProjectSource.findMany({
+        where: {
+          institutionId: principal.institutionId,
+          ownerUserId: principal.userId,
+          visibilityState: 'PROFILE_VISIBLE',
+          facultyProjectId: { not: null },
+        },
+        orderBy: [{ isFeatured: 'desc' }, { updatedAt: 'desc' }],
+        select: {
+          isFeatured: true,
+          ...(hasNewCols ? { liveDemoUrl: true } : {}),
+          facultyProject: {
+            select: { id: true, title: true, description: true, techStack: true, repositoryUrl: true },
+          },
+        },
+      })
+      showcaseProjects = rows
+        .filter((r) => Boolean(r.facultyProject))
+        .map((r) => ({
+          id: r.facultyProject!.id,
+          title: r.facultyProject!.title,
+          description: r.facultyProject!.description,
+          techStack: r.facultyProject!.techStack,
+          repositoryUrl: r.facultyProject!.repositoryUrl,
+          liveDemoUrl: hasNewCols ? ((r as { liveDemoUrl?: string | null }).liveDemoUrl ?? null) : null,
+          isFeatured: r.isFeatured,
+        }))
+    }
+  }
+
   return (
     <PortalDashboard
       portal="faculty"
@@ -53,6 +93,7 @@ export default async function FacultyProfilePage() {
             email={session?.user?.email ?? ''}
             profile={profile}
           />
+          <ProfileProjectShowcase projects={showcaseProjects} heading="Projects Showcase" />
           {showGitHubPanel && githubConnection && (
             <GitHubConnectionPanel
               target="FACULTY"

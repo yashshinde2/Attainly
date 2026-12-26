@@ -5,6 +5,7 @@ import { Edit3, ExternalLink, GitBranch, Plus, RefreshCw, Star, Trash2 } from 'l
 import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
 import {
   refreshImportedGitHubProject,
+  unlinkGitHubProjectSource,
   type RefreshImportedProjectResult,
 } from '@/app/actions/github-enrichment'
 import { ProjectSyncDiffPanel } from '@/components/github/project-sync-diff'
@@ -276,6 +277,17 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                   >
                     <RefreshCw size={11} className={refreshingId === p.githubSource.id ? 'animate-spin' : ''} />
                     Check for Updates
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm('Unlink this repository? Your local project and privacy setting will be preserved.')) return
+                      const out = await unlinkGitHubProjectSource(p.githubSource!.id)
+                      setRefreshMsg(out.ok ? 'Repository unlinked. Local project and privacy preserved.' : out.error || 'Unable to unlink.')
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 bg-background px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
+                  >
+                    Unlink
                   </button>
                 </form>
               )}

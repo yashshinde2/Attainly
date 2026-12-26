@@ -520,9 +520,12 @@ export async function importSelectedGitHubRepositories(
       }
 
       const now = new Date()
+      // Respect explicitly cleared homepage URLs (req.homepage === null must NOT fall back to repo.homepage).
+      const resolvedLiveDemoUrl =
+        req.homepage !== undefined ? sanitizeHomepageUrl(req.homepage) : repo.homepage
       const syncInitFields = hasNewCols
         ? {
-            liveDemoUrl: sanitizeHomepageUrl(req.homepage) ?? repo.homepage,
+            liveDemoUrl: resolvedLiveDemoUrl,
             previousSyncedDescription: description,
             previousSyncedTechStack: techStack,
             removedTechSuggestions: [] as string[],

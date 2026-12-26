@@ -280,20 +280,35 @@ export function GitHubConnectionPanel({
     setImporting(true)
     setError(null)
     try {
-      const payloadRepos = selectedList.map((d) => ({
-        repoId: d.repoId,
-        title: d.title.trim() || d.name,
-        description: d.description.trim() || null,
-        techStack: d.techStack
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean)
-          .slice(0, 12),
-        homepage: d.homepage.trim() || null,
-        visibilityState: d.visibilityState,
-        includeInResume: d.visibilityState === 'PROFILE_VISIBLE' ? d.includeInResume : false,
-        isFeatured: d.visibilityState === 'PROFILE_VISIBLE' ? d.isFeatured : false,
-      }))
+      const payloadRepos = selectedList.map((d) => {
+        const seen = new Set<string>()
+        const dedupedTech: string[] = []
+        for (const raw of d.techStack.split(',')) {
+          const t = raw.trim()
+          if (!t) continue
+          const k = t.toLowerCase()
+          if (!seen.has(k)) {
+            seen.add(k)
+            dedupedTech.push(t)
+          }
+        }
+        return {
+          repoId: d.repoId,
+          title: d.title.trim() || d.name,
+          description: d.description.trim() || null,
+          techStack: dedupedTech,
+          homepage: d.homepage.trim() || null,
+          visibilityState: d.visibilityState,
+          includeInResume: d.visibilityState === 'PROFILE_VISIBLE' ? d.includeInResume : false,
+          isFeatured: d.visibilityState === 'PROFILE_VISIBLE' ? d.isFeatured : false,
+        }
+      })
+      const overLimitRepo = payloadRepos.find((r) => r.techStack.length > 12)
+      if (overLimitRepo) {
+        throw new Error(
+          `${overLimitRepo.title} has ${overLimitRepo.techStack.length} technologies (maximum 12). Remove extras before importing.`,
+        )
+      }
       const res = await fetch('/api/github/repositories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
