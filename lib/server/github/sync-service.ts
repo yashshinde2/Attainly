@@ -49,6 +49,19 @@ export function computeProjectSyncVersion(input: {
  * F01: Verifies ALL 6 Sprint 7.0.8 columns exist before any query reads or writes them.
  * Keeps application 100% compatible with the live 16-migration Supabase database.
  */
+export async function hasUnlinkedAtColumn(): Promise<boolean> {
+  const rows = await prisma.$queryRaw<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'GitHubProjectSource'
+        AND column_name = 'unlinkedAt'
+    ) AS "present"
+  `
+  return Boolean(rows[0]?.present)
+}
+
 export async function hasSprint708SyncColumns(): Promise<boolean> {
   const rows = await prisma.$queryRaw<Array<{ cnt: number }>>`
     SELECT count(*)::int AS "cnt"
@@ -153,6 +166,7 @@ export async function applyProjectUpdatesService(
   }
 
   const hasNewCols = await hasSprint708SyncColumns()
+  const hasUnlinkCol = await hasUnlinkedAtColumn()
 
   try {
     const newSyncVersion = await prisma.$transaction(async (tx) => {
@@ -172,25 +186,49 @@ export async function applyProjectUpdatesService(
       }
 
       // 2. Lock GitHubProjectSource second
-      const srcRows = await tx.$queryRaw<
-        Array<{
-          id: string
-          ownerUserId: string
-          githubOwnerId: bigint
-          studentProjectId: string | null
-          facultyProjectId: string | null
-          updatedAt: Date
-        }>
-      >`
-        SELECT "id", "ownerUserId", "githubOwnerId", "studentProjectId", "facultyProjectId", "updatedAt"
-        FROM "GitHubProjectSource"
-        WHERE "institution_id" = ${principal.institutionId}
-          AND "id" = ${parsed.data.sourceId}
-        FOR UPDATE
-      `
+      const srcRows = hasUnlinkCol
+        ? await tx.$queryRaw<
+            Array<{
+              id: string
+              ownerUserId: string
+              githubOwnerId: bigint
+              studentProjectId: string | null
+              facultyProjectId: string | null
+              updatedAt: Date
+              unlinkedAt: Date | null
+            }>
+          >`
+            SELECT "id", "ownerUserId", "githubOwnerId", "studentProjectId", "facultyProjectId", "updatedAt", "unlinkedAt"
+            FROM "GitHubProjectSource"
+            WHERE "institution_id" = ${principal.institutionId}
+              AND "id" = ${parsed.data.sourceId}
+            FOR UPDATE
+          `
+        : await tx.$queryRaw<
+            Array<{
+              id: string
+              ownerUserId: string
+              githubOwnerId: bigint
+              studentProjectId: string | null
+              facultyProjectId: string | null
+              updatedAt: Date
+              unlinkedAt?: Date | null
+            }>
+          >`
+            SELECT "id", "ownerUserId", "githubOwnerId", "studentProjectId", "facultyProjectId", "updatedAt"
+            FROM "GitHubProjectSource"
+            WHERE "institution_id" = ${principal.institutionId}
+              AND "id" = ${parsed.data.sourceId}
+            FOR UPDATE
+          `
       const src = srcRows[0]
       if (!src || src.ownerUserId !== principal.userId) {
         throw new SyncValidationError('Linked GitHub project not found.')
+      }
+      if (src.unlinkedAt) {
+        throw new SyncValidationError(
+          'This repository has been unlinked. Relink it explicitly to resume synchronization.',
+        )
       }
       if (conn.githubUserId !== src.githubOwnerId) {
         throw new SyncValidationError(
@@ -341,6 +379,13 @@ export async function linkManualProjectToGitHubService(
     return { ok: false, error: 'You do not have permission to link this project.' }
   }
 
+  const hasUnlinkCol = await hasUnlinkedAtColumn()
+  const hasNewCols = await hasSprint708SyncColumns()
+  // Fix 3: Normalize visibility & inclusion BEFORE branching so both new AND relinked sources obey it!
+  const linkVis =
+    input.visibilityState === 'PROFILE_VISIBLE' ? 'PROFILE_VISIBLE' : 'PRIVATE_REVIEW'
+  const linkInclude = linkVis === 'PROFILE_VISIBLE' && Boolean(input.includeInResume)
+
   try {
     const sourceId = await prisma.$transaction(async (tx) => {
       // Verify project belongs to this principal in this institution
@@ -386,10 +431,11 @@ export async function linkManualProjectToGitHubService(
         if (!proj) throw new SyncValidationError('Manual project not found for this account.')
       }
 
-      // Check existing link on the target project
+      // Check existing ACTIVE link on the target project (unlinked rows do not block relinking)
       const existingByProj = await tx.gitHubProjectSource.findFirst({
         where: {
           institutionId: principal.institutionId,
+          ...(hasUnlinkCol ? { unlinkedAt: null } : {}),
           ...(input.target === 'STUDENT'
             ? { studentProjectId: input.projectId }
             : { facultyProjectId: input.projectId }),
@@ -409,15 +455,35 @@ export async function linkManualProjectToGitHubService(
             githubRepoId: input.githubRepoId,
           },
         },
-        select: { id: true, studentProjectId: true, facultyProjectId: true, ownerUserId: true },
+        select: {
+          id: true,
+          studentProjectId: true,
+          facultyProjectId: true,
+          ownerUserId: true,
+          ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
+        },
       })
       if (existingByRepo) {
         if (existingByRepo.ownerUserId !== principal.userId) {
           throw new SyncValidationError('This repository is already linked to another user.')
         }
-        if (existingByRepo.studentProjectId || existingByRepo.facultyProjectId) {
+        const isUnlinked = hasUnlinkCol
+          ? Boolean((existingByRepo as { unlinkedAt?: Date | null }).unlinkedAt)
+          : false
+        const isActivelyLinked =
+          !isUnlinked &&
+          Boolean(existingByRepo.studentProjectId || existingByRepo.facultyProjectId)
+        if (isActivelyLinked) {
           throw new SyncConflictError('This repository is already linked to another active project.')
         }
+
+        const linkedDifferentProject =
+          input.target === 'STUDENT'
+            ? existingByRepo.studentProjectId !== input.projectId
+            : existingByRepo.facultyProjectId !== input.projectId
+
+        // Fix 3: Apply reviewed visibility & inclusion to relinked source, and reset stale
+        // baseline metadata when attaching to a different project!
         const relinked = await tx.gitHubProjectSource.update({
           where: {
             institutionId_id: {
@@ -430,7 +496,20 @@ export async function linkManualProjectToGitHubService(
             canonicalUrl: input.canonicalUrl,
             studentProjectId: input.target === 'STUDENT' ? input.projectId : null,
             facultyProjectId: input.target === 'FACULTY' ? input.projectId : null,
+            visibilityState: linkVis,
+            includeInResume: linkInclude,
+            isFeatured: false,
             availabilityState: 'AVAILABLE',
+            ...(hasUnlinkCol ? { unlinkedAt: null } : {}),
+            ...(linkedDifferentProject && hasNewCols
+              ? {
+                  liveDemoUrl: null,
+                  previousSyncedDescription: null,
+                  previousSyncedTechStack: [],
+                  removedTechSuggestions: [],
+                  contentFingerprint: null,
+                }
+              : {}),
             ownershipVerifiedAt: new Date(),
           },
           select: { id: true },
@@ -438,10 +517,30 @@ export async function linkManualProjectToGitHubService(
         return relinked.id
       }
 
-      // G03: Never implicitly expand visibility or document inclusion during linking.
-      const linkVis =
-        input.visibilityState === 'PROFILE_VISIBLE' ? 'PROFILE_VISIBLE' : 'PRIVATE_REVIEW'
-      const linkInclude = linkVis === 'PROFILE_VISIBLE' && Boolean(input.includeInResume)
+      // Free unique (institution_id, studentProjectId/facultyProjectId) from any PREVIOUSLY UNLINKED
+      // source row so a different eligible repository can be linked to this local project cleanly.
+      // Privacy stays safe because linkVis defaults strictly to PRIVATE_REVIEW!
+      if (hasUnlinkCol) {
+        await tx.gitHubProjectSource.updateMany({
+          where: {
+            institutionId: principal.institutionId,
+            unlinkedAt: { not: null },
+            NOT: {
+              githubOwnerId: input.githubOwnerId,
+              githubRepoId: input.githubRepoId,
+            },
+            ...(input.target === 'STUDENT'
+              ? { studentProjectId: input.projectId }
+              : { facultyProjectId: input.projectId }),
+          },
+          data: {
+            studentProjectId: null,
+            facultyProjectId: null,
+            isFeatured: false,
+            includeInResume: false,
+          },
+        })
+      }
 
       const created = await tx.gitHubProjectSource.create({
         data: {
@@ -455,7 +554,9 @@ export async function linkManualProjectToGitHubService(
           facultyProjectId: input.target === 'FACULTY' ? input.projectId : null,
           visibilityState: linkVis,
           includeInResume: linkInclude,
+          isFeatured: false,
           availabilityState: 'AVAILABLE',
+          ...(hasUnlinkCol ? { unlinkedAt: null } : {}),
           ownershipVerifiedAt: new Date(),
         },
         select: { id: true },
@@ -490,6 +591,7 @@ export async function unlinkGitHubProjectSourceService(
   if (!canEdit) {
     return { ok: false, error: 'You do not have permission to unlink this project.' }
   }
+  const hasUnlinkCol = await hasUnlinkedAtColumn()
   const updated = await prisma.gitHubProjectSource.updateMany({
     where: {
       institutionId: principal.institutionId,
@@ -497,7 +599,9 @@ export async function unlinkGitHubProjectSourceService(
       ownerUserId: principal.userId,
     },
     data: {
-      availabilityState: 'UNAVAILABLE',
+      // Fix 1: Distinguish intentional unlink (unlinkedAt) from temporary UNAVAILABLE!
+      // Keep studentProjectId/facultyProjectId attached with PRIVATE_REVIEW so privacy survives unlink.
+      ...(hasUnlinkCol ? { unlinkedAt: new Date() } : { availabilityState: 'UNAVAILABLE' }),
       visibilityState: 'PRIVATE_REVIEW',
       isFeatured: false,
       includeInResume: false,

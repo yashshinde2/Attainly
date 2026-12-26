@@ -10,7 +10,7 @@ import {
   parseGitHubProjectVisibility,
 } from '@/lib/github-visibility'
 import { getGitHubOAuthConfig, isGitHubContributionsEnabled, isGitHubEnabled, isUserEligibleForGitHubRollout } from './config'
-import { hasSprint708SyncColumns } from './sync-service'
+import { hasSprint708SyncColumns, hasUnlinkedAtColumn } from './sync-service'
 import { decryptGitHubSecret, encryptGitHubSecret } from './crypto'
 import {
   fetchAllGitHubOwnedPublicRepos,
@@ -322,11 +322,13 @@ export async function listEligibleGitHubRepositories(
     repoListCache.set(repoCacheKey, { ts: Date.now(), repos: rawRepos, hasMore })
   }
 
+  const hasUnlinkCol = await hasUnlinkedAtColumn()
   const existingSources = await prisma.gitHubProjectSource.findMany({
     where: {
       institutionId: principal.institutionId,
       ownerUserId: principal.userId,
       githubOwnerId: githubUserId,
+      ...(hasUnlinkCol ? { unlinkedAt: null } : {}),
       OR: [{ studentProjectId: { not: null } }, { facultyProjectId: { not: null } }],
     },
     select: { githubRepoId: true, studentProjectId: true, facultyProjectId: true },
@@ -443,6 +445,7 @@ export async function importSelectedGitHubRepositories(
   }
 
   const hasNewCols = await hasSprint708SyncColumns()
+  const hasUnlinkCol = await hasUnlinkedAtColumn()
   const imported: string[] = []
   const skipped: Array<{ repoId: string; reason: string }> = []
 
@@ -460,10 +463,20 @@ export async function importSelectedGitHubRepositories(
           githubRepoId: repo.id,
         },
       },
-      select: { id: true, studentProjectId: true, facultyProjectId: true },
+      select: {
+        id: true,
+        studentProjectId: true,
+        facultyProjectId: true,
+        ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
+      },
     })
+    const isIntentionallyUnlinked = hasUnlinkCol
+      ? Boolean((existing as { unlinkedAt?: Date | null } | null)?.unlinkedAt)
+      : false
     const isLinkedToActiveProject =
-      Boolean(existing) && (existing!.studentProjectId !== null || existing!.facultyProjectId !== null)
+      Boolean(existing) &&
+      !isIntentionallyUnlinked &&
+      (existing!.studentProjectId !== null || existing!.facultyProjectId !== null)
     if (isLinkedToActiveProject) {
       skipped.push({ repoId: req.repoId, reason: 'Already imported.' })
       continue
@@ -539,8 +552,9 @@ export async function importSelectedGitHubRepositories(
             removedTechSuggestions: [] as string[],
             lastCheckedAt: now,
             lastSyncedAt: now,
+            ...(hasUnlinkCol ? { unlinkedAt: null } : {}),
           }
-        : { lastSyncedAt: now }
+        : { lastSyncedAt: now, ...(hasUnlinkCol ? { unlinkedAt: null } : {}) }
 
       if (input.target === 'STUDENT') {
         const created = await tx.studentProject.create({

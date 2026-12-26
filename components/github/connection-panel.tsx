@@ -50,6 +50,9 @@ interface ReviewDraft {
   descriptionEdited?: boolean
   techEdited?: boolean
   homepageEdited?: boolean
+  // Fix 2: Separate original GitHub extraction snapshot from editable draft values.
+  baselineDescription: string | null
+  baselineTechStack: string[]
 }
 
 export function GitHubConnectionPanel({
@@ -171,6 +174,8 @@ export function GitHubConnectionPanel({
           analysisStatus: 'idle',
           descriptionSource: r.description ? 'From GitHub' : undefined,
           techSource: r.language ? 'From GitHub' : undefined,
+          baselineDescription: r.description ?? null,
+          baselineTechStack: r.language ? [r.language] : [],
         }
       }
       return next
@@ -234,6 +239,8 @@ export function GitHubConnectionPanel({
               : extractedTechs.length > 0
                 ? 'From dependencies'
                 : cur.techSource,
+            baselineDescription: ex.description.value ?? cur.baselineDescription,
+            baselineTechStack: extractedTechs.length > 0 ? extractedTechs : cur.baselineTechStack,
           },
         }
       })
@@ -301,6 +308,8 @@ export function GitHubConnectionPanel({
           visibilityState: d.visibilityState,
           includeInResume: d.visibilityState === 'PROFILE_VISIBLE' ? d.includeInResume : false,
           isFeatured: d.visibilityState === 'PROFILE_VISIBLE' ? d.isFeatured : false,
+          baselineDescription: d.baselineDescription,
+          baselineTechStack: d.baselineTechStack,
         }
       })
       const overLimitRepo = payloadRepos.find((r) => r.techStack.length > 12)

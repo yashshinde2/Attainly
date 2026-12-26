@@ -1709,6 +1709,7 @@ model GitHubProjectSource {
   removedTechSuggestions    String[]        @default([])
   lastCheckedAt             DateTime?
   contentFingerprint        String?
+  unlinkedAt                DateTime?
   ownershipVerifiedAt       DateTime
   lastSyncedAt              DateTime        @default(now())
   createdAt           DateTime        @default(now())

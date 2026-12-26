@@ -19,6 +19,7 @@ import {
   applyProjectUpdatesService,
   computeProjectSyncVersion,
   hasSprint708SyncColumns,
+  hasUnlinkedAtColumn,
   linkManualProjectToGitHubService,
   unlinkGitHubProjectSourceService,
   type ApplyProjectUpdatesInput,
@@ -108,6 +109,7 @@ export async function refreshImportedGitHubProject(
     }
 
     const hasNewCols = await hasSprint708SyncColumns()
+    const hasUnlinkCol = await hasUnlinkedAtColumn()
     const baseSrc = await prisma.gitHubProjectSource.findUnique({
       where: { institutionId_id: { institutionId: principal.institutionId, id: cleanSourceId } },
       select: {
@@ -121,6 +123,7 @@ export async function refreshImportedGitHubProject(
         availabilityState: true,
         lastSyncedAt: true,
         updatedAt: true,
+        ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
         ...(hasNewCols
           ? {
               previousSyncedDescription: true,
@@ -133,12 +136,16 @@ export async function refreshImportedGitHubProject(
     if (!baseSrc || baseSrc.ownerUserId !== principal.userId) {
       return { ok: false, error: 'Linked GitHub project not found.' }
     }
-    // G01: Ordinary refresh must not reactivate an intentionally unlinked source.
-    if (baseSrc.availabilityState === 'UNAVAILABLE') {
+    // Fix 1: Block intentionally unlinked sources (unlinkedAt !== null), while allowing
+    // temporarily unavailable sources (availabilityState === 'UNAVAILABLE', unlinkedAt === null) to recover!
+    const isUnlinked = hasUnlinkCol
+      ? Boolean((baseSrc as { unlinkedAt?: Date | null }).unlinkedAt)
+      : baseSrc.availabilityState === 'UNAVAILABLE'
+    if (isUnlinked) {
       return {
         ok: false,
         availabilityState: 'UNAVAILABLE',
-        error: 'This repository is unlinked or unavailable. Relink it explicitly to resume synchronization.',
+        error: 'This repository is unlinked. Relink it explicitly to resume synchronization.',
       }
     }
 
