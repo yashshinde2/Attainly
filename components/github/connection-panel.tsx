@@ -45,6 +45,11 @@ interface ReviewDraft {
   analysisError?: string
   descriptionSource?: string
   techSource?: string
+  // H02: Per-field edit flags so delayed extraction responses never overwrite user edits.
+  titleEdited?: boolean
+  descriptionEdited?: boolean
+  techEdited?: boolean
+  homepageEdited?: boolean
 }
 
 export function GitHubConnectionPanel({
@@ -85,6 +90,7 @@ export function GitHubConnectionPanel({
   const [selectedDrafts, setSelectedDrafts] = useState<Record<string, ReviewDraft>>({})
   const [analyzingProgress, setAnalyzingProgress] = useState<{ done: number; total: number } | null>(null)
   const cancelAnalysisRef = useRef(false)
+  const analysisRunIdRef = useRef(0)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -178,14 +184,23 @@ export function GitHubConnectionPanel({
     }))
   }
 
-  async function analyzeOneRepo(repoId: string) {
+  async function analyzeOneRepo(repoId: string, runId?: number) {
     updateDraft(repoId, { analysisStatus: 'analyzing', analysisError: undefined })
     try {
       const res = await analyzeSelectedGitHubRepo(repoId)
+      // H02: Ignore late responses from cancelled or superseded analysis runs.
+      if (runId !== undefined && analysisRunIdRef.current !== runId) return
       if (!res.ok || !res.extraction) {
-        updateDraft(repoId, {
-          analysisStatus: 'error',
-          analysisError: res.error || 'Unable to analyze repository.',
+        setSelectedDrafts((prev) => {
+          if (!prev[repoId]) return prev
+          return {
+            ...prev,
+            [repoId]: {
+              ...prev[repoId],
+              analysisStatus: 'error',
+              analysisError: res.error || 'Unable to analyze repository.',
+            },
+          }
         })
         return
       }
@@ -193,26 +208,47 @@ export function GitHubConnectionPanel({
       const extractedTechs = [...new Set(ex.technologies.map((t) => t.name))]
       setSelectedDrafts((prev) => {
         const cur = prev[repoId]
+        // H02: Never restore removed repositories.
         if (!cur) return prev
         return {
           ...prev,
           [repoId]: {
             ...cur,
-            title: cur.title || ex.title.value,
-            description: ex.description.value ?? cur.description,
-            techStack: extractedTechs.length > 0 ? extractedTechs.join(', ') : cur.techStack,
-            homepage: ex.liveDemoUrl.value ?? cur.homepage,
+            title: cur.titleEdited ? cur.title : cur.title || ex.title.value,
+            description: cur.descriptionEdited ? cur.description : ex.description.value ?? cur.description,
+            techStack: cur.techEdited
+              ? cur.techStack
+              : extractedTechs.length > 0
+                ? extractedTechs.join(', ')
+                : cur.techStack,
+            homepage: cur.homepageEdited ? cur.homepage : ex.liveDemoUrl.value ?? cur.homepage,
             analysisStatus: 'done',
             analysisError: undefined,
-            descriptionSource: ex.description.source === 'README' ? 'From README' : 'From GitHub',
-            techSource: extractedTechs.length > 0 ? 'From dependencies' : cur.techSource,
+            descriptionSource: cur.descriptionEdited
+              ? cur.descriptionSource
+              : ex.description.source === 'README'
+                ? 'From README'
+                : 'From GitHub',
+            techSource: cur.techEdited
+              ? cur.techSource
+              : extractedTechs.length > 0
+                ? 'From dependencies'
+                : cur.techSource,
           },
         }
       })
     } catch {
-      updateDraft(repoId, {
-        analysisStatus: 'error',
-        analysisError: 'Analysis failed. You can retry or continue with basic metadata.',
+      if (runId !== undefined && analysisRunIdRef.current !== runId) return
+      setSelectedDrafts((prev) => {
+        if (!prev[repoId]) return prev
+        return {
+          ...prev,
+          [repoId]: {
+            ...prev[repoId],
+            analysisStatus: 'error',
+            analysisError: 'Analysis failed. You can retry or continue with basic metadata.',
+          },
+        }
       })
     }
   }
@@ -222,16 +258,21 @@ export function GitHubConnectionPanel({
     setStep('review')
     const toAnalyze = selectedList.filter((d) => d.analysisStatus === 'idle').map((d) => d.repoId)
     if (toAnalyze.length === 0) return
+    const runId = ++analysisRunIdRef.current
     cancelAnalysisRef.current = false
     setAnalyzingProgress({ done: 0, total: toAnalyze.length })
     let completed = 0
     for (const id of toAnalyze) {
-      if (cancelAnalysisRef.current) break
-      await analyzeOneRepo(id)
+      if (cancelAnalysisRef.current || analysisRunIdRef.current !== runId) break
+      await analyzeOneRepo(id, runId)
       completed++
-      setAnalyzingProgress({ done: completed, total: toAnalyze.length })
+      if (analysisRunIdRef.current === runId) {
+        setAnalyzingProgress({ done: completed, total: toAnalyze.length })
+      }
     }
-    setAnalyzingProgress(null)
+    if (analysisRunIdRef.current === runId) {
+      setAnalyzingProgress(null)
+    }
   }
 
   async function handleImport() {
@@ -266,8 +307,11 @@ export function GitHubConnectionPanel({
       if (!res.ok) throw new Error(json.error || 'Import failed.')
       const impCount = json.imported?.length ?? 0
       const skipCount = json.skipped?.length ?? 0
+      const visibleCount = payloadRepos.filter((r) => r.visibilityState === 'PROFILE_VISIBLE').length
+      const resumeCount = payloadRepos.filter((r) => r.includeInResume).length
+      const featuredCount = payloadRepos.filter((r) => r.isFeatured).length
       setFeedback(
-        `Imported ${impCount} project${impCount === 1 ? '' : 's'}${skipCount > 0 ? ` (${skipCount} skipped)` : ''} in private review state.`,
+        `Imported ${impCount} project${impCount === 1 ? '' : 's'}${skipCount > 0 ? ` (${skipCount} skipped)` : ''} · ${visibleCount} profile visible, ${resumeCount} in ${target === 'FACULTY' ? 'Academic CV' : 'Resume'}, ${featuredCount} featured.`,
       )
       setSelectedDrafts({})
       setStep('select')
@@ -693,6 +737,7 @@ export function GitHubConnectionPanel({
                     <button
                       type="button"
                       onClick={() => {
+                        analysisRunIdRef.current++
                         cancelAnalysisRef.current = true
                         setAnalyzingProgress(null)
                       }}
@@ -750,7 +795,7 @@ export function GitHubConnectionPanel({
                       )}
                       <input
                         value={d.title}
-                        onChange={(e) => updateDraft(d.repoId, { title: e.target.value })}
+                        onChange={(e) => updateDraft(d.repoId, { title: e.target.value, titleEdited: true })}
                         placeholder="Project title"
                         className="min-h-[34px] w-full rounded-lg border border-input bg-background px-2.5 text-xs"
                       />
@@ -759,6 +804,7 @@ export function GitHubConnectionPanel({
                         onChange={(e) =>
                           updateDraft(d.repoId, {
                             description: e.target.value,
+                            descriptionEdited: true,
                             descriptionSource: 'Manually entered',
                           })
                         }
@@ -772,6 +818,7 @@ export function GitHubConnectionPanel({
                           onChange={(e) =>
                             updateDraft(d.repoId, {
                               techStack: e.target.value,
+                              techEdited: true,
                               techSource: 'Manually entered',
                             })
                           }
@@ -780,7 +827,7 @@ export function GitHubConnectionPanel({
                         />
                         <input
                           value={d.homepage}
-                          onChange={(e) => updateDraft(d.repoId, { homepage: e.target.value })}
+                          onChange={(e) => updateDraft(d.repoId, { homepage: e.target.value, homepageEdited: true })}
                           placeholder="Live demo URL (https://…)"
                           className="min-h-[34px] rounded-lg border border-input bg-background px-2.5 text-xs"
                         />
@@ -854,11 +901,20 @@ export function GitHubConnectionPanel({
                   </button>
                   <button
                     type="button"
-                    disabled={selectedList.length === 0 || importing}
+                    disabled={
+                      selectedList.length === 0 ||
+                      importing ||
+                      analyzingProgress !== null ||
+                      selectedList.some((d) => d.analysisStatus === 'analyzing')
+                    }
                     onClick={() => void handleImport()}
                     className="rounded-xl bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
                   >
-                    {importing ? 'Importing…' : `Confirm Import (${selectedList.length})`}
+                    {analyzingProgress !== null
+                      ? 'Analyzing…'
+                      : importing
+                        ? 'Importing…'
+                        : `Confirm Import (${selectedList.length})`}
                   </button>
                 </div>
               </>

@@ -184,27 +184,26 @@ export async function refreshImportedGitHubProject(
 }
 
 /**
- * Part D & E: Actually persists user-accepted updates from refreshImportedGitHubProject
- * into StudentProject or FacultyProject (never overwrites unselected fields).
+ * H05: Hardened atomic update action persisting user-accepted GitHub suggestions
+ * into StudentProject or FacultyProject.
+ * Enforces: active principal, rollout eligibility, edit permission, connected matching
+ * GitHub identity, owner scoping, optimistic staleness check, and affected-row count verification.
  */
 export async function applyImportedProjectUpdates(input: {
   sourceId: string
   description?: string | null
   techStack?: string[]
-}): Promise<{ ok: boolean; error?: string }> {
+  expectedUpdatedAt?: string
+}): Promise<{ ok: boolean; error?: string; conflict?: boolean }> {
   try {
+    const sourceId = input.sourceId?.trim()
+    if (!sourceId) {
+      return { ok: false, error: 'Project source identifier is required.' }
+    }
+
     const principal = await getCurrentPrincipal()
-    const src = await prisma.gitHubProjectSource.findUnique({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: input.sourceId } },
-      select: {
-        id: true,
-        ownerUserId: true,
-        studentProjectId: true,
-        facultyProjectId: true,
-      },
-    })
-    if (!src || src.ownerUserId !== principal.userId) {
-      return { ok: false, error: 'Linked GitHub project not found.' }
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      return { ok: false, error: 'GitHub synchronization is not available for this account.' }
     }
 
     const data: { description?: string | null; techStack?: string[] } = {}
@@ -227,24 +226,119 @@ export async function applyImportedProjectUpdates(input: {
       data.techStack = cleaned
     }
 
-    if (src.studentProjectId) {
-      await prisma.studentProject.updateMany({
-        where: { institutionId: principal.institutionId, id: src.studentProjectId },
-        data,
-      })
-    } else if (src.facultyProjectId) {
-      await prisma.facultyProject.updateMany({
-        where: { institutionId: principal.institutionId, id: src.facultyProjectId },
-        data,
-      })
-    } else {
-      return { ok: false, error: 'No active project linked to this repository.' }
+    if (Object.keys(data).length === 0) {
+      return { ok: false, error: 'Select at least one update to apply.' }
     }
 
-    await prisma.gitHubProjectSource.updateMany({
-      where: { institutionId: principal.institutionId, id: src.id, ownerUserId: principal.userId },
-      data: { lastSyncedAt: new Date() },
+    const expectedDate = input.expectedUpdatedAt ? new Date(input.expectedUpdatedAt) : null
+    if (expectedDate && Number.isNaN(expectedDate.getTime())) {
+      return { ok: false, error: 'Invalid expected project timestamp.' }
+    }
+
+    const txResult = await prisma.$transaction(async (tx) => {
+      // Check optimistic staleness against GitHubProjectSource.updatedAt (present for both student & faculty).
+      const src = await tx.gitHubProjectSource.findUnique({
+        where: { institutionId_id: { institutionId: principal.institutionId, id: sourceId } },
+        select: {
+          id: true,
+          ownerUserId: true,
+          githubOwnerId: true,
+          studentProjectId: true,
+          facultyProjectId: true,
+          updatedAt: true,
+        },
+      })
+      if (!src || src.ownerUserId !== principal.userId) {
+        return { ok: false as const, error: 'Linked GitHub project not found.' }
+      }
+      if (expectedDate && src.updatedAt.getTime() !== expectedDate.getTime()) {
+        return {
+          ok: false as const,
+          conflict: true,
+          error: 'This project was modified in another tab. Refresh before applying updates.',
+        }
+      }
+
+      const requiredPerm = src.studentProjectId
+        ? 'student_profile:edit_own'
+        : src.facultyProjectId
+          ? 'faculty_profile:edit_own'
+          : null
+      if (!requiredPerm || !principal.permissions.includes(requiredPerm)) {
+        return { ok: false as const, error: 'You do not have permission to update this project.' }
+      }
+
+      const conn = await tx.gitHubConnection.findUnique({
+        where: {
+          institutionId_userId: {
+            institutionId: principal.institutionId,
+            userId: principal.userId,
+          },
+        },
+        select: { state: true, githubUserId: true },
+      })
+      if (!conn || conn.state !== 'CONNECTED' || conn.githubUserId !== src.githubOwnerId) {
+        return {
+          ok: false as const,
+          error: 'Reconnect the matching GitHub account before applying updates.',
+        }
+      }
+
+      if (src.studentProjectId) {
+        const updated = await tx.studentProject.updateMany({
+          where: {
+            institutionId: principal.institutionId,
+            id: src.studentProjectId,
+          },
+          data,
+        })
+        if (updated.count !== 1) {
+          return {
+            ok: false as const,
+            conflict: true,
+            error: 'This project was modified or removed. Refresh before applying updates.',
+          }
+        }
+      } else if (src.facultyProjectId) {
+        const updated = await tx.facultyProject.updateMany({
+          where: {
+            institutionId: principal.institutionId,
+            id: src.facultyProjectId,
+          },
+          data,
+        })
+        if (updated.count !== 1) {
+          return {
+            ok: false as const,
+            conflict: true,
+            error: 'This project was modified or removed. Refresh before applying updates.',
+          }
+        }
+      }
+
+      const metaUpdated = await tx.gitHubProjectSource.updateMany({
+        where: {
+          institutionId: principal.institutionId,
+          id: src.id,
+          ownerUserId: principal.userId,
+          ...(expectedDate ? { updatedAt: expectedDate } : {}),
+        },
+        data: { lastSyncedAt: new Date() },
+      })
+      if (metaUpdated.count !== 1) {
+        return {
+          ok: false as const,
+          conflict: true,
+          error: 'Project source link changed. Refresh and try again.',
+        }
+      }
+
+      return { ok: true as const }
     })
+
+    if (!txResult.ok) {
+      return txResult
+    }
 
     revalidatePath('/student/projects')
     revalidatePath('/student/profile')
@@ -253,10 +347,10 @@ export async function applyImportedProjectUpdates(input: {
     revalidatePath('/faculty/profile')
     revalidatePath('/faculty/cv')
     return { ok: true }
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Unable to apply project updates.',
+      error: 'Unable to apply project updates right now. Your existing project was preserved.',
     }
   }
 }

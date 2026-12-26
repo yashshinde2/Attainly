@@ -207,7 +207,7 @@ export async function updateGitHubProjectVisibility(
       if (normalized.isFeatured && !existing.isFeatured) {
         // Deterministic owner-level advisory lock shared with importSelectedGitHubRepositories.
         const lockKey = `attainly:featured:${principal.institutionId}:${principal.userId}`
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
         const activeCount = await tx.gitHubProjectSource.count({
           where: {
             institutionId: principal.institutionId,

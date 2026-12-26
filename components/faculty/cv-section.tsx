@@ -92,6 +92,7 @@ export function FacultyCvSection({
           patents={includeGrantsPatents ? filterVerified(patents) : []}
           consultancies={includeConsultancy ? filterVerified(consultancies) : []}
           contributions={includeContributions ? filterVerified(contributions) : []}
+          projects={projects}
         />
       )
       const blob = await pdf(doc).toBlob()

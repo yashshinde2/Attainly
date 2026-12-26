@@ -49,6 +49,7 @@ export function FacultyAcademicCvDocument({
   patents,
   consultancies,
   contributions,
+  projects = [],
 }: {
   facultyName: string
   email: string
@@ -63,6 +64,13 @@ export function FacultyAcademicCvDocument({
   patents: FacultyPatent[]
   consultancies: FacultyConsultancy[]
   contributions: FacultyContribution[]
+  projects?: Array<{
+    id: string
+    title: string
+    description: string | null
+    techStack: string[]
+    repositoryUrl: string | null
+  }>
 }) {
   return (
     <Document>
@@ -177,6 +185,22 @@ export function FacultyAcademicCvDocument({
                 Cert: <Text style={styles.bold}>{c.name}</Text>
                 {c.issuer ? ` — ${c.issuer}` : ''}
               </Text>
+            ))}
+          </View>
+        )}
+
+        {projects.length > 0 && (
+          <View>
+            <Text style={styles.sectionTitle}>Selected Projects</Text>
+            {projects.map((proj) => (
+              <View key={proj.id} style={styles.item}>
+                <Text>
+                  <Text style={styles.bold}>{proj.title}</Text>
+                  {proj.techStack.length > 0 ? ` — ${proj.techStack.join(', ')}` : ''}
+                </Text>
+                {proj.description ? <Text>{proj.description}</Text> : null}
+                {proj.repositoryUrl ? <Text style={styles.meta}>{proj.repositoryUrl}</Text> : null}
+              </View>
             ))}
           </View>
         )}

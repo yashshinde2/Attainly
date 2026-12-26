@@ -505,7 +505,7 @@ export async function importSelectedGitHubRepositories(
       let isFeatured = false
       if (normalizedVis.isFeatured) {
         const lockKey = `attainly:featured:${principal.institutionId}:${principal.userId}`
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
         const activeFeatured = await tx.gitHubProjectSource.count({
           where: {
             institutionId: principal.institutionId,
