@@ -106,6 +106,25 @@ export async function GET(request: NextRequest) {
 
     const ghUser = await fetchGitHubUser(cfg.apiBaseUrl, exchanged.accessToken)
 
+    // A08: Refuse silent replacement of an already-connected DIFFERENT GitHub identity.
+    const existingOwn = await prisma.gitHubConnection.findUnique({
+      where: {
+        institutionId_userId: {
+          institutionId: principal.institutionId,
+          userId: principal.userId,
+        },
+      },
+      select: { state: true, githubUserId: true },
+    })
+    if (
+      existingOwn &&
+      existingOwn.state === 'CONNECTED' &&
+      existingOwn.githubUserId !== ghUser.id
+    ) {
+      logOperationalEvent('warn', 'github.account_replacement_blocked', {})
+      return redirectWithStatus(request, returnTo, 'account_mismatch')
+    }
+
     // Prevent two different Attainly users in the same institution claiming one GitHub identity.
     const claimed = await prisma.gitHubConnection.findUnique({
       where: {

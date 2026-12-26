@@ -1,8 +1,19 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
-import { Check, ExternalLink, GitBranch, RefreshCw, Search, Unlink, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  GitBranch,
+  RefreshCw,
+  Search,
+  Unlink,
+  X,
+} from 'lucide-react'
 import type { GitHubConnectionSummary } from '@/lib/server/github/service'
 
 interface PickerRepo {
@@ -19,6 +30,16 @@ interface PickerRepo {
   alreadyImported: boolean
 }
 
+interface ReviewDraft {
+  repoId: string
+  name: string
+  title: string
+  description: string
+  techStack: string
+  homepage: string
+  isFeatured: boolean
+}
+
 export function GitHubConnectionPanel({
   target,
   returnTo,
@@ -30,59 +51,136 @@ export function GitHubConnectionPanel({
 }) {
   const router = useRouter()
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [step, setStep] = useState<'select' | 'review'>('select')
   const [disconnectOpen, setDisconnectOpen] = useState(false)
   const [loadingRepos, setLoadingRepos] = useState(false)
   const [importing, setImporting] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
+  const [savingPrefs, setSavingPrefs] = useState(false)
+  const [refreshingGraph, setRefreshingGraph] = useState(false)
+
   const [repos, setRepos] = useState<PickerRepo[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [hasMoreUpstream, setHasMoreUpstream] = useState(false)
   const [languages, setLanguages] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [language, setLanguage] = useState('')
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [sort, setSort] = useState<'updated' | 'name'>('updated')
+  const [filter, setFilter] = useState<'all' | 'available' | 'imported' | 'archived'>('all')
+
+  // Persistent selection across pages and searches
+  const [selectedDrafts, setSelectedDrafts] = useState<Record<string, ReviewDraft>>({})
   const [feedback, setFeedback] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
-  async function loadRepos(q = search, lang = language, page = 1) {
+  const selectedList = Object.values(selectedDrafts)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  async function loadRepos(opts?: {
+    q?: string
+    lang?: string
+    sortBy?: 'updated' | 'name'
+    filterBy?: 'all' | 'available' | 'imported' | 'archived'
+    targetPage?: number
+  }) {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    const q = opts?.q ?? search
+    const lang = opts?.lang ?? language
+    const sortBy = opts?.sortBy ?? sort
+    const filterBy = opts?.filterBy ?? filter
+    const targetPage = opts?.targetPage ?? 1
+
     setLoadingRepos(true)
     setError(null)
     try {
       const sp = new URLSearchParams()
       if (q.trim()) sp.set('q', q.trim())
       if (lang) sp.set('language', lang)
-      sp.set('page', String(page))
-      const res = await fetch(`/api/github/repositories?${sp.toString()}`)
+      sp.set('sort', sortBy)
+      sp.set('filter', filterBy)
+      sp.set('page', String(targetPage))
+
+      const res = await fetch(`/api/github/repositories?${sp.toString()}`, {
+        signal: controller.signal,
+      })
       const json = (await res.json()) as {
         error?: string
         items?: PickerRepo[]
+        total?: number
+        page?: number
+        pageSize?: number
+        hasMoreUpstream?: boolean
         languages?: string[]
       }
       if (!res.ok) throw new Error(json.error || 'Unable to load repositories.')
       setRepos(json.items ?? [])
+      setTotal(json.total ?? 0)
+      setPage(json.page ?? targetPage)
+      setPageSize(json.pageSize ?? 20)
+      setHasMoreUpstream(Boolean(json.hasMoreUpstream))
       if (json.languages) setLanguages(json.languages)
     } catch (err) {
+      if ((err as Error).name === 'AbortError') return
       setError(err instanceof Error ? err.message : 'Unable to load repositories.')
     } finally {
-      setLoadingRepos(false)
+      if (abortRef.current === controller) setLoadingRepos(false)
     }
   }
 
+  function toggleRepo(r: PickerRepo) {
+    setSelectedDrafts((prev) => {
+      const next = { ...prev }
+      if (next[r.repoId]) {
+        delete next[r.repoId]
+      } else {
+        next[r.repoId] = {
+          repoId: r.repoId,
+          name: r.name,
+          title: r.suggestedTitle,
+          description: r.description ?? '',
+          techStack: [...new Set([...(r.language ? [r.language] : []), ...r.topics.slice(0, 5)])].join(', '),
+          homepage: r.homepage ?? '',
+          isFeatured: false,
+        }
+      }
+      return next
+    })
+  }
+
+  function updateDraft(repoId: string, patch: Partial<ReviewDraft>) {
+    setSelectedDrafts((prev) => ({
+      ...prev,
+      [repoId]: { ...prev[repoId], ...patch },
+    }))
+  }
+
   async function handleImport() {
-    if (selectedIds.length === 0) return
+    if (selectedList.length === 0) return
     setImporting(true)
     setError(null)
     try {
-      const chosen = repos
-        .filter((r) => selectedIds.includes(r.repoId))
-        .map((r) => ({
-          repoId: r.repoId,
-          title: r.suggestedTitle,
-          description: r.description,
-          homepage: r.homepage,
-        }))
+      const payloadRepos = selectedList.map((d) => ({
+        repoId: d.repoId,
+        title: d.title.trim() || d.name,
+        description: d.description.trim() || null,
+        techStack: d.techStack
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 12),
+        homepage: d.homepage.trim() || null,
+        isFeatured: d.isFeatured,
+      }))
       const res = await fetch('/api/github/repositories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target, repos: chosen }),
+        body: JSON.stringify({ target, repos: payloadRepos }),
       })
       const json = (await res.json()) as {
         error?: string
@@ -92,8 +190,11 @@ export function GitHubConnectionPanel({
       if (!res.ok) throw new Error(json.error || 'Import failed.')
       const impCount = json.imported?.length ?? 0
       const skipCount = json.skipped?.length ?? 0
-      setFeedback(`Imported ${impCount} project${impCount === 1 ? '' : 's'}${skipCount > 0 ? ` (${skipCount} skipped)` : ''} in private review state.`)
-      setSelectedIds([])
+      setFeedback(
+        `Imported ${impCount} project${impCount === 1 ? '' : 's'}${skipCount > 0 ? ` (${skipCount} skipped)` : ''} in private review state.`,
+      )
+      setSelectedDrafts({})
+      setStep('select')
       setPickerOpen(false)
       router.refresh()
     } catch (err) {
@@ -117,6 +218,45 @@ export function GitHubConnectionPanel({
       setError(err instanceof Error ? err.message : 'Disconnect failed.')
     } finally {
       setDisconnecting(false)
+    }
+  }
+
+  async function togglePreference(
+    key: 'showContributionGraph' | 'showContributionTotal' | 'showActiveDays' | 'showProfileLink',
+    value: boolean,
+  ) {
+    setSavingPrefs(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/github/preferences', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: value }),
+      })
+      const json = (await res.json()) as { error?: string }
+      if (!res.ok) throw new Error(json.error || 'Unable to update preference.')
+      setFeedback('GitHub display preference updated.')
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update preference.')
+    } finally {
+      setSavingPrefs(false)
+    }
+  }
+
+  async function refreshContributionGraph() {
+    setRefreshingGraph(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/github/preferences', { method: 'POST' })
+      const json = (await res.json()) as { error?: string }
+      if (!res.ok) throw new Error(json.error || 'Unable to refresh contribution graph.')
+      setFeedback('Contribution graph refreshed.')
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to refresh contribution graph.')
+    } finally {
+      setRefreshingGraph(false)
     }
   }
 
@@ -177,8 +317,9 @@ export function GitHubConnectionPanel({
               <button
                 type="button"
                 onClick={() => {
+                  setStep('select')
                   setPickerOpen(true)
-                  void loadRepos('', '', 1)
+                  void loadRepos({ q: '', lang: '', sortBy: 'updated', filterBy: 'all', targetPage: 1 })
                 }}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
               >
@@ -196,6 +337,65 @@ export function GitHubConnectionPanel({
         </div>
       </div>
 
+      {/* Contribution Graph Preferences (default OFF) */}
+      {connection.connected && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={savingPrefs}
+                checked={connection.showContributionGraph}
+                onChange={(e) => void togglePreference('showContributionGraph', e.target.checked)}
+              />
+              <span>Show contribution graph</span>
+            </label>
+            {connection.showContributionGraph && (
+              <>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={savingPrefs}
+                    checked={connection.showContributionTotal}
+                    onChange={(e) => void togglePreference('showContributionTotal', e.target.checked)}
+                  />
+                  <span>Total</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={savingPrefs}
+                    checked={connection.showActiveDays}
+                    onChange={(e) => void togglePreference('showActiveDays', e.target.checked)}
+                  />
+                  <span>Active days</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={savingPrefs}
+                    checked={connection.showProfileLink}
+                    onChange={(e) => void togglePreference('showProfileLink', e.target.checked)}
+                  />
+                  <span>Profile link</span>
+                </label>
+              </>
+            )}
+          </div>
+          {connection.showContributionGraph && (
+            <button
+              type="button"
+              disabled={refreshingGraph}
+              onClick={() => void refreshContributionGraph()}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-50"
+            >
+              <RefreshCw size={11} className={refreshingGraph ? 'animate-spin' : ''} />
+              {refreshingGraph ? 'Refreshing…' : 'Refresh'}
+            </button>
+          )}
+        </div>
+      )}
+
       {feedback && (
         <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
           {feedback}
@@ -207,15 +407,19 @@ export function GitHubConnectionPanel({
         </p>
       )}
 
-      {/* Repository Picker Modal */}
+      {/* Repository Picker & Editable Review Modal */}
       {pickerOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Import GitHub repositories">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-xl">
+          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-xl">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-border">
               <div>
-                <h3 className="text-base font-semibold">Import Owned Public Repositories</h3>
+                <h3 className="text-base font-semibold">
+                  {step === 'select' ? 'Select Owned Public Repositories' : `Review & Edit (${selectedList.length})`}
+                </h3>
                 <p className="text-xs text-muted-foreground">
-                  Only your own public non-fork repositories are eligible. Imported items start in private review.
+                  {step === 'select'
+                    ? 'Personally owned public non-fork repositories only. Selection persists across pages and searches.'
+                    : 'Customize titles, descriptions, tech stack, and demo links before confirming import.'}
                 </p>
               </div>
               <button type="button" onClick={() => setPickerOpen(false)} aria-label="Close picker" className="rounded-lg p-1.5 hover:bg-muted">
@@ -223,105 +427,244 @@ export function GitHubConnectionPanel({
               </button>
             </div>
 
-            <div className="my-3 flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[180px]">
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') void loadRepos(search, language, 1) }}
-                  placeholder="Search by repository name or description…"
-                  className="min-h-[36px] w-full rounded-xl border border-input bg-background px-3 text-xs"
-                />
-              </div>
-              <select
-                value={language}
-                onChange={(e) => {
-                  const nextLang = e.target.value
-                  setLanguage(nextLang)
-                  void loadRepos(search, nextLang, 1)
-                }}
-                aria-label="Filter by language"
-                className="min-h-[36px] rounded-xl border border-input bg-background px-2.5 text-xs"
-              >
-                <option value="">All languages</option>
-                {languages.map((l) => (
-                  <option key={l} value={l}>{l}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => void loadRepos(search, language, 1)}
-                disabled={loadingRepos}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border px-3 text-xs font-medium hover:bg-muted"
-              >
-                {loadingRepos ? <RefreshCw size={12} className="animate-spin" /> : <Search size={12} />} Search
-              </button>
-            </div>
-
-            {error && <p role="alert" className="mb-2 text-xs text-destructive">{error}</p>}
-
-            <div className="flex-1 overflow-y-auto divide-y divide-border rounded-xl border border-border">
-              {loadingRepos ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">Loading repositories…</div>
-              ) : repos.length === 0 ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">No eligible owned public repositories match this filter.</div>
-              ) : (
-                repos.map((r) => {
-                  const checked = selectedIds.includes(r.repoId)
-                  return (
-                    <label
-                      key={r.repoId}
-                      className={`flex items-start gap-3 px-3 py-2.5 text-xs ${r.alreadyImported ? 'opacity-60' : 'cursor-pointer hover:bg-muted/40'}`}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={r.alreadyImported}
-                        checked={checked}
-                        onChange={(e) =>
-                          setSelectedIds((prev) =>
-                            e.target.checked ? [...prev, r.repoId] : prev.filter((id) => id !== r.repoId),
-                          )
-                        }
-                        className="mt-0.5"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <strong className="text-foreground">{r.name}</strong>
-                          {r.language && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{r.language}</span>}
-                          {r.isArchived && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">Archived</span>}
-                          {r.alreadyImported && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
-                              <Check size={10} /> Imported
-                            </span>
-                          )}
-                        </div>
-                        {r.description && <p className="mt-0.5 line-clamp-1 text-muted-foreground">{r.description}</p>}
-                      </div>
-                    </label>
-                  )
-                })
-              )}
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
-              <span className="text-xs text-muted-foreground">{selectedIds.length} selected</span>
-              <div className="flex gap-2">
-                {selectedIds.length > 0 && (
-                  <button type="button" onClick={() => setSelectedIds([])} className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-muted">
-                    Clear
+            {step === 'select' ? (
+              <>
+                <div className="my-3 flex flex-wrap items-center gap-2">
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void loadRepos({ q: search, targetPage: 1 }) }}
+                    placeholder="Search name or description…"
+                    className="min-h-[36px] flex-1 min-w-[160px] rounded-xl border border-input bg-background px-3 text-xs"
+                  />
+                  <select
+                    value={language}
+                    onChange={(e) => {
+                      const nextLang = e.target.value
+                      setLanguage(nextLang)
+                      void loadRepos({ lang: nextLang, targetPage: 1 })
+                    }}
+                    aria-label="Filter by language"
+                    className="min-h-[36px] rounded-xl border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="">All languages</option>
+                    {languages.map((l) => (
+                      <option key={l} value={l}>{l}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={sort}
+                    onChange={(e) => {
+                      const nextSort = e.target.value === 'name' ? 'name' : 'updated'
+                      setSort(nextSort)
+                      void loadRepos({ sortBy: nextSort, targetPage: 1 })
+                    }}
+                    aria-label="Sort repositories"
+                    className="min-h-[36px] rounded-xl border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="updated">Recently updated</option>
+                    <option value="name">Alphabetical</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void loadRepos({ q: search, targetPage: 1 })}
+                    disabled={loadingRepos}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border px-3 text-xs font-medium hover:bg-muted"
+                  >
+                    {loadingRepos ? <RefreshCw size={12} className="animate-spin" /> : <Search size={12} />} Search
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={selectedIds.length === 0 || importing}
-                  onClick={() => void handleImport()}
-                  className="rounded-xl bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-                >
-                  {importing ? 'Importing…' : `Import Selected (${selectedIds.length})`}
-                </button>
-              </div>
-            </div>
+                </div>
+
+                <div className="mb-2 flex flex-wrap gap-1">
+                  {(['all', 'available', 'imported', 'archived'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => {
+                        setFilter(f)
+                        void loadRepos({ filterBy: f, targetPage: 1 })
+                      }}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize ${
+                        filter === f
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+
+                {error && <p role="alert" className="mb-2 text-xs text-destructive">{error}</p>}
+
+                <div className="flex-1 overflow-y-auto divide-y divide-border rounded-xl border border-border">
+                  {loadingRepos ? (
+                    <div className="p-6 text-center text-xs text-muted-foreground">Loading repositories…</div>
+                  ) : repos.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-muted-foreground">No eligible repositories match this filter.</div>
+                  ) : (
+                    repos.map((r) => {
+                      const checked = Boolean(selectedDrafts[r.repoId])
+                      return (
+                        <label
+                          key={r.repoId}
+                          className={`flex items-start gap-3 px-3 py-2.5 text-xs ${r.alreadyImported ? 'opacity-60' : 'cursor-pointer hover:bg-muted/40'}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={r.alreadyImported}
+                            checked={checked}
+                            onChange={() => toggleRepo(r)}
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <strong className="text-foreground">{r.name}</strong>
+                              {r.language && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{r.language}</span>}
+                              {r.isArchived && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">Archived</span>}
+                              {r.alreadyImported && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                                  <Check size={10} /> Imported
+                                </span>
+                              )}
+                            </div>
+                            {r.description && <p className="mt-0.5 line-clamp-1 text-muted-foreground">{r.description}</p>}
+                          </div>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border text-xs">
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <span>
+                      Page {page}/{totalPages} ({total}{hasMoreUpstream ? '+' : ''} repos) · {selectedList.length} selected
+                    </span>
+                    {totalPages > 1 && (
+                      <div className="inline-flex gap-1">
+                        <button
+                          type="button"
+                          disabled={page <= 1 || loadingRepos}
+                          onClick={() => void loadRepos({ targetPage: page - 1 })}
+                          aria-label="Previous page"
+                          className="rounded border border-border p-1 hover:bg-muted disabled:opacity-40"
+                        >
+                          <ChevronLeft size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={page >= totalPages || loadingRepos}
+                          onClick={() => void loadRepos({ targetPage: page + 1 })}
+                          aria-label="Next page"
+                          className="rounded border border-border p-1 hover:bg-muted disabled:opacity-40"
+                        >
+                          <ChevronRight size={13} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    {selectedList.length > 0 && (
+                      <button type="button" onClick={() => setSelectedDrafts({})} className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-muted">
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={selectedList.length === 0}
+                      onClick={() => {
+                        setError(null)
+                        setStep('review')
+                      }}
+                      className="rounded-xl bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                    >
+                      Review Selected ({selectedList.length})
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {error && <p role="alert" className="my-2 text-xs text-destructive">{error}</p>}
+                <div className="my-3 flex-1 overflow-y-auto space-y-3">
+                  {selectedList.map((d) => (
+                    <div key={d.repoId} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-foreground">{d.name}</strong>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDrafts((prev) => {
+                              const next = { ...prev }
+                              delete next[d.repoId]
+                              return next
+                            })
+                          }}
+                          className="text-[11px] text-muted-foreground hover:text-destructive"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        value={d.title}
+                        onChange={(e) => updateDraft(d.repoId, { title: e.target.value })}
+                        placeholder="Project title"
+                        className="min-h-[34px] w-full rounded-lg border border-input bg-background px-2.5 text-xs"
+                      />
+                      <textarea
+                        value={d.description}
+                        onChange={(e) => updateDraft(d.repoId, { description: e.target.value })}
+                        placeholder="Project description"
+                        rows={2}
+                        className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                      />
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input
+                          value={d.techStack}
+                          onChange={(e) => updateDraft(d.repoId, { techStack: e.target.value })}
+                          placeholder="Tech stack (comma separated)"
+                          className="min-h-[34px] rounded-lg border border-input bg-background px-2.5 text-xs"
+                        />
+                        <input
+                          value={d.homepage}
+                          onChange={(e) => updateDraft(d.repoId, { homepage: e.target.value })}
+                          placeholder="Live demo URL (https://…)"
+                          className="min-h-[34px] rounded-lg border border-input bg-background px-2.5 text-xs"
+                        />
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={d.isFeatured}
+                          onChange={(e) => updateDraft(d.repoId, { isFeatured: e.target.checked })}
+                        />
+                        <span>Feature on profile (max 6)</span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-2 flex items-center justify-between gap-2 pt-2 border-t border-border">
+                  <button
+                    type="button"
+                    onClick={() => setStep('select')}
+                    className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <ArrowLeft size={13} /> Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedList.length === 0 || importing}
+                    onClick={() => void handleImport()}
+                    className="rounded-xl bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                  >
+                    {importing ? 'Importing…' : `Confirm Import (${selectedList.length})`}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

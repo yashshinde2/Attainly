@@ -5,6 +5,7 @@ import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { ClientError } from '@/lib/server/api-error'
 import { isGitHubEnabled } from '@/lib/server/github/config'
+import { sanitizeHomepageUrl } from '@/lib/server/github/client'
 import {
   importSelectedGitHubRepositories,
   listEligibleGitHubRepositories,
@@ -21,7 +22,12 @@ const importBodySchema = z.object({
         title: z.string().trim().min(1).max(140).optional(),
         description: z.string().max(1200).nullable().optional(),
         techStack: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
-        homepage: z.string().url().nullable().optional(),
+        homepage: z
+          .string()
+          .trim()
+          .nullable()
+          .optional()
+          .transform((val) => (val ? sanitizeHomepageUrl(val) : null)),
         isFeatured: z.boolean().optional(),
       }),
     )
@@ -44,8 +50,21 @@ export async function GET(request: NextRequest) {
 
     const search = request.nextUrl.searchParams.get('q') ?? undefined
     const language = request.nextUrl.searchParams.get('language') ?? undefined
+    const sortRaw = request.nextUrl.searchParams.get('sort')
+    const sort = sortRaw === 'name' ? 'name' : 'updated'
+    const filterRaw = request.nextUrl.searchParams.get('filter')
+    const filter =
+      filterRaw === 'available' || filterRaw === 'imported' || filterRaw === 'archived'
+        ? filterRaw
+        : 'all'
     const page = Number.parseInt(request.nextUrl.searchParams.get('page') ?? '1', 10) || 1
-    const data = await listEligibleGitHubRepositories(principal, { search, language, page })
+    const data = await listEligibleGitHubRepositories(principal, {
+      search,
+      language,
+      sort,
+      filter,
+      page,
+    })
     return NextResponse.json(data, {
       status: 200,
       headers: { 'Cache-Control': 'private, no-store' },

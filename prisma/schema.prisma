@@ -1676,6 +1676,8 @@ model GitHubConnection {
   connectedAt             DateTime    @default(now())
   lastSyncedAt            DateTime?
   disconnectedAt          DateTime?
+  refreshLeaseOwner       String?
+  refreshLeaseExpiresAt   DateTime?
   version                 Int         @default(1)
   createdAt               DateTime    @default(now())
   updatedAt               DateTime    @updatedAt
@@ -1699,6 +1701,7 @@ model GitHubProjectSource {
   facultyProjectId    String?
   visibilityState     String          @default("PRIVATE_REVIEW")
   isFeatured          Boolean         @default(false)
+  includeInResume     Boolean         @default(false)
   availabilityState   String          @default("AVAILABLE")
   ownershipVerifiedAt DateTime
   lastSyncedAt        DateTime        @default(now())

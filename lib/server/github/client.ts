@@ -304,6 +304,140 @@ export async function fetchGitHubOwnedPublicRepos(
   return repos
 }
 
+/**
+ * Bounded multi-page discovery across all owned public repositories (up to maxPages * 100).
+ * Stops early as soon as a page returns fewer than 100 raw items.
+ */
+export async function fetchAllGitHubOwnedPublicRepos(
+  apiBaseUrl: string,
+  accessToken: string,
+  connectedGitHubUserId: bigint,
+  maxPages = 10,
+): Promise<{ repos: GitHubRepoRecord[]; hasMore: boolean }> {
+  const all: GitHubRepoRecord[] = []
+  let hasMore = false
+  for (let page = 1; page <= maxPages; page++) {
+    const url = `${apiBaseUrl}/user/repos?affiliation=owner&visibility=public&sort=updated&per_page=100&page=${page}`
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    if (!res.ok) {
+      throw new Error(`GitHub repositories request failed (${res.status}).`)
+    }
+    const rawList = (await res.json()) as Array<{
+      id: unknown
+      owner?: { id?: unknown }
+      name: string
+      full_name: string
+      description?: string | null
+      html_url: string
+      homepage?: string | null
+      language?: string | null
+      topics?: string[]
+      private?: boolean
+      fork?: boolean
+      mirror_url?: string | null
+      archived?: boolean
+      size?: number
+      updated_at: string
+    }>
+    for (const r of rawList) {
+      const ownerId = r.owner?.id ? parseSafeBigInt(r.owner.id) : BigInt(0)
+      const record: GitHubRepoRecord = {
+        id: parseSafeBigInt(r.id),
+        ownerId,
+        name: r.name,
+        fullName: r.full_name,
+        description: r.description ?? null,
+        htmlUrl: r.html_url,
+        homepage: sanitizeHomepageUrl(r.homepage ?? null),
+        language: r.language ?? null,
+        topics: Array.isArray(r.topics) ? r.topics.slice(0, 12) : [],
+        isPrivate: Boolean(r.private),
+        isFork: Boolean(r.fork),
+        isMirror: Boolean(r.mirror_url),
+        isArchived: Boolean(r.archived),
+        size: typeof r.size === 'number' ? r.size : 0,
+        updatedAt: r.updated_at,
+      }
+      if (evaluateRepositoryEligibility(record, connectedGitHubUserId).eligible) {
+        all.push(record)
+      }
+    }
+    if (rawList.length < 100) {
+      hasMore = false
+      break
+    }
+    hasMore = page === maxPages
+  }
+  return { repos: all, hasMore }
+}
+
+/**
+ * Authoritatively retrieves and validates a single repository by its immutable numeric ID.
+ * Ensures import validation is never restricted to the first 100 repositories.
+ */
+export async function fetchGitHubRepositoryById(
+  apiBaseUrl: string,
+  accessToken: string,
+  repoId: string,
+  connectedGitHubUserId: bigint,
+): Promise<GitHubRepoRecord | null> {
+  if (!/^\d+$/.test(repoId)) return null
+  const res = await fetch(`${apiBaseUrl}/repositories/${repoId}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (res.status === 404) return null
+  if (!res.ok) {
+    throw new Error(`GitHub repository lookup failed (${res.status}).`)
+  }
+  const r = (await res.json()) as {
+    id: unknown
+    owner?: { id?: unknown }
+    name: string
+    full_name: string
+    description?: string | null
+    html_url: string
+    homepage?: string | null
+    language?: string | null
+    topics?: string[]
+    private?: boolean
+    fork?: boolean
+    mirror_url?: string | null
+    archived?: boolean
+    size?: number
+    updated_at: string
+  }
+  const record: GitHubRepoRecord = {
+    id: parseSafeBigInt(r.id),
+    ownerId: r.owner?.id ? parseSafeBigInt(r.owner.id) : BigInt(0),
+    name: r.name,
+    fullName: r.full_name,
+    description: r.description ?? null,
+    htmlUrl: r.html_url,
+    homepage: sanitizeHomepageUrl(r.homepage ?? null),
+    language: r.language ?? null,
+    topics: Array.isArray(r.topics) ? r.topics.slice(0, 12) : [],
+    isPrivate: Boolean(r.private),
+    isFork: Boolean(r.fork),
+    isMirror: Boolean(r.mirror_url),
+    isArchived: Boolean(r.archived),
+    size: typeof r.size === 'number' ? r.size : 0,
+    updatedAt: r.updated_at,
+  }
+  return evaluateRepositoryEligibility(record, connectedGitHubUserId).eligible ? record : null
+}
+
 export async function fetchGitHubContributionCalendar(
   apiBaseUrl: string,
   accessToken: string,

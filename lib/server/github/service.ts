@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/server/db'
 import { ClientError } from '@/lib/server/api-error'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
@@ -6,10 +7,12 @@ import { logOperationalEvent } from '@/lib/server/logger'
 import { getGitHubOAuthConfig, isGitHubEnabled } from './config'
 import { decryptGitHubSecret, encryptGitHubSecret } from './crypto'
 import {
+  fetchAllGitHubOwnedPublicRepos,
   fetchGitHubContributionCalendar,
-  fetchGitHubOwnedPublicRepos,
+  fetchGitHubRepositoryById,
   readableProjectTitleFromRepoName,
   refreshGitHubAccessToken,
+  sanitizeHomepageUrl,
   type GitHubContributionCalendar,
   type GitHubRepoRecord,
 } from './client'
@@ -149,6 +152,50 @@ export async function getValidGitHubAccessToken(
   let refreshPromise = inflightRefreshes.get(flightKey)
   if (!refreshPromise) {
     refreshPromise = (async () => {
+      // A07: Database-coordinated distributed refresh lease (safe across multiple serverless instances)
+      const leaseOwner = randomUUID()
+      const now = new Date()
+      const leaseUntil = new Date(now.getTime() + 30_000)
+
+      const acquired = await prisma.gitHubConnection.updateMany({
+        where: {
+          institutionId: principal.institutionId,
+          id: conn.id,
+          state: 'CONNECTED',
+          version: conn.version,
+          OR: [
+            { refreshLeaseExpiresAt: null },
+            { refreshLeaseExpiresAt: { lt: now } },
+          ],
+        },
+        data: {
+          refreshLeaseOwner: leaseOwner,
+          refreshLeaseExpiresAt: leaseUntil,
+        },
+      })
+
+      if (acquired.count !== 1) {
+        // Another instance holds the lease; bounded wait & re-read fresh credentials from DB.
+        for (let attempt = 0; attempt < 5; attempt++) {
+          await new Promise((r) => setTimeout(r, 150))
+          const fresh = await prisma.gitHubConnection.findUnique({
+            where: { institutionId_userId: { institutionId: principal.institutionId, userId: principal.userId } },
+            select: { state: true, version: true, accessTokenEncrypted: true },
+          })
+          if (!fresh || fresh.state !== 'CONNECTED' || !fresh.accessTokenEncrypted) {
+            throw new ClientError('GitHub connection state changed during token refresh.', 409)
+          }
+          if (fresh.version > conn.version) {
+            return decryptGitHubSecret(
+              fresh.accessTokenEncrypted,
+              cfg.encryptionKey,
+              tokenAad(principal.institutionId, principal.userId, 'access'),
+            )
+          }
+        }
+        throw new ClientError('GitHub token refresh is already in progress. Please retry.', 409)
+      }
+
       const refreshToken = decryptGitHubSecret(
         conn.refreshTokenEncrypted!,
         cfg.encryptionKey,
@@ -173,19 +220,21 @@ export async function getValidGitHubAccessToken(
           )
         : conn.refreshTokenEncrypted
 
-      // Atomic conditional update: fails cleanly if user disconnected or rotated concurrently.
+      // Atomic conditional update: fails cleanly if user disconnected or lease expired/revoked.
       const updated = await prisma.gitHubConnection.updateMany({
         where: {
           institutionId: principal.institutionId,
           id: conn.id,
           state: 'CONNECTED',
-          version: conn.version,
+          refreshLeaseOwner: leaseOwner,
         },
         data: {
           accessTokenEncrypted: newAccessEnc,
           refreshTokenEncrypted: newRefreshEnc,
           accessTokenExpiresAt: rotated.accessTokenExpiresAt,
           refreshTokenExpiresAt: rotated.refreshTokenExpiresAt,
+          refreshLeaseOwner: null,
+          refreshLeaseExpiresAt: null,
           version: { increment: 1 },
         },
       })
@@ -205,14 +254,26 @@ export async function getValidGitHubAccessToken(
 
 export async function listEligibleGitHubRepositories(
   principal: AuthenticatedPrincipal,
-  options: { search?: string; language?: string; page?: number; pageSize?: number } = {},
+  options: {
+    search?: string
+    language?: string
+    sort?: 'updated' | 'name'
+    filter?: 'all' | 'available' | 'imported' | 'archived'
+    page?: number
+    pageSize?: number
+  } = {},
 ) {
   if (!isGitHubEnabled()) {
     throw new ClientError('GitHub integration is currently disabled.', 403)
   }
   const cfg = getGitHubOAuthConfig()
   const { accessToken, githubUserId } = await getValidGitHubAccessToken(principal)
-  const rawRepos = await fetchGitHubOwnedPublicRepos(cfg.apiBaseUrl, accessToken, githubUserId, 1, 100)
+  const { repos: rawRepos, hasMore } = await fetchAllGitHubOwnedPublicRepos(
+    cfg.apiBaseUrl,
+    accessToken,
+    githubUserId,
+    10,
+  )
 
   const existingSources = await prisma.gitHubProjectSource.findMany({
     where: {
@@ -226,8 +287,13 @@ export async function listEligibleGitHubRepositories(
 
   const q = options.search?.trim().toLowerCase() ?? ''
   const lang = options.language?.trim().toLowerCase() ?? ''
+  const filterMode = options.filter ?? 'all'
 
   const filtered = rawRepos.filter((r) => {
+    const isImported = importedSet.has(r.id.toString())
+    if (filterMode === 'available' && isImported) return false
+    if (filterMode === 'imported' && !isImported) return false
+    if (filterMode === 'archived' && !r.isArchived) return false
     if (q && !r.name.toLowerCase().includes(q) && !(r.description ?? '').toLowerCase().includes(q)) {
       return false
     }
@@ -237,6 +303,12 @@ export async function listEligibleGitHubRepositories(
     return true
   })
 
+  if (options.sort === 'name') {
+    filtered.sort((a, b) => a.name.localeCompare(b.name))
+  } else {
+    filtered.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+  }
+
   const pageSize = Math.min(50, Math.max(1, options.pageSize ?? 20))
   const page = Math.max(1, options.page ?? 1)
   const start = (page - 1) * pageSize
@@ -244,6 +316,7 @@ export async function listEligibleGitHubRepositories(
 
   return {
     total: filtered.length,
+    hasMoreUpstream: hasMore,
     page,
     pageSize,
     languages: [...new Set(rawRepos.map((r) => r.language).filter((l): l is string => Boolean(l)))].sort(),
@@ -286,8 +359,17 @@ export async function importSelectedGitHubRepositories(
 
   const cfg = getGitHubOAuthConfig()
   const { accessToken, githubUserId } = await getValidGitHubAccessToken(principal)
-  const verifiedRepos = await fetchGitHubOwnedPublicRepos(cfg.apiBaseUrl, accessToken, githubUserId, 1, 100)
-  const verifiedMap = new Map(verifiedRepos.map((r) => [r.id.toString(), r]))
+  // A01: Validate each selected repository directly by ID — never restricted to first 100.
+  const verifiedMap = new Map<string, GitHubRepoRecord>()
+  for (const req of input.repos) {
+    const found = await fetchGitHubRepositoryById(
+      cfg.apiBaseUrl,
+      accessToken,
+      req.repoId,
+      githubUserId,
+    )
+    if (found) verifiedMap.set(req.repoId, found)
+  }
 
   const profileId =
     input.target === 'STUDENT'
@@ -363,7 +445,7 @@ export async function importSelectedGitHubRepositories(
             description,
             techStack,
             repositoryUrl: repo.htmlUrl,
-            evidenceUrl: req.homepage ?? repo.homepage,
+            evidenceUrl: sanitizeHomepageUrl(req.homepage) ?? repo.homepage,
           },
           select: { id: true },
         })
@@ -377,6 +459,7 @@ export async function importSelectedGitHubRepositories(
             canonicalUrl: repo.htmlUrl,
             studentProjectId: created.id,
             visibilityState: 'PRIVATE_REVIEW',
+            includeInResume: false,
             isFeatured,
             availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
             ownershipVerifiedAt: new Date(),
@@ -391,7 +474,7 @@ export async function importSelectedGitHubRepositories(
             description,
             techStack,
             repositoryUrl: repo.htmlUrl,
-            evidenceUrl: req.homepage ?? repo.homepage,
+            evidenceUrl: sanitizeHomepageUrl(req.homepage) ?? repo.homepage,
           },
           select: { id: true },
         })
@@ -405,6 +488,7 @@ export async function importSelectedGitHubRepositories(
             canonicalUrl: repo.htmlUrl,
             facultyProjectId: created.id,
             visibilityState: 'PRIVATE_REVIEW',
+            includeInResume: false,
             isFeatured,
             availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
             ownershipVerifiedAt: new Date(),
@@ -531,8 +615,48 @@ export async function updateGitHubContributionPreferences(
   if (updated.count !== 1) {
     throw new ClientError('No GitHub connection found to update.', 404)
   }
+  // A02: Invalidate contribution cache when graph display is disabled.
+  if (prefs.showContributionGraph === false) {
+    await prisma.gitHubContributionCache.deleteMany({
+      where: { institutionId: principal.institutionId, userId: principal.userId },
+    })
+  }
   logOperationalEvent('info', 'github.preferences_updated', {})
   return getGitHubConnectionSummary(principal)
+}
+
+/**
+ * A03: Centralized server-side resume/CV project visibility filter.
+ * When GitHub is disabled, returns all projects unchanged without touching GitHub tables.
+ * Preserves all legacy manual projects (those without a GitHubProjectSource row).
+ */
+export async function filterProjectsForResume<T extends { id: string }>(
+  principal: AuthenticatedPrincipal,
+  target: 'STUDENT' | 'FACULTY',
+  projects: T[],
+): Promise<T[]> {
+  if (!isGitHubEnabled() || projects.length === 0) return projects
+  const ids = projects.map((p) => p.id)
+  const sources = await prisma.gitHubProjectSource.findMany({
+    where: {
+      institutionId: principal.institutionId,
+      ...(target === 'STUDENT'
+        ? { studentProjectId: { in: ids } }
+        : { facultyProjectId: { in: ids } }),
+    },
+    select: {
+      studentProjectId: true,
+      facultyProjectId: true,
+      includeInResume: true,
+    },
+  })
+  const excludedIds = new Set(
+    sources
+      .filter((s) => !s.includeInResume)
+      .map((s) => (target === 'STUDENT' ? s.studentProjectId : s.facultyProjectId))
+      .filter((id): id is string => Boolean(id)),
+  )
+  return projects.filter((p) => !excludedIds.has(p.id))
 }
 
 /**
