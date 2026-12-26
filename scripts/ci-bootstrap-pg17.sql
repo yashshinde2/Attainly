@@ -85,7 +85,7 @@ DECLARE
   read_only_tables text[] := ARRAY['Role', 'Permission', 'RolePermission'];
   append_only_tables text[] := ARRAY[
     'VerificationAuditLog', 'StudentLifecycleEvent', 'FacultyLifecycleEvent', 'ReportSnapshot', 'Batch',
-    'AccessGrantAuditLog'
+    'AccessGrantAuditLog', 'AchievementEvidenceAuditLog'
   ];
   select_update_tables text[] := ARRAY['Institution'];
   no_delete_tables text[] := ARRAY[
@@ -94,7 +94,7 @@ DECLARE
     'AcademicYear', 'VerificationAssignment', 'LifecycleTransitionBatch',
     'AdminReminderRule', 'InstitutionConfig', 'CustomFieldDefinition', 'CustomFieldValue',
     'AccessGrant', 'AccessGrantCapability',
-    'GitHubConnection', 'GitHubProjectSource'
+    'GitHubConnection', 'GitHubProjectSource', 'AchievementEvidence'
   ];
   full_dml_tables text[] := ARRAY[
     'Course', 'StudentProfile', 'StudentEducation', 'Achievement', 'StudentCertification',
@@ -106,7 +106,7 @@ DECLARE
     'FacultyTeachingLoad', 'CanonicalPublication', 'PublicationContributor',
     'FacultyResearchGrant', 'FacultyConsultancy', 'FacultyContribution',
     'ReviewerAssignmentRule', 'DataCollectionTemplate', 'RateLimitBucket', 'AuthSession',
-    'FacultyProject', 'GitHubOAuthTransaction', 'GitHubContributionCache'
+    'FacultyProject', 'GitHubOAuthTransaction', 'GitHubContributionCache', 'AchievementDraft'
   ];
   all_app_tables text[];
   all_expected_tables text[];
@@ -120,8 +120,8 @@ BEGIN
   all_app_tables := read_only_tables || append_only_tables || select_update_tables || no_delete_tables || full_dml_tables;
   all_expected_tables := all_app_tables || ARRAY['_prisma_migrations'];
 
-  IF array_length(all_app_tables, 1) <> 68 THEN
-    RAISE EXCEPTION 'Aborting CI P0.3: Expected 68 unique application tables, got %.', array_length(all_app_tables, 1);
+  IF array_length(all_app_tables, 1) <> 71 THEN
+    RAISE EXCEPTION 'Aborting CI P0.3: Expected 71 unique application tables, got %.', array_length(all_app_tables, 1);
   END IF;
 
   SELECT count(*) INTO missing_count
