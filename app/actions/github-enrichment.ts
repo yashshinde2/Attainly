@@ -1,8 +1,6 @@
 'use server'
 
-import { createHash } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
-import { z } from 'zod'
 import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { prisma } from '@/lib/server/db'
 import {
@@ -17,56 +15,14 @@ import {
   type RepositoryExtractionResult,
 } from '@/lib/server/github/extractor'
 import { getValidGitHubAccessToken } from '@/lib/server/github/service'
-
-class SyncConflictError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'SyncConflictError'
-  }
-}
-
-class SyncValidationError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'SyncValidationError'
-  }
-}
-
-/**
- * A01: Deterministic concurrency token derived from both GitHubProjectSource.updatedAt
- * AND the authoritative project content (title, description, techStack).
- * Detects manual edits even when GitHubProjectSource.updatedAt has NOT changed.
- */
-function computeProjectSyncVersion(input: {
-  sourceUpdatedAt: Date
-  title: string
-  description: string | null
-  techStack: string[]
-}): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify({
-        s: input.sourceUpdatedAt.toISOString(),
-        t: input.title,
-        d: input.description ?? '',
-        k: input.techStack,
-      }),
-    )
-    .digest('hex')
-    .slice(0, 32)
-}
-
-const applyUpdatesSchema = z
-  .object({
-    sourceId: z.string().trim().min(1).max(128),
-    expectedSyncVersion: z
-      .string()
-      .trim()
-      .regex(/^[a-f0-9]{32}$/, 'Missing or invalid synchronization version. Refresh and retry.'),
-    description: z.string().max(1200).nullable().optional(),
-    techStack: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
-  })
-  .strict()
+import {
+  applyProjectUpdatesService,
+  computeProjectSyncVersion,
+  hasSprint708SyncColumns,
+  linkManualProjectToGitHubService,
+  unlinkGitHubProjectSourceService,
+  type ApplyProjectUpdatesInput,
+} from '@/lib/server/github/sync-service'
 
 export interface AnalyzeRepoResponse {
   ok: boolean
@@ -121,17 +77,24 @@ export interface RefreshImportedProjectResult {
   syncVersion?: string
   currentDescription?: string | null
   currentTechStack?: string[]
+  previousSyncedDescription?: string | null
+  previousSyncedTechStack?: string[]
+  removedTechSuggestions?: string[]
   descriptionDiff?: FieldComparison<string | null>
   suggestedTechs?: string[]
   features?: string[]
   liveDemoUrl?: string | null
+  contentFingerprint?: string
+  lastCheckedAt?: string | null
+  lastSyncedAt?: string | null
   warnings?: string[]
 }
 
 /**
  * Refresh an existing imported student or faculty project using immutable githubRepoId.
- * Revalidates ownership & public status, derives a mandatory syncVersion,
- * preserves manual edits, and never deletes the Attainly project.
+ * Uses real persisted previousSyncedDescription / previousSyncedTechStack when Sprint 7.0.8
+ * columns are present; safely falls back on the 16-migration schema.
+ * Updates lastCheckedAt without falsely advancing lastSyncedAt.
  */
 export async function refreshImportedGitHubProject(
   sourceId: string,
@@ -143,7 +106,9 @@ export async function refreshImportedGitHubProject(
     if (!isUserEligibleForGitHubRollout(principal)) {
       return { ok: false, error: 'GitHub integration is not available for this account.' }
     }
-    const src = await prisma.gitHubProjectSource.findUnique({
+
+    const hasNewCols = await hasSprint708SyncColumns()
+    const baseSrc = await prisma.gitHubProjectSource.findUnique({
       where: { institutionId_id: { institutionId: principal.institutionId, id: cleanSourceId } },
       select: {
         id: true,
@@ -153,35 +118,48 @@ export async function refreshImportedGitHubProject(
         repoName: true,
         studentProjectId: true,
         facultyProjectId: true,
+        lastSyncedAt: true,
         updatedAt: true,
+        ...(hasNewCols
+          ? {
+              previousSyncedDescription: true,
+              previousSyncedTechStack: true,
+              removedTechSuggestions: true,
+            }
+          : {}),
       },
     })
-    if (!src || src.ownerUserId !== principal.userId) {
+    if (!baseSrc || baseSrc.ownerUserId !== principal.userId) {
       return { ok: false, error: 'Linked GitHub project not found.' }
     }
 
     const cfg = getGitHubOAuthConfig()
     const { accessToken, githubUserId } = await getValidGitHubAccessToken(principal)
-    if (githubUserId !== src.githubOwnerId) {
+    if (githubUserId !== baseSrc.githubOwnerId) {
       return { ok: false, error: 'Connected GitHub account does not match project owner.' }
     }
 
+    const now = new Date()
     const repo = await fetchGitHubRepositoryById(
       cfg.apiBaseUrl,
       accessToken,
-      src.githubRepoId.toString(),
+      baseSrc.githubRepoId.toString(),
       githubUserId,
     )
     if (!repo) {
       await prisma.gitHubProjectSource.updateMany({
-        where: { institutionId: principal.institutionId, id: src.id, ownerUserId: principal.userId },
-        data: { availabilityState: 'UNAVAILABLE' },
+        where: { institutionId: principal.institutionId, id: baseSrc.id, ownerUserId: principal.userId },
+        data: {
+          availabilityState: 'UNAVAILABLE',
+          ...(hasNewCols ? { lastCheckedAt: now } : {}),
+        },
       })
       revalidatePath('/student/projects')
       revalidatePath('/faculty/projects')
       return {
         ok: true,
         availabilityState: 'UNAVAILABLE',
+        lastCheckedAt: now.toISOString(),
         warnings: [
           'Repository is no longer publicly accessible or owned by your connected account. Your Attainly project has been preserved.',
         ],
@@ -194,14 +172,14 @@ export async function refreshImportedGitHubProject(
       repo,
     })
 
-    const currentProject = src.studentProjectId
+    const currentProject = baseSrc.studentProjectId
       ? await prisma.studentProject.findUnique({
-          where: { institutionId_id: { institutionId: principal.institutionId, id: src.studentProjectId } },
+          where: { institutionId_id: { institutionId: principal.institutionId, id: baseSrc.studentProjectId } },
           select: { title: true, description: true, techStack: true },
         })
-      : src.facultyProjectId
+      : baseSrc.facultyProjectId
         ? await prisma.facultyProject.findUnique({
-            where: { institutionId_id: { institutionId: principal.institutionId, id: src.facultyProjectId } },
+            where: { institutionId_id: { institutionId: principal.institutionId, id: baseSrc.facultyProjectId } },
             select: { title: true, description: true, techStack: true },
           })
         : null
@@ -212,15 +190,26 @@ export async function refreshImportedGitHubProject(
 
     const availabilityState = repo.isArchived ? 'ARCHIVED' : 'AVAILABLE'
     const updatedSrc = await prisma.gitHubProjectSource.update({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: src.id } },
+      where: { institutionId_id: { institutionId: principal.institutionId, id: baseSrc.id } },
       data: {
         repoName: repo.name,
         canonicalUrl: repo.htmlUrl,
         availabilityState,
-        ownershipVerifiedAt: new Date(),
+        ownershipVerifiedAt: now,
+        ...(hasNewCols ? { lastCheckedAt: now } : {}),
       },
       select: { updatedAt: true },
     })
+
+    const prevDesc = hasNewCols
+      ? ((baseSrc as { previousSyncedDescription?: string | null }).previousSyncedDescription ?? null)
+      : null
+    const prevTech = hasNewCols
+      ? ((baseSrc as { previousSyncedTechStack?: string[] }).previousSyncedTechStack ?? [])
+      : []
+    const removedTech = hasNewCols
+      ? ((baseSrc as { removedTechSuggestions?: string[] }).removedTechSuggestions ?? [])
+      : []
 
     const syncVersion = computeProjectSyncVersion({
       sourceUpdatedAt: updatedSrc.updatedAt,
@@ -239,11 +228,20 @@ export async function refreshImportedGitHubProject(
       syncVersion,
       currentDescription: currentProject.description,
       currentTechStack: currentProject.techStack,
-      // Without a persisted previous baseline, compare conservatively against current value.
-      descriptionDiff: compareProjectField(currentProject.description, null, extraction.description.value),
+      previousSyncedDescription: prevDesc,
+      previousSyncedTechStack: prevTech,
+      removedTechSuggestions: removedTech,
+      descriptionDiff: compareProjectField(
+        currentProject.description,
+        prevDesc,
+        extraction.description.value,
+      ),
       suggestedTechs: extraction.technologies.map((t) => t.name),
       features: extraction.features.value,
       liveDemoUrl: extraction.liveDemoUrl.value,
+      contentFingerprint: extraction.fingerprint,
+      lastCheckedAt: now.toISOString(),
+      lastSyncedAt: baseSrc.lastSyncedAt.toISOString(),
       warnings: extraction.warnings,
     }
   } catch {
@@ -254,177 +252,79 @@ export async function refreshImportedGitHubProject(
   }
 }
 
-/**
- * A01–A04: Strictly validated, truly atomic update action.
- * - Requires mandatory expectedSyncVersion covering BOTH source.updatedAt AND project fields.
- * - THROWS typed errors inside $transaction on any conflict so PostgreSQL performs a real ROLLBACK.
- * - Rejects unknown properties via Zod .strict().
- */
-export async function applyImportedProjectUpdates(input: {
-  sourceId: string
-  expectedSyncVersion: string
-  description?: string | null
-  techStack?: string[]
-}): Promise<{ ok: boolean; error?: string; conflict?: boolean }> {
-  const parsed = applyUpdatesSchema.safeParse(input)
-  if (!parsed.success) {
-    return {
-      ok: false,
-      conflict: parsed.error.issues.some((i) => i.path.includes('expectedSyncVersion')),
-      error: parsed.error.issues[0]?.message ?? 'Invalid update request.',
-    }
-  }
-
-  try {
-    const principal = await getCurrentPrincipal()
-    if (!isUserEligibleForGitHubRollout(principal)) {
-      return { ok: false, error: 'GitHub synchronization is not available for this account.' }
-    }
-
-    const data: { description?: string | null; techStack?: string[] } = {}
-    if (parsed.data.description !== undefined) {
-      data.description = parsed.data.description?.trim().slice(0, 1200) || null
-    }
-    if (parsed.data.techStack !== undefined) {
-      const seen = new Set<string>()
-      const cleaned: string[] = []
-      for (const t of parsed.data.techStack) {
-        const key = t.toLowerCase()
-        if (!seen.has(key)) {
-          seen.add(key)
-          cleaned.push(t)
-        }
-        if (cleaned.length >= 12) break
-      }
-      data.techStack = cleaned
-    }
-    if (Object.keys(data).length === 0) {
-      return { ok: false, error: 'Select at least one update to apply.' }
-    }
-
-    await prisma.$transaction(async (tx) => {
-      const src = await tx.gitHubProjectSource.findUnique({
-        where: {
-          institutionId_id: {
-            institutionId: principal.institutionId,
-            id: parsed.data.sourceId,
-          },
-        },
-        select: {
-          id: true,
-          ownerUserId: true,
-          githubOwnerId: true,
-          studentProjectId: true,
-          facultyProjectId: true,
-          updatedAt: true,
-        },
-      })
-      if (!src || src.ownerUserId !== principal.userId) {
-        throw new SyncValidationError('Linked GitHub project not found.')
-      }
-
-      const requiredPerm = src.studentProjectId
-        ? 'student_profile:edit_own'
-        : src.facultyProjectId
-          ? 'faculty_profile:edit_own'
-          : null
-      if (!requiredPerm || !principal.permissions.includes(requiredPerm)) {
-        throw new SyncValidationError('You do not have permission to update this project.')
-      }
-
-      const conn = await tx.gitHubConnection.findUnique({
-        where: {
-          institutionId_userId: {
-            institutionId: principal.institutionId,
-            userId: principal.userId,
-          },
-        },
-        select: { state: true, githubUserId: true },
-      })
-      if (!conn || conn.state !== 'CONNECTED' || conn.githubUserId !== src.githubOwnerId) {
-        throw new SyncValidationError(
-          'Reconnect the matching GitHub account before applying updates.',
-        )
-      }
-
-      const liveProject = src.studentProjectId
-        ? await tx.studentProject.findUnique({
-            where: { institutionId_id: { institutionId: principal.institutionId, id: src.studentProjectId } },
-            select: { title: true, description: true, techStack: true },
-          })
-        : src.facultyProjectId
-          ? await tx.facultyProject.findUnique({
-              where: { institutionId_id: { institutionId: principal.institutionId, id: src.facultyProjectId } },
-              select: { title: true, description: true, techStack: true },
-            })
-          : null
-      if (!liveProject) {
-        throw new SyncConflictError('This project was removed. Refresh your projects list.')
-      }
-
-      // A01: Detects manual edits even when GitHubProjectSource.updatedAt is unchanged!
-      const liveVersion = computeProjectSyncVersion({
-        sourceUpdatedAt: src.updatedAt,
-        title: liveProject.title,
-        description: liveProject.description,
-        techStack: liveProject.techStack,
-      })
-      if (liveVersion !== parsed.data.expectedSyncVersion) {
-        throw new SyncConflictError(
-          'This project changed after you opened the comparison. Refresh and review again.',
-        )
-      }
-
-      if (src.studentProjectId) {
-        const updated = await tx.studentProject.updateMany({
-          where: { institutionId: principal.institutionId, id: src.studentProjectId },
-          data,
-        })
-        if (updated.count !== 1) {
-          throw new SyncConflictError('Project update failed due to a concurrent change.')
-        }
-      } else if (src.facultyProjectId) {
-        const updated = await tx.facultyProject.updateMany({
-          where: { institutionId: principal.institutionId, id: src.facultyProjectId },
-          data,
-        })
-        if (updated.count !== 1) {
-          throw new SyncConflictError('Project update failed due to a concurrent change.')
-        }
-      }
-
-      // A02: Conditional source update; THROW on 0 rows so the project mutation ROLLS BACK!
-      const metaUpdated = await tx.gitHubProjectSource.updateMany({
-        where: {
-          institutionId: principal.institutionId,
-          id: src.id,
-          ownerUserId: principal.userId,
-          updatedAt: src.updatedAt,
-        },
-        data: { lastSyncedAt: new Date() },
-      })
-      if (metaUpdated.count !== 1) {
-        throw new SyncConflictError('Project source link changed concurrently. No changes were saved.')
-      }
-    })
-
+export async function applyImportedProjectUpdates(input: ApplyProjectUpdatesInput) {
+  const principal = await getCurrentPrincipal()
+  const res = await applyProjectUpdatesService(principal, input)
+  if (res.ok) {
     revalidatePath('/student/projects')
     revalidatePath('/student/profile')
     revalidatePath('/student/resume')
     revalidatePath('/faculty/projects')
     revalidatePath('/faculty/profile')
     revalidatePath('/faculty/cv')
-    return { ok: true }
-  } catch (err) {
-    if (err instanceof SyncConflictError) {
-      return { ok: false, conflict: true, error: err.message }
-    }
-    if (err instanceof SyncValidationError) {
-      return { ok: false, error: err.message }
-    }
-    return {
-      ok: false,
-      error: 'Unable to apply project updates right now. Your existing project was preserved.',
-    }
   }
+  return res
+}
+
+export async function linkManualProjectToGitHub(input: {
+  target: 'STUDENT' | 'FACULTY'
+  projectId: string
+  repoId: string
+}): Promise<{ ok: boolean; error?: string; sourceId?: string }> {
+  try {
+    if (!/^\d+$/.test(input.repoId.trim())) {
+      return { ok: false, error: 'Invalid GitHub repository ID.' }
+    }
+    const principal = await getCurrentPrincipal()
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      return { ok: false, error: 'GitHub integration is not available for this account.' }
+    }
+    const cfg = getGitHubOAuthConfig()
+    const { accessToken, githubUserId } = await getValidGitHubAccessToken(principal)
+    const repo = await fetchGitHubRepositoryById(
+      cfg.apiBaseUrl,
+      accessToken,
+      input.repoId.trim(),
+      githubUserId,
+    )
+    if (!repo) {
+      return {
+        ok: false,
+        error: 'Repository is not eligible (must be public, personally owned, non-fork, non-empty).',
+      }
+    }
+    const res = await linkManualProjectToGitHubService(principal, {
+      target: input.target,
+      projectId: input.projectId,
+      githubOwnerId: githubUserId,
+      githubRepoId: repo.id,
+      repoName: repo.name,
+      canonicalUrl: repo.htmlUrl,
+    })
+    if (res.ok) {
+      revalidatePath('/student/projects')
+      revalidatePath('/student/profile')
+      revalidatePath('/student/resume')
+      revalidatePath('/faculty/projects')
+      revalidatePath('/faculty/profile')
+      revalidatePath('/faculty/cv')
+    }
+    return res
+  } catch {
+    return { ok: false, error: 'Unable to link GitHub repository right now.' }
+  }
+}
+
+export async function unlinkGitHubProjectSource(sourceId: string) {
+  const principal = await getCurrentPrincipal()
+  const res = await unlinkGitHubProjectSourceService(principal, sourceId)
+  if (res.ok) {
+    revalidatePath('/student/projects')
+    revalidatePath('/student/profile')
+    revalidatePath('/student/resume')
+    revalidatePath('/faculty/projects')
+    revalidatePath('/faculty/profile')
+    revalidatePath('/faculty/cv')
+  }
+  return res
 }

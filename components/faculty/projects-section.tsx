@@ -8,6 +8,7 @@ import {
   type RefreshImportedProjectResult,
 } from '@/app/actions/github-enrichment'
 import { ProjectSyncDiffPanel } from '@/components/github/project-sync-diff'
+import { LinkGitHubProjectButton } from '@/components/github/link-project-modal'
 import {
   addFacultyProject,
   deleteFacultyProject,
@@ -202,6 +203,13 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {!p.githubSource && (
+                    <LinkGitHubProjectButton
+                      target="FACULTY"
+                      projectId={p.id}
+                      projectTitle={p.title}
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={() => setEditingId(editingId === p.id ? null : p.id)}

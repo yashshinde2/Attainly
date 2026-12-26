@@ -20,6 +20,7 @@ import {
   type RefreshImportedProjectResult,
 } from '@/app/actions/github-enrichment'
 import { ProjectSyncDiffPanel } from '@/components/github/project-sync-diff'
+import { LinkGitHubProjectButton } from '@/components/github/link-project-modal'
 import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
 import type { StudentInternship, StudentProject } from '@/generated/prisma/client'
 import {
@@ -228,6 +229,13 @@ export function StudentProjectsInternshipsSection({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
+                  {githubRolloutEligible && !githubSources[proj.id] && (
+                    <LinkGitHubProjectButton
+                      target="STUDENT"
+                      projectId={proj.id}
+                      projectTitle={proj.title}
+                    />
+                  )}
                   <button type="button" onClick={() => setEditingProjId(proj.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
                     <Edit3 size={12} /> Edit
                   </button>
