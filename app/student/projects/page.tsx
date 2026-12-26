@@ -4,6 +4,7 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { PrismaStudentInternshipRepository } from '@/lib/server/repositories/student-internship-repository'
 import { PrismaStudentProjectRepository } from '@/lib/server/repositories/student-project-repository'
 import { readOwnStudentInternships, readOwnStudentProjects } from '@/lib/server/services/student'
+import { prisma } from '@/lib/server/db'
 import {
   isGitHubContributionsEnabled,
   isGitHubEnabled,
@@ -20,10 +21,56 @@ export default async function StudentProjectsPage() {
   const githubEnabled = isGitHubEnabled()
   const githubRolloutEligible = isUserEligibleForGitHubRollout(principal)
   const contributionsEnabled = isGitHubContributionsEnabled()
-  const [projects, internships, githubConnection] = await Promise.all([
+  const [projects, internships, githubConnection, githubSourceMap] = await Promise.all([
     readOwnStudentProjects({ principal, repository: projectRepository }),
     readOwnStudentInternships({ principal, repository: internshipRepository }),
     githubEnabled ? getGitHubConnectionSummary(principal) : Promise.resolve(null),
+    (async () => {
+      const exists = await prisma.$queryRaw<Array<{ present: boolean }>>`
+        SELECT to_regclass('public."GitHubProjectSource"') IS NOT NULL AS "present"
+      `
+      if (!exists[0]?.present) return {}
+      const rows = await prisma.gitHubProjectSource.findMany({
+        where: {
+          institutionId: principal.institutionId,
+          ownerUserId: principal.userId,
+          studentProjectId: { not: null },
+        },
+        select: {
+          id: true,
+          studentProjectId: true,
+          repoName: true,
+          visibilityState: true,
+          includeInResume: true,
+          isFeatured: true,
+          availabilityState: true,
+        },
+      })
+      const map: Record<
+        string,
+        {
+          id: string
+          repoName: string
+          visibilityState: string
+          includeInResume: boolean
+          isFeatured: boolean
+          availabilityState: string
+        }
+      > = {}
+      for (const r of rows) {
+        if (r.studentProjectId) {
+          map[r.studentProjectId] = {
+            id: r.id,
+            repoName: r.repoName,
+            visibilityState: r.visibilityState,
+            includeInResume: r.includeInResume,
+            isFeatured: r.isFeatured,
+            availabilityState: r.availabilityState,
+          }
+        }
+      }
+      return map
+    })(),
   ])
   const showGitHubPanel =
     Boolean(githubConnection) &&
@@ -45,7 +92,12 @@ export default async function StudentProjectsPage() {
               contributionsEnabled={contributionsEnabled}
             />
           )}
-          <StudentProjectsInternshipsSection projects={projects} internships={internships} />
+          <StudentProjectsInternshipsSection
+            projects={projects}
+            internships={internships}
+            githubSources={githubSourceMap}
+            githubRolloutEligible={githubRolloutEligible}
+          />
         </div>
       }
     />

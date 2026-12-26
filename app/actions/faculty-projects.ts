@@ -12,7 +12,11 @@ export interface FacultyProjectActionState {
   message: string
 }
 
-const MAX_FEATURED_PROJECTS = 6
+import {
+  MAX_FEATURED_PROJECTS,
+  normalizeVisibilitySelection,
+  parseGitHubProjectVisibility,
+} from '@/lib/github-visibility'
 
 const facultyProjectSchema = z.object({
   title: z.string().trim().min(1, 'Project title is required.').max(140),
@@ -173,52 +177,73 @@ export async function updateGitHubProjectVisibility(
     if (!canEdit) return { status: 'error', message: 'Forbidden.' }
 
     const sourceId = String(formData.get('sourceId') ?? '').trim()
-    const visibilityRaw = String(formData.get('visibilityState') ?? '').trim()
-    const visibilityState =
-      visibilityRaw === 'PORTFOLIO_VISIBLE' ? 'PORTFOLIO_VISIBLE' : 'PRIVATE_REVIEW'
-    const includeInResume = formData.get('includeInResume') === 'true'
-    const isFeatured = formData.get('isFeatured') === 'true'
     if (!sourceId) return { status: 'error', message: 'Source ID is required.' }
 
-    const existing = await prisma.gitHubProjectSource.findUnique({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: sourceId } },
-      select: { id: true, ownerUserId: true, isFeatured: true },
-    })
-    if (!existing || existing.ownerUserId !== principal.userId) {
-      return { status: 'error', message: 'Linked project source not found.' }
+    // G01: Explicitly reject invalid visibility enum values (DB CHECK permits PRIVATE_REVIEW | PROFILE_VISIBLE).
+    let parsedVisibility
+    try {
+      parsedVisibility = parseGitHubProjectVisibility(String(formData.get('visibilityState') ?? ''))
+    } catch (err) {
+      return { status: 'error', message: err instanceof Error ? err.message : 'Invalid visibility.' }
     }
 
-    if (isFeatured && !existing.isFeatured) {
-      const count = await prisma.gitHubProjectSource.count({
-        where: {
-          institutionId: principal.institutionId,
-          ownerUserId: principal.userId,
-          isFeatured: true,
-        },
+    // G04: Private projects can never be featured or included in Resume / Academic CV.
+    const normalized = normalizeVisibilitySelection({
+      visibilityState: parsedVisibility,
+      includeInResume: formData.get('includeInResume') === 'true',
+      isFeatured: formData.get('isFeatured') === 'true',
+    })
+
+    // G04: Enforce max 6 featured projects per owner transactionally under row-level locking.
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.gitHubProjectSource.findUnique({
+        where: { institutionId_id: { institutionId: principal.institutionId, id: sourceId } },
+        select: { id: true, ownerUserId: true, isFeatured: true },
       })
-      if (count >= MAX_FEATURED_PROJECTS) {
-        return {
-          status: 'error',
-          message: `You can feature up to ${MAX_FEATURED_PROJECTS} projects at a time.`,
+      if (!existing || existing.ownerUserId !== principal.userId) {
+        return { ok: false as const, message: 'Linked project source not found.' }
+      }
+
+      if (normalized.isFeatured && !existing.isFeatured) {
+        const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "GitHubProjectSource"
+          WHERE "institution_id" = ${principal.institutionId}
+            AND "ownerUserId" = ${principal.userId}
+            AND "isFeatured" = true
+          FOR UPDATE
+        `
+        if (lockedRows.length >= MAX_FEATURED_PROJECTS) {
+          return {
+            ok: false as const,
+            message: `You can feature up to ${MAX_FEATURED_PROJECTS} projects at a time.`,
+          }
         }
       }
-    }
 
-    await prisma.gitHubProjectSource.updateMany({
-      where: {
-        institutionId: principal.institutionId,
-        id: sourceId,
-        ownerUserId: principal.userId,
-      },
-      data: {
-        visibilityState,
-        includeInResume: visibilityState === 'PRIVATE_REVIEW' ? false : includeInResume,
-        isFeatured,
-      },
+      await tx.gitHubProjectSource.updateMany({
+        where: {
+          institutionId: principal.institutionId,
+          id: sourceId,
+          ownerUserId: principal.userId,
+        },
+        data: {
+          visibilityState: normalized.visibilityState,
+          includeInResume: normalized.includeInResume,
+          isFeatured: normalized.isFeatured,
+        },
+      })
+      return { ok: true as const }
     })
+
+    if (!result.ok) {
+      return { status: 'error', message: result.message }
+    }
     revalidatePath('/faculty/projects')
     revalidatePath('/faculty/profile')
+    revalidatePath('/faculty/cv')
     revalidatePath('/student/projects')
+    revalidatePath('/student/profile')
     revalidatePath('/student/resume')
     return { status: 'success', message: 'Project visibility updated.' }
   } catch (err) {

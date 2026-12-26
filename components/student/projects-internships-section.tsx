@@ -1,7 +1,7 @@
 'use client'
 
 import { useActionState, useState } from 'react'
-import { Edit3, ExternalLink, Plus } from 'lucide-react'
+import { Edit3, ExternalLink, GitBranch, Plus, RefreshCw, Star } from 'lucide-react'
 import {
   addStudentInternship,
   addStudentProject,
@@ -11,6 +11,12 @@ import {
   updateStudentProject,
   type StudentActionState,
 } from '@/app/actions/student'
+import {
+  updateGitHubProjectVisibility,
+  type FacultyProjectActionState,
+} from '@/app/actions/faculty-projects'
+import { refreshImportedGitHubProject } from '@/app/actions/github-enrichment'
+import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
 import type { StudentInternship, StudentProject } from '@/generated/prisma/client'
 import {
   ActionMessage,
@@ -25,18 +31,57 @@ import {
 } from './shared-ui'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
+const initialVisState: FacultyProjectActionState = { status: 'idle', message: '' }
+
+export interface StudentProjectGitHubMeta {
+  id: string
+  repoName: string
+  visibilityState: string
+  includeInResume: boolean
+  isFeatured: boolean
+  availabilityState: string
+}
 
 export function StudentProjectsInternshipsSection({
   projects,
   internships,
+  githubSources = {},
+  githubRolloutEligible = false,
 }: {
   projects: StudentProject[]
   internships: StudentInternship[]
+  githubSources?: Record<string, StudentProjectGitHubMeta>
+  githubRolloutEligible?: boolean
 }) {
   const [projAddState, projAddAction, projAddPending] = useActionState(addStudentProject, initialState)
   const [projEditState, projEditAction, projEditPending] = useActionState(updateStudentProject, initialState)
   const [projDelState, projDelAction] = useActionState(deleteStudentProject, initialState)
+  const [visState, visAction, visPending] = useActionState(updateGitHubProjectVisibility, initialVisState)
+  const [refreshMsg, setRefreshMsg] = useState<string | null>(null)
+  const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [editingProjId, setEditingProjId] = useState<string | null>(null)
+
+  async function handleRefreshProject(sourceId: string) {
+    setRefreshingId(sourceId)
+    setRefreshMsg(null)
+    try {
+      const res = await refreshImportedGitHubProject(sourceId)
+      if (!res.ok) {
+        setRefreshMsg(res.error || 'Unable to refresh repository metadata.')
+      } else if (res.availabilityState === 'UNAVAILABLE') {
+        setRefreshMsg(res.warnings?.[0] || 'Repository is no longer publicly available. Local project preserved.')
+      } else {
+        const techNote = res.suggestedTechs?.length ? ` Suggested stack: ${res.suggestedTechs.slice(0, 6).join(', ')}.` : ''
+        const descNote =
+          res.descriptionDiff?.decision === 'CONFLICT_REVIEW'
+            ? ' Description differs from GitHub — your manual text was preserved.'
+            : ''
+        setRefreshMsg(`Checked ${res.repoName ?? 'repository'} (${res.availabilityState}).${techNote}${descNote}`)
+      }
+    } finally {
+      setRefreshingId(null)
+    }
+  }
 
   const [intAddState, intAddAction, intAddPending] = useActionState(addStudentInternship, initialState)
   const [intEditState, intEditAction, intEditPending] = useActionState(updateStudentInternship, initialState)
@@ -130,9 +175,27 @@ export function StudentProjectsInternshipsSection({
                 </div>
               </form>
             ) : (
-              <div key={proj.id} className="flex flex-wrap items-start justify-between gap-3 py-4">
+              <div key={proj.id} className="space-y-2.5 py-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">{proj.title}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">{proj.title}</h3>
+                    {githubSources[proj.id] && (
+                      <>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
+                          <GitBranch size={10} /> {githubSources[proj.id].repoName}
+                        </span>
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {formatGitHubProjectVisibility(githubSources[proj.id].visibilityState)}
+                        </span>
+                        {githubSources[proj.id].isFeatured && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                            <Star size={10} /> Featured
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {[
                       proj.facultyGuide && `Guide: ${proj.facultyGuide}`,
@@ -167,7 +230,63 @@ export function StudentProjectsInternshipsSection({
                   <ConfirmDeleteForm id={proj.id} action={projDelAction} itemLabel={proj.title} />
                 </div>
               </div>
+              {githubSources[proj.id] && (
+                <form action={visAction} className="flex flex-wrap items-center gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-[11px]">
+                  <input type="hidden" name="sourceId" value={githubSources[proj.id].id} />
+                  <label className="inline-flex items-center gap-1.5">
+                    <span>Visibility:</span>
+                    <select
+                      name="visibilityState"
+                      defaultValue={githubSources[proj.id].visibilityState}
+                      className="rounded-lg border border-border bg-background px-2 py-1 text-[11px]"
+                    >
+                      <option value="PRIVATE_REVIEW">Private Review</option>
+                      <option value="PROFILE_VISIBLE">Profile Visible</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      name="includeInResume"
+                      value="true"
+                      defaultChecked={githubSources[proj.id].includeInResume}
+                    />
+                    Include in Resume
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      name="isFeatured"
+                      value="true"
+                      defaultChecked={githubSources[proj.id].isFeatured}
+                    />
+                    Featured
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={visPending}
+                    className="rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
+                  >
+                    Save Visibility
+                  </button>
+                  {githubRolloutEligible && (
+                    <button
+                      type="button"
+                      disabled={refreshingId === githubSources[proj.id].id}
+                      onClick={() => void handleRefreshProject(githubSources[proj.id].id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
+                    >
+                      <RefreshCw size={11} className={refreshingId === githubSources[proj.id].id ? 'animate-spin' : ''} />
+                      Check for Updates
+                    </button>
+                  )}
+                </form>
+              )}
+              </div>
             ),
+          )}
+          {(visState.message || refreshMsg) && (
+            <p className="pt-2 text-xs text-muted-foreground">{refreshMsg || visState.message}</p>
           )}
         </div>
       </section>

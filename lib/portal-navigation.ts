@@ -113,6 +113,7 @@ const PORTAL_NAV_GROUPS: Record<PortalType, NavGroupConfig[]> = {
       items: [
         { label: 'Professional Development', href: '/faculty/development', iconKey: 'development' },
         { label: 'Research & Innovation', href: '/faculty/research', iconKey: 'research' },
+        { label: 'Projects', href: '/faculty/projects', iconKey: 'projects' },
         { label: 'Consultancy', href: '/faculty/consultancy', iconKey: 'consultancy' },
         { label: 'Contributions', href: '/faculty/contributions', iconKey: 'contributions' },
       ],

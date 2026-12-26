@@ -62,6 +62,15 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     requiredAnyPermission: ['student_profile:read_own'],
   },
   {
+    id: 'intent:student:projects',
+    category: 'PAGE',
+    title: 'My Projects',
+    subtitle: 'Manage manual and GitHub-imported projects',
+    href: '/student/projects',
+    aliases: ['my projects', 'projects', 'github projects', 'portfolio projects'],
+    requiredAnyPermission: ['student_profile:read_own'],
+  },
+  {
     id: 'intent:student:documents',
     category: 'PAGE',
     title: 'My Documents',
@@ -80,6 +89,15 @@ const INTENT_CATALOG: readonly UniversalSearchIntentItem[] = [
     href: '/faculty/development',
     aliases: ['add fdp', 'fdp', 'sttp', 'workshop', 'training', 'faculty development'],
     requiredAnyPermission: ['faculty_profile:edit_own'],
+  },
+  {
+    id: 'intent:faculty:projects',
+    category: 'PAGE',
+    title: 'My Projects',
+    subtitle: 'Manage faculty manual and GitHub-imported projects',
+    href: '/faculty/projects',
+    aliases: ['my projects', 'projects', 'faculty projects', 'github projects'],
+    requiredAnyPermission: ['faculty_profile:read_own'],
   },
   {
     id: 'intent:faculty:workload',

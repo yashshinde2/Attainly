@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from 'react'
 import { Edit3, ExternalLink, GitBranch, Plus, Star, Trash2 } from 'lucide-react'
+import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
 import {
   addFacultyProject,
   deleteFacultyProject,
@@ -143,7 +144,7 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                     )}
                     {p.githubSource && (
                       <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {p.githubSource.visibilityState === 'PORTFOLIO_VISIBLE' ? 'Portfolio Visible' : 'Private Review'}
+                        {formatGitHubProjectVisibility(p.githubSource.visibilityState)}
                       </span>
                     )}
                   </div>
@@ -202,7 +203,7 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                       className="rounded-lg border border-border bg-background px-2 py-1 text-[11px]"
                     >
                       <option value="PRIVATE_REVIEW">Private Review</option>
-                      <option value="PORTFOLIO_VISIBLE">Portfolio Visible</option>
+                      <option value="PROFILE_VISIBLE">Profile Visible</option>
                     </select>
                   </label>
                   <label className="inline-flex items-center gap-1.5">

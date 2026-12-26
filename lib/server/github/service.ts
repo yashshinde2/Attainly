@@ -495,7 +495,8 @@ export async function importSelectedGitHubRepositories(
             description,
             techStack,
             repositoryUrl: repo.htmlUrl,
-            evidenceUrl: sanitizeHomepageUrl(req.homepage) ?? repo.homepage,
+            // G05: Do not misclassify external live demo URLs as uploaded institutional evidence documents.
+            evidenceUrl: null,
           },
           select: { id: true },
         })
@@ -544,7 +545,8 @@ export async function importSelectedGitHubRepositories(
             description,
             techStack,
             repositoryUrl: repo.htmlUrl,
-            evidenceUrl: sanitizeHomepageUrl(req.homepage) ?? repo.homepage,
+            // G05: Do not misclassify external live demo URLs as uploaded institutional evidence documents.
+            evidenceUrl: null,
           },
           select: { id: true },
         })
