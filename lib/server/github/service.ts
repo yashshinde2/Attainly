@@ -32,6 +32,11 @@ export interface GitHubConnectionSummary {
 }
 
 const inflightRefreshes = new Map<string, Promise<string>>()
+const repoListCache = new Map<
+  string,
+  { ts: number; repos: GitHubRepoRecord[]; hasMore: boolean }
+>()
+const REPO_LIST_CACHE_TTL_MS = 60_000
 const CONTRIBUTION_CACHE_TTL_MS = 12 * 60 * 60 * 1000
 const MAX_FEATURED_PROJECTS = 6
 
@@ -176,8 +181,8 @@ export async function getValidGitHubAccessToken(
 
       if (acquired.count !== 1) {
         // Another instance holds the lease; bounded wait & re-read fresh credentials from DB.
-        for (let attempt = 0; attempt < 5; attempt++) {
-          await new Promise((r) => setTimeout(r, 150))
+        for (let attempt = 0; attempt < 10; attempt++) {
+          await new Promise((r) => setTimeout(r, 200))
           const fresh = await prisma.gitHubConnection.findUnique({
             where: { institutionId_userId: { institutionId: principal.institutionId, userId: principal.userId } },
             select: { state: true, version: true, accessTokenEncrypted: true },
@@ -196,52 +201,72 @@ export async function getValidGitHubAccessToken(
         throw new ClientError('GitHub token refresh is already in progress. Please retry.', 409)
       }
 
-      const refreshToken = decryptGitHubSecret(
-        conn.refreshTokenEncrypted!,
-        cfg.encryptionKey,
-        tokenAad(principal.institutionId, principal.userId, 'refresh'),
-      )
-      const rotated = await refreshGitHubAccessToken({
-        oauthBaseUrl: cfg.oauthBaseUrl,
-        clientId: cfg.clientId,
-        clientSecret: cfg.clientSecret,
-        refreshToken,
-      })
-      const newAccessEnc = encryptGitHubSecret(
-        rotated.accessToken,
-        cfg.encryptionKey,
-        tokenAad(principal.institutionId, principal.userId, 'access'),
-      )
-      const newRefreshEnc = rotated.refreshToken
-        ? encryptGitHubSecret(
-            rotated.refreshToken,
-            cfg.encryptionKey,
-            tokenAad(principal.institutionId, principal.userId, 'refresh'),
-          )
-        : conn.refreshTokenEncrypted
+      try {
+        const refreshToken = decryptGitHubSecret(
+          conn.refreshTokenEncrypted!,
+          cfg.encryptionKey,
+          tokenAad(principal.institutionId, principal.userId, 'refresh'),
+        )
+        const rotated = await refreshGitHubAccessToken({
+          oauthBaseUrl: cfg.oauthBaseUrl,
+          clientId: cfg.clientId,
+          clientSecret: cfg.clientSecret,
+          refreshToken,
+        })
+        const newAccessEnc = encryptGitHubSecret(
+          rotated.accessToken,
+          cfg.encryptionKey,
+          tokenAad(principal.institutionId, principal.userId, 'access'),
+        )
+        const newRefreshEnc = rotated.refreshToken
+          ? encryptGitHubSecret(
+              rotated.refreshToken,
+              cfg.encryptionKey,
+              tokenAad(principal.institutionId, principal.userId, 'refresh'),
+            )
+          : conn.refreshTokenEncrypted
 
-      // Atomic conditional update: fails cleanly if user disconnected or lease expired/revoked.
-      const updated = await prisma.gitHubConnection.updateMany({
-        where: {
-          institutionId: principal.institutionId,
-          id: conn.id,
-          state: 'CONNECTED',
-          refreshLeaseOwner: leaseOwner,
-        },
-        data: {
-          accessTokenEncrypted: newAccessEnc,
-          refreshTokenEncrypted: newRefreshEnc,
-          accessTokenExpiresAt: rotated.accessTokenExpiresAt,
-          refreshTokenExpiresAt: rotated.refreshTokenExpiresAt,
-          refreshLeaseOwner: null,
-          refreshLeaseExpiresAt: null,
-          version: { increment: 1 },
-        },
-      })
-      if (updated.count !== 1) {
-        throw new ClientError('GitHub connection state changed during token refresh.', 409)
+        // Atomic conditional update: fails cleanly if user disconnected, identity changed, or lease expired.
+        const updated = await prisma.gitHubConnection.updateMany({
+          where: {
+            institutionId: principal.institutionId,
+            id: conn.id,
+            userId: principal.userId,
+            githubUserId: conn.githubUserId,
+            version: conn.version,
+            state: 'CONNECTED',
+            refreshLeaseOwner: leaseOwner,
+            refreshLeaseExpiresAt: { gt: new Date() },
+          },
+          data: {
+            accessTokenEncrypted: newAccessEnc,
+            refreshTokenEncrypted: newRefreshEnc,
+            accessTokenExpiresAt: rotated.accessTokenExpiresAt,
+            refreshTokenExpiresAt: rotated.refreshTokenExpiresAt,
+            refreshLeaseOwner: null,
+            refreshLeaseExpiresAt: null,
+            version: { increment: 1 },
+          },
+        })
+        if (updated.count !== 1) {
+          throw new ClientError('GitHub connection state changed during token refresh.', 409)
+        }
+        return rotated.accessToken
+      } catch (err) {
+        // Safely release ONLY our own lease without touching another worker's lease.
+        await prisma.gitHubConnection.updateMany({
+          where: {
+            institutionId: principal.institutionId,
+            id: conn.id,
+            refreshLeaseOwner: leaseOwner,
+          },
+          data: {
+            refreshLeaseOwner: null,
+            refreshLeaseExpiresAt: null,
+          },
+        }).catch(() => undefined)
+        throw err
       }
-      return rotated.accessToken
     })().finally(() => {
       inflightRefreshes.delete(flightKey)
     })
@@ -268,18 +293,35 @@ export async function listEligibleGitHubRepositories(
   }
   const cfg = getGitHubOAuthConfig()
   const { accessToken, githubUserId } = await getValidGitHubAccessToken(principal)
-  const { repos: rawRepos, hasMore } = await fetchAllGitHubOwnedPublicRepos(
-    cfg.apiBaseUrl,
-    accessToken,
-    githubUserId,
-    10,
-  )
+  const repoCacheKey = `${principal.institutionId}:${principal.userId}:${githubUserId.toString()}`
+  const cachedList = repoListCache.get(repoCacheKey)
+  let rawRepos: GitHubRepoRecord[]
+  let hasMore: boolean
+  if (cachedList && Date.now() - cachedList.ts < REPO_LIST_CACHE_TTL_MS) {
+    rawRepos = cachedList.repos
+    hasMore = cachedList.hasMore
+  } else {
+    const fetched = await fetchAllGitHubOwnedPublicRepos(
+      cfg.apiBaseUrl,
+      accessToken,
+      githubUserId,
+      10,
+    )
+    rawRepos = fetched.repos
+    hasMore = fetched.hasMore
+    if (repoListCache.size >= 50) {
+      const oldest = repoListCache.keys().next().value
+      if (oldest) repoListCache.delete(oldest)
+    }
+    repoListCache.set(repoCacheKey, { ts: Date.now(), repos: rawRepos, hasMore })
+  }
 
   const existingSources = await prisma.gitHubProjectSource.findMany({
     where: {
       institutionId: principal.institutionId,
       ownerUserId: principal.userId,
       githubOwnerId: githubUserId,
+      OR: [{ studentProjectId: { not: null } }, { facultyProjectId: { not: null } }],
     },
     select: { githubRepoId: true, studentProjectId: true, facultyProjectId: true },
   })
@@ -416,9 +458,11 @@ export async function importSelectedGitHubRepositories(
           githubRepoId: repo.id,
         },
       },
-      select: { id: true },
+      select: { id: true, studentProjectId: true, facultyProjectId: true },
     })
-    if (existing) {
+    const isLinkedToActiveProject =
+      Boolean(existing) && (existing!.studentProjectId !== null || existing!.facultyProjectId !== null)
+    if (isLinkedToActiveProject) {
       skipped.push({ repoId: req.repoId, reason: 'Already imported.' })
       continue
     }
@@ -449,22 +493,42 @@ export async function importSelectedGitHubRepositories(
           },
           select: { id: true },
         })
-        await tx.gitHubProjectSource.create({
-          data: {
-            institutionId: principal.institutionId,
-            ownerUserId: principal.userId,
-            githubOwnerId: githubUserId,
-            githubRepoId: repo.id,
-            repoName: repo.name,
-            canonicalUrl: repo.htmlUrl,
-            studentProjectId: created.id,
-            visibilityState: 'PRIVATE_REVIEW',
-            includeInResume: false,
-            isFeatured,
-            availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
-            ownershipVerifiedAt: new Date(),
-          },
-        })
+        if (existing) {
+          // B01: Restore/relink previously archived/deleted source record cleanly.
+          await tx.gitHubProjectSource.update({
+            where: { institutionId_id: { institutionId: principal.institutionId, id: existing.id } },
+            data: {
+              ownerUserId: principal.userId,
+              repoName: repo.name,
+              canonicalUrl: repo.htmlUrl,
+              studentProjectId: created.id,
+              facultyProjectId: null,
+              visibilityState: 'PRIVATE_REVIEW',
+              includeInResume: false,
+              isFeatured,
+              availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
+              ownershipVerifiedAt: new Date(),
+              lastSyncedAt: new Date(),
+            },
+          })
+        } else {
+          await tx.gitHubProjectSource.create({
+            data: {
+              institutionId: principal.institutionId,
+              ownerUserId: principal.userId,
+              githubOwnerId: githubUserId,
+              githubRepoId: repo.id,
+              repoName: repo.name,
+              canonicalUrl: repo.htmlUrl,
+              studentProjectId: created.id,
+              visibilityState: 'PRIVATE_REVIEW',
+              includeInResume: false,
+              isFeatured,
+              availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
+              ownershipVerifiedAt: new Date(),
+            },
+          })
+        }
       } else {
         const created = await tx.facultyProject.create({
           data: {
@@ -478,22 +542,41 @@ export async function importSelectedGitHubRepositories(
           },
           select: { id: true },
         })
-        await tx.gitHubProjectSource.create({
-          data: {
-            institutionId: principal.institutionId,
-            ownerUserId: principal.userId,
-            githubOwnerId: githubUserId,
-            githubRepoId: repo.id,
-            repoName: repo.name,
-            canonicalUrl: repo.htmlUrl,
-            facultyProjectId: created.id,
-            visibilityState: 'PRIVATE_REVIEW',
-            includeInResume: false,
-            isFeatured,
-            availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
-            ownershipVerifiedAt: new Date(),
-          },
-        })
+        if (existing) {
+          await tx.gitHubProjectSource.update({
+            where: { institutionId_id: { institutionId: principal.institutionId, id: existing.id } },
+            data: {
+              ownerUserId: principal.userId,
+              repoName: repo.name,
+              canonicalUrl: repo.htmlUrl,
+              studentProjectId: null,
+              facultyProjectId: created.id,
+              visibilityState: 'PRIVATE_REVIEW',
+              includeInResume: false,
+              isFeatured,
+              availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
+              ownershipVerifiedAt: new Date(),
+              lastSyncedAt: new Date(),
+            },
+          })
+        } else {
+          await tx.gitHubProjectSource.create({
+            data: {
+              institutionId: principal.institutionId,
+              ownerUserId: principal.userId,
+              githubOwnerId: githubUserId,
+              githubRepoId: repo.id,
+              repoName: repo.name,
+              canonicalUrl: repo.htmlUrl,
+              facultyProjectId: created.id,
+              visibilityState: 'PRIVATE_REVIEW',
+              includeInResume: false,
+              isFeatured,
+              availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
+              ownershipVerifiedAt: new Date(),
+            },
+          })
+        }
       }
     })
     imported.push(repo.name)
@@ -514,27 +597,31 @@ export async function getOrRefreshContributionCalendar(
   calendar: GitHubContributionCalendar | null
   fetchedAt: string | null
   stale: boolean
+  refreshed: boolean
 }> {
   if (!isGitHubEnabled()) {
-    return { enabled: false, calendar: null, fetchedAt: null, stale: false }
+    return { enabled: false, calendar: null, fetchedAt: null, stale: false, refreshed: false }
   }
   const conn = await prisma.gitHubConnection.findUnique({
     where: { institutionId_userId: { institutionId: principal.institutionId, userId: principal.userId } },
     select: { state: true, githubUserId: true, githubLogin: true, showContributionGraph: true },
   })
   if (!conn || conn.state !== 'CONNECTED' || !conn.showContributionGraph) {
-    return { enabled: false, calendar: null, fetchedAt: null, stale: false }
+    return { enabled: false, calendar: null, fetchedAt: null, stale: false, refreshed: false }
   }
 
   const cached = await prisma.gitHubContributionCache.findUnique({
     where: { institutionId_userId: { institutionId: principal.institutionId, userId: principal.userId } },
   })
-  if (!forceRefresh && cached && cached.expiresAt.getTime() > Date.now()) {
+  // B04: Never reuse cache belonging to a previously connected GitHub identity.
+  const matchingCache = cached && cached.githubUserId === conn.githubUserId ? cached : null
+  if (!forceRefresh && matchingCache && matchingCache.expiresAt.getTime() > Date.now()) {
     return {
       enabled: true,
-      calendar: cached.calendarJson as unknown as GitHubContributionCalendar,
-      fetchedAt: cached.fetchedAt.toISOString(),
+      calendar: matchingCache.calendarJson as unknown as GitHubContributionCalendar,
+      fetchedAt: matchingCache.fetchedAt.toISOString(),
       stale: false,
+      refreshed: false,
     }
   }
 
@@ -546,6 +633,20 @@ export async function getOrRefreshContributionCalendar(
       accessToken,
       conn.githubLogin,
     )
+    // B04: Re-verify connection identity, state & graph preference BEFORE writing cache.
+    const stillValid = await prisma.gitHubConnection.findUnique({
+      where: { institutionId_userId: { institutionId: principal.institutionId, userId: principal.userId } },
+      select: { state: true, githubUserId: true, showContributionGraph: true },
+    })
+    if (
+      !stillValid ||
+      stillValid.state !== 'CONNECTED' ||
+      stillValid.githubUserId !== conn.githubUserId ||
+      !stillValid.showContributionGraph
+    ) {
+      return { enabled: false, calendar: null, fetchedAt: null, stale: false, refreshed: false }
+    }
+
     const now = new Date()
     const expiresAt = new Date(now.getTime() + CONTRIBUTION_CACHE_TTL_MS)
     await prisma.gitHubContributionCache.upsert({
@@ -569,17 +670,18 @@ export async function getOrRefreshContributionCalendar(
         expiresAt,
       },
     })
-    return { enabled: true, calendar, fetchedAt: now.toISOString(), stale: false }
+    return { enabled: true, calendar, fetchedAt: now.toISOString(), stale: false, refreshed: true }
   } catch {
-    if (cached) {
+    if (matchingCache) {
       return {
         enabled: true,
-        calendar: cached.calendarJson as unknown as GitHubContributionCalendar,
-        fetchedAt: cached.fetchedAt.toISOString(),
+        calendar: matchingCache.calendarJson as unknown as GitHubContributionCalendar,
+        fetchedAt: matchingCache.fetchedAt.toISOString(),
         stale: true,
+        refreshed: false,
       }
     }
-    return { enabled: true, calendar: null, fetchedAt: null, stale: false }
+    return { enabled: true, calendar: null, fetchedAt: null, stale: false, refreshed: false }
   }
 }
 
@@ -669,6 +771,10 @@ export async function disconnectGitHubAccount(principal: AuthenticatedPrincipal)
   if (!isGitHubEnabled()) {
     throw new ClientError('GitHub integration is currently disabled.', 403)
   }
+  const prefix = `${principal.institutionId}:${principal.userId}:`
+  for (const key of repoListCache.keys()) {
+    if (key.startsWith(prefix)) repoListCache.delete(key)
+  }
   await prisma.$transaction(async (tx) => {
     await tx.gitHubConnection.updateMany({
       where: { institutionId: principal.institutionId, userId: principal.userId },
@@ -678,6 +784,8 @@ export async function disconnectGitHubAccount(principal: AuthenticatedPrincipal)
         refreshTokenEncrypted: null,
         accessTokenExpiresAt: null,
         refreshTokenExpiresAt: null,
+        refreshLeaseOwner: null,
+        refreshLeaseExpiresAt: null,
         showContributionGraph: false,
         disconnectedAt: new Date(),
         version: { increment: 1 },

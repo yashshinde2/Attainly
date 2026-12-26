@@ -27,6 +27,7 @@ import {
 } from '@/lib/server/services/student'
 import { listOwnAchievements } from '@/lib/server/services/student-achievements'
 import { listOwnEventParticipations } from '@/lib/server/services/event'
+import { filterProjectsForResume } from '@/lib/server/github/service'
 
 const profileRepository = new PrismaStudentProfileRepository()
 const achievementRepository = new PrismaStudentAchievementRepository()
@@ -72,6 +73,8 @@ export default async function StudentResumePage() {
     readOwnStudentSemesters({ principal, repository: semesterRepository }),
   ])
 
+  const visibleProjects = await filterProjectsForResume(principal, 'STUDENT', projects)
+
   return (
     <PortalDashboard
       portal="student"
@@ -85,7 +88,7 @@ export default async function StudentResumePage() {
           certifications={certifications}
           researchPapers={researchPapers}
           patents={patents}
-          projects={projects}
+          projects={visibleProjects}
           internships={internships}
           skills={skills}
           semesters={semesters}

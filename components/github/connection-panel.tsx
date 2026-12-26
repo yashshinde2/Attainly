@@ -249,9 +249,22 @@ export function GitHubConnectionPanel({
     setError(null)
     try {
       const res = await fetch('/api/github/preferences', { method: 'POST' })
-      const json = (await res.json()) as { error?: string }
+      const json = (await res.json()) as {
+        error?: string
+        calendar?: unknown
+        stale?: boolean
+        refreshed?: boolean
+      }
       if (!res.ok) throw new Error(json.error || 'Unable to refresh contribution graph.')
-      setFeedback('Contribution graph refreshed.')
+      if (json.refreshed) {
+        setFeedback('Contribution graph refreshed.')
+      } else if (json.stale && json.calendar) {
+        setFeedback('GitHub is currently unavailable — showing cached contribution data.')
+      } else if (!json.calendar) {
+        setError('Contribution graph data is currently unavailable.')
+      } else {
+        setFeedback('Showing current contribution data.')
+      }
       router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to refresh contribution graph.')
