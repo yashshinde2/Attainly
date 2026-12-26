@@ -7,6 +7,7 @@ import { logOperationalEvent } from '@/lib/server/logger'
 import {
   canUserDisconnectGitHub,
   getGitHubOAuthConfig,
+  isGitHubContributionsEnabled,
   isGitHubEnabled,
   isUserEligibleForGitHubRollout,
 } from './config'
@@ -604,7 +605,7 @@ export async function getOrRefreshContributionCalendar(
   stale: boolean
   refreshed: boolean
 }> {
-  if (!isUserEligibleForGitHubRollout(principal)) {
+  if (!isGitHubContributionsEnabled() || !isUserEligibleForGitHubRollout(principal)) {
     return { enabled: false, calendar: null, fetchedAt: null, stale: false, refreshed: false }
   }
   const conn = await prisma.gitHubConnection.findUnique({
@@ -702,6 +703,15 @@ export async function updateGitHubContributionPreferences(
   if (!isUserEligibleForGitHubRollout(principal)) {
     throw new ClientError('GitHub integration is not available for this account.', 403)
   }
+  // Part A: When contributions feature flag is disabled, reject enabling the graph
+  // while continuing to allow privacy-preserving deactivation.
+  const tryingToEnableGraph =
+    prefs.showContributionGraph === true ||
+    prefs.showContributionTotal === true ||
+    prefs.showActiveDays === true
+  if (!isGitHubContributionsEnabled() && tryingToEnableGraph) {
+    throw new ClientError('GitHub contribution display is currently disabled.', 403)
+  }
   const updated = await prisma.gitHubConnection.updateMany({
     where: { institutionId: principal.institutionId, userId: principal.userId },
     data: {
@@ -733,16 +743,31 @@ export async function updateGitHubContributionPreferences(
 }
 
 /**
- * A03: Centralized server-side resume/CV project visibility filter.
- * When GitHub is disabled, returns all projects unchanged without touching GitHub tables.
- * Preserves all legacy manual projects (those without a GitHubProjectSource row).
+ * Part B: Centralized server-side resume/CV project visibility filter.
+ * Always enforces PRIVATE_REVIEW / includeInResume=false exclusions whenever the
+ * GitHubProjectSource table exists — even when ATTAINLY_GITHUB_ENABLED=false,
+ * rollout is disabled, user is removed from allowlist, account is disconnected,
+ * or GitHub credentials expire.
+ * Pre-migration databases are handled via explicit to_regclass schema readiness check
+ * without broad catch-all exception handlers.
+ * Legacy manual projects (those without a GitHubProjectSource row) are always preserved.
  */
+async function hasGitHubProjectSourceTable(): Promise<boolean> {
+  const rows = await prisma.$queryRaw<Array<{ present: boolean }>>`
+    SELECT to_regclass('public."GitHubProjectSource"') IS NOT NULL AS "present"
+  `
+  return Boolean(rows[0]?.present)
+}
+
 export async function filterProjectsForResume<T extends { id: string }>(
   principal: AuthenticatedPrincipal,
   target: 'STUDENT' | 'FACULTY',
   projects: T[],
 ): Promise<T[]> {
-  if (!isGitHubEnabled() || projects.length === 0) return projects
+  if (projects.length === 0) return projects
+  const tablePresent = await hasGitHubProjectSourceTable()
+  if (!tablePresent) return projects
+
   const ids = projects.map((p) => p.id)
   const sources = await prisma.gitHubProjectSource.findMany({
     where: {
@@ -754,12 +779,13 @@ export async function filterProjectsForResume<T extends { id: string }>(
     select: {
       studentProjectId: true,
       facultyProjectId: true,
+      visibilityState: true,
       includeInResume: true,
     },
   })
   const excludedIds = new Set(
     sources
-      .filter((s) => !s.includeInResume)
+      .filter((s) => !s.includeInResume || s.visibilityState === 'PRIVATE_REVIEW')
       .map((s) => (target === 'STUDENT' ? s.studentProjectId : s.facultyProjectId))
       .filter((id): id is string => Boolean(id)),
   )

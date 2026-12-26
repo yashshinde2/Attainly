@@ -4,7 +4,11 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { ClientError } from '@/lib/server/api-error'
-import { isGitHubEnabled, isUserEligibleForGitHubRollout } from '@/lib/server/github/config'
+import {
+  isGitHubContributionsEnabled,
+  isGitHubEnabled,
+  isUserEligibleForGitHubRollout,
+} from '@/lib/server/github/config'
 import {
   getOrRefreshContributionCalendar,
   updateGitHubContributionPreferences,
@@ -59,6 +63,9 @@ export async function POST() {
     const principal = await getCurrentPrincipal()
     if (!isUserEligibleForGitHubRollout(principal)) {
       return NextResponse.json({ error: 'GitHub integration is not available for this account.' }, { status: 403 })
+    }
+    if (!isGitHubContributionsEnabled()) {
+      return NextResponse.json({ error: 'GitHub contribution display is currently disabled.' }, { status: 403 })
     }
     const result = await getOrRefreshContributionCalendar(principal, true)
     return NextResponse.json(result, {

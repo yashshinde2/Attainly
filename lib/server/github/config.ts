@@ -144,6 +144,7 @@ export function getGitHubOAuthConfig(): GitHubOAuthConfig {
 const ALLOWED_RETURN_PATHS = new Set([
   '/student/projects',
   '/student/profile',
+  '/faculty/projects',
   '/faculty/profile',
 ])
 

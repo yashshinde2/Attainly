@@ -7,7 +7,10 @@ import { PrismaStudentProfileRepository } from '@/lib/server/repositories/studen
 import { readOwnStudentProfile } from '@/lib/server/services/student'
 import { getProfileCustomFields } from '@/lib/server/services/institution-config'
 import { CustomProfileFieldsCard } from '@/components/shared/custom-profile-fields'
-import { isUserEligibleForGitHubRollout } from '@/lib/server/github/config'
+import {
+  isGitHubContributionsEnabled,
+  isUserEligibleForGitHubRollout,
+} from '@/lib/server/github/config'
 import { getGitHubConnectionSummary, getOrRefreshContributionCalendar } from '@/lib/server/github/service'
 import { GitHubContributionWidget } from '@/components/github/contribution-widget'
 
@@ -20,10 +23,13 @@ export default async function StudentProfilePage() {
   ])
 
   const githubRolloutEligible = isUserEligibleForGitHubRollout(principal)
+  const contributionsEnabled = isGitHubContributionsEnabled()
   const [profile, githubConnection, contributionData] = await Promise.all([
     readOwnStudentProfile({ principal, repository: profileRepository }),
     githubRolloutEligible ? getGitHubConnectionSummary(principal) : Promise.resolve(null),
-    githubRolloutEligible ? getOrRefreshContributionCalendar(principal) : Promise.resolve(null),
+    githubRolloutEligible && contributionsEnabled
+      ? getOrRefreshContributionCalendar(principal)
+      : Promise.resolve(null),
   ])
   const customFields = profile
     ? await getProfileCustomFields(principal, { profileType: 'STUDENT', profileId: profile.id })
@@ -39,7 +45,8 @@ export default async function StudentProfilePage() {
             email={session?.user?.email ?? ''}
             profile={profile}
           />
-          {githubConnection?.connected &&
+          {contributionsEnabled &&
+            githubConnection?.connected &&
             githubConnection.showContributionGraph &&
             contributionData?.calendar && (
               <GitHubContributionWidget

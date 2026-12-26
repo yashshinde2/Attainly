@@ -45,11 +45,13 @@ export function GitHubConnectionPanel({
   returnTo,
   connection,
   disconnectOnly = false,
+  contributionsEnabled = true,
 }: {
   target: 'STUDENT' | 'FACULTY'
   returnTo: string
   connection: GitHubConnectionSummary
   disconnectOnly?: boolean
+  contributionsEnabled?: boolean
 }) {
   const router = useRouter()
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -362,8 +364,8 @@ export function GitHubConnectionPanel({
         </div>
       </div>
 
-      {/* Contribution Graph Preferences (default OFF) */}
-      {!disconnectOnly && connection.connected && (
+      {/* Contribution Graph Preferences (default OFF; hidden when contribution flag is disabled) */}
+      {!disconnectOnly && contributionsEnabled && connection.connected && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
