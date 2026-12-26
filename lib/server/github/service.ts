@@ -473,12 +473,15 @@ export async function importSelectedGitHubRepositories(
     const isIntentionallyUnlinked = hasUnlinkCol
       ? Boolean((existing as { unlinkedAt?: Date | null } | null)?.unlinkedAt)
       : false
-    const isLinkedToActiveProject =
-      Boolean(existing) &&
-      !isIntentionallyUnlinked &&
-      (existing!.studentProjectId !== null || existing!.facultyProjectId !== null)
-    if (isLinkedToActiveProject) {
-      skipped.push({ repoId: req.repoId, reason: 'Already imported.' })
+    const hasExistingLocalProject =
+      Boolean(existing) && (existing!.studentProjectId !== null || existing!.facultyProjectId !== null)
+    if (hasExistingLocalProject) {
+      skipped.push({
+        repoId: req.repoId,
+        reason: isIntentionallyUnlinked
+          ? 'Previously unlinked from an existing project. Use Relink GitHub on that project to reconnect it without creating a duplicate or changing privacy.'
+          : 'Already imported.',
+      })
       continue
     }
 
@@ -517,7 +520,25 @@ export async function importSelectedGitHubRepositories(
       isFeatured: Boolean(req.isFeatured),
     })
 
-    await prisma.$transaction(async (tx) => {
+    const txSkippedReason = await prisma.$transaction(async (tx) => {
+      // Recheck source state under FOR UPDATE row lock to prevent concurrent import/relink duplicates
+      // or stripping privacy from an existing local project.
+      if (existing) {
+        const locked = await tx.$queryRaw<
+          Array<{ studentProjectId: string | null; facultyProjectId: string | null }>
+        >`
+          SELECT "studentProjectId", "facultyProjectId"
+          FROM "GitHubProjectSource"
+          WHERE "institution_id" = ${principal.institutionId}
+            AND "id" = ${existing.id}
+          FOR UPDATE
+        `
+        const row = locked[0]
+        if (row && (row.studentProjectId !== null || row.facultyProjectId !== null)) {
+          return 'Previously linked or unlinked from an existing project. Use Relink GitHub on that project.'
+        }
+      }
+
       // Deterministic owner-level advisory lock prevents concurrent featured count races.
       let isFeatured = false
       if (normalizedVis.isFeatured) {
@@ -662,7 +683,12 @@ export async function importSelectedGitHubRepositories(
           })
         }
       }
+      return null
     })
+    if (txSkippedReason) {
+      skipped.push({ repoId: req.repoId, reason: txSkippedReason })
+      continue
+    }
     imported.push(repo.name)
     logOperationalEvent('info', 'github.project_imported', {
       target: input.target,
