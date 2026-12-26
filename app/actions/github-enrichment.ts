@@ -118,6 +118,7 @@ export async function refreshImportedGitHubProject(
         repoName: true,
         studentProjectId: true,
         facultyProjectId: true,
+        availabilityState: true,
         lastSyncedAt: true,
         updatedAt: true,
         ...(hasNewCols
@@ -131,6 +132,14 @@ export async function refreshImportedGitHubProject(
     })
     if (!baseSrc || baseSrc.ownerUserId !== principal.userId) {
       return { ok: false, error: 'Linked GitHub project not found.' }
+    }
+    // G01: Ordinary refresh must not reactivate an intentionally unlinked source.
+    if (baseSrc.availabilityState === 'UNAVAILABLE') {
+      return {
+        ok: false,
+        availabilityState: 'UNAVAILABLE',
+        error: 'This repository is unlinked or unavailable. Relink it explicitly to resume synchronization.',
+      }
     }
 
     const cfg = getGitHubOAuthConfig()
@@ -270,6 +279,8 @@ export async function linkManualProjectToGitHub(input: {
   target: 'STUDENT' | 'FACULTY'
   projectId: string
   repoId: string
+  visibilityState?: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
+  includeInResume?: boolean
 }): Promise<{ ok: boolean; error?: string; sourceId?: string }> {
   try {
     if (!/^\d+$/.test(input.repoId.trim())) {
@@ -300,6 +311,8 @@ export async function linkManualProjectToGitHub(input: {
       githubRepoId: repo.id,
       repoName: repo.name,
       canonicalUrl: repo.htmlUrl,
+      visibilityState: input.visibilityState,
+      includeInResume: input.includeInResume,
     })
     if (res.ok) {
       revalidatePath('/student/projects')

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/server/db'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { isUserEligibleForGitHubRollout } from './config'
+import { sanitizeHomepageUrl } from './client'
 
 export class SyncConflictError extends Error {
   constructor(message: string) {
@@ -141,6 +142,15 @@ export async function applyProjectUpdatesService(
   if (Object.keys(data).length === 0 && parsed.data.liveDemoUrl === undefined) {
     return { ok: false, error: 'Select at least one update to apply.' }
   }
+  const safeLiveDemoUrl =
+    parsed.data.liveDemoUrl !== undefined
+      ? parsed.data.liveDemoUrl
+        ? sanitizeHomepageUrl(parsed.data.liveDemoUrl)
+        : null
+      : undefined
+  if (parsed.data.liveDemoUrl && !safeLiveDemoUrl) {
+    return { ok: false, error: 'Live demo URL must be a valid HTTP or HTTPS link.' }
+  }
 
   const hasNewCols = await hasSprint708SyncColumns()
 
@@ -269,8 +279,8 @@ export async function applyProjectUpdatesService(
             ...(parsed.data.removedTechSuggestions !== undefined
               ? { removedTechSuggestions: deduplicateTechStack(parsed.data.removedTechSuggestions) }
               : {}),
-            ...(parsed.data.liveDemoUrl !== undefined
-              ? { liveDemoUrl: parsed.data.liveDemoUrl }
+            ...(safeLiveDemoUrl !== undefined
+              ? { liveDemoUrl: safeLiveDemoUrl }
               : {}),
             ...(parsed.data.contentFingerprint !== undefined
               ? { contentFingerprint: parsed.data.contentFingerprint }
@@ -321,6 +331,8 @@ export async function linkManualProjectToGitHubService(
     githubRepoId: bigint
     repoName: string
     canonicalUrl: string
+    visibilityState?: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
+    includeInResume?: boolean
   },
 ): Promise<{ ok: boolean; error?: string; sourceId?: string }> {
   const requiredPerm =
@@ -426,6 +438,11 @@ export async function linkManualProjectToGitHubService(
         return relinked.id
       }
 
+      // G03: Never implicitly expand visibility or document inclusion during linking.
+      const linkVis =
+        input.visibilityState === 'PROFILE_VISIBLE' ? 'PROFILE_VISIBLE' : 'PRIVATE_REVIEW'
+      const linkInclude = linkVis === 'PROFILE_VISIBLE' && Boolean(input.includeInResume)
+
       const created = await tx.gitHubProjectSource.create({
         data: {
           institutionId: principal.institutionId,
@@ -436,8 +453,8 @@ export async function linkManualProjectToGitHubService(
           canonicalUrl: input.canonicalUrl,
           studentProjectId: input.target === 'STUDENT' ? input.projectId : null,
           facultyProjectId: input.target === 'FACULTY' ? input.projectId : null,
-          visibilityState: 'PROFILE_VISIBLE',
-          includeInResume: true,
+          visibilityState: linkVis,
+          includeInResume: linkInclude,
           availabilityState: 'AVAILABLE',
           ownershipVerifiedAt: new Date(),
         },

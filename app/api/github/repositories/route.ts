@@ -31,6 +31,8 @@ const importBodySchema = z.object({
         visibilityState: z.enum(['PRIVATE_REVIEW', 'PROFILE_VISIBLE']).optional(),
         includeInResume: z.boolean().optional(),
         isFeatured: z.boolean().optional(),
+        baselineDescription: z.string().max(1200).nullable().optional(),
+        baselineTechStack: z.array(z.string().trim().min(1).max(40)).max(24).optional(),
       }),
     )
     .min(1)

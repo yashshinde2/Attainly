@@ -397,6 +397,8 @@ export async function importSelectedGitHubRepositories(
       visibilityState?: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
       includeInResume?: boolean
       isFeatured?: boolean
+      baselineDescription?: string | null
+      baselineTechStack?: string[]
     }>
   },
 ) {
@@ -523,11 +525,17 @@ export async function importSelectedGitHubRepositories(
       // Respect explicitly cleared homepage URLs (req.homepage === null must NOT fall back to repo.homepage).
       const resolvedLiveDemoUrl =
         req.homepage !== undefined ? sanitizeHomepageUrl(req.homepage) : repo.homepage
+      // G02: Persist original GitHub extraction baseline separately from user-edited values
+      // so unchanged remote content never triggers false update suggestions.
+      const baselineDesc =
+        req.baselineDescription !== undefined ? req.baselineDescription : description
+      const baselineTech =
+        req.baselineTechStack !== undefined ? req.baselineTechStack : techStack
       const syncInitFields = hasNewCols
         ? {
             liveDemoUrl: resolvedLiveDemoUrl,
-            previousSyncedDescription: description,
-            previousSyncedTechStack: techStack,
+            previousSyncedDescription: baselineDesc,
+            previousSyncedTechStack: baselineTech,
             removedTechSuggestions: [] as string[],
             lastCheckedAt: now,
             lastSyncedAt: now,

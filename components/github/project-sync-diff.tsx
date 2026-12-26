@@ -42,6 +42,7 @@ export function ProjectSyncDiffPanel({
   const [applyDesc, setApplyDesc] = useState(
     result.descriptionDiff?.decision === 'GITHUB_UPDATED',
   )
+  const [applyLiveDemo, setApplyLiveDemo] = useState(false)
   const [techMode, setTechMode] = useState<TechSyncMode>('keep')
   const [selectedSuggestions, setSelectedSuggestions] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {}
@@ -84,7 +85,8 @@ export function ProjectSyncDiffPanel({
         ...(techMode !== 'keep' && unselectedSuggestions.length > 0
           ? { removedTechSuggestions: [...(result.removedTechSuggestions ?? []), ...unselectedSuggestions] }
           : {}),
-        ...(result.liveDemoUrl ? { liveDemoUrl: result.liveDemoUrl } : {}),
+        // G04: Only update liveDemoUrl when explicitly selected by the user.
+        ...(applyLiveDemo && result.liveDemoUrl ? { liveDemoUrl: result.liveDemoUrl } : {}),
         ...(result.contentFingerprint ? { contentFingerprint: result.contentFingerprint } : {}),
       })
       if (!out.ok) {
@@ -186,6 +188,22 @@ export function ProjectSyncDiffPanel({
         </div>
       )}
 
+      {result.liveDemoUrl && (
+        <div className="rounded-md border border-border/70 bg-muted/20 p-2">
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={applyLiveDemo}
+              onChange={(e) => setApplyLiveDemo(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>Live demo URL:</strong> {result.liveDemoUrl}
+            </span>
+          </label>
+        </div>
+      )}
+
       {error && (
         <p role="alert" className="text-[11px] font-medium text-destructive">
           {error}
@@ -195,7 +213,7 @@ export function ProjectSyncDiffPanel({
       <div className="flex flex-wrap gap-2 pt-0.5">
         <button
           type="button"
-          disabled={applying || overLimit || (!applyDesc && techMode === 'keep')}
+          disabled={applying || overLimit || (!applyDesc && techMode === 'keep' && !applyLiveDemo)}
           onClick={() => void handleApply()}
           className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground disabled:opacity-50"
         >
