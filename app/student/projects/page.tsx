@@ -4,21 +4,37 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { PrismaStudentInternshipRepository } from '@/lib/server/repositories/student-internship-repository'
 import { PrismaStudentProjectRepository } from '@/lib/server/repositories/student-project-repository'
 import { readOwnStudentInternships, readOwnStudentProjects } from '@/lib/server/services/student'
+import { isGitHubEnabled } from '@/lib/server/github/config'
+import { getGitHubConnectionSummary } from '@/lib/server/github/service'
+import { GitHubConnectionPanel } from '@/components/github/connection-panel'
 
 const projectRepository = new PrismaStudentProjectRepository()
 const internshipRepository = new PrismaStudentInternshipRepository()
 
 export default async function StudentProjectsPage() {
   const principal = await getCurrentPrincipal()
-  const [projects, internships] = await Promise.all([
+  const githubEnabled = isGitHubEnabled()
+  const [projects, internships, githubConnection] = await Promise.all([
     readOwnStudentProjects({ principal, repository: projectRepository }),
     readOwnStudentInternships({ principal, repository: internshipRepository }),
+    githubEnabled ? getGitHubConnectionSummary(principal) : Promise.resolve(null),
   ])
 
   return (
     <PortalDashboard
       portal="student"
-      content={<StudentProjectsInternshipsSection projects={projects} internships={internships} />}
+      content={
+        <div className="space-y-6">
+          {githubConnection && (
+            <GitHubConnectionPanel
+              target="STUDENT"
+              returnTo="/student/projects"
+              connection={githubConnection}
+            />
+          )}
+          <StudentProjectsInternshipsSection projects={projects} internships={internships} />
+        </div>
+      }
     />
   )
 }
