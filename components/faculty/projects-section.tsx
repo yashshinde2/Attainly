@@ -1,8 +1,13 @@
 'use client'
 
 import { useActionState, useState } from 'react'
-import { Edit3, ExternalLink, GitBranch, Plus, Star, Trash2 } from 'lucide-react'
+import { Edit3, ExternalLink, GitBranch, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
 import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
+import {
+  refreshImportedGitHubProject,
+  type RefreshImportedProjectResult,
+} from '@/app/actions/github-enrichment'
+import { ProjectSyncDiffPanel } from '@/components/github/project-sync-diff'
 import {
   addFacultyProject,
   deleteFacultyProject,
@@ -44,6 +49,30 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
   const [delState, delAction] = useActionState(deleteFacultyProject, initialState)
   const [visState, visAction, visPending] = useActionState(updateGitHubProjectVisibility, initialState)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [refreshingId, setRefreshingId] = useState<string | null>(null)
+  const [refreshMsg, setRefreshMsg] = useState<string | null>(null)
+  const [pendingDiff, setPendingDiff] = useState<{
+    sourceId: string
+    res: RefreshImportedProjectResult
+  } | null>(null)
+
+  async function handleCheckUpdates(sourceId: string) {
+    setRefreshingId(sourceId)
+    setRefreshMsg(null)
+    setPendingDiff(null)
+    try {
+      const res = await refreshImportedGitHubProject(sourceId)
+      if (!res.ok) {
+        setRefreshMsg(res.error || 'Unable to check for updates.')
+      } else if (res.availabilityState === 'UNAVAILABLE') {
+        setRefreshMsg(res.warnings?.[0] || 'Repository is no longer publicly available. Local project preserved.')
+      } else {
+        setPendingDiff({ sourceId, res })
+      }
+    } finally {
+      setRefreshingId(null)
+    }
+  }
 
   return (
     <section className="rounded-2xl border border-border bg-card p-5 space-y-5">
@@ -113,9 +142,9 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
         </div>
       </form>
 
-      {(editState.message || delState.message || visState.message) && (
+      {(editState.message || delState.message || visState.message || refreshMsg) && (
         <p className="text-xs text-muted-foreground">
-          {editState.message || delState.message || visState.message}
+          {refreshMsg || editState.message || delState.message || visState.message}
         </p>
       )}
 
@@ -231,7 +260,28 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                   >
                     Save Visibility
                   </button>
+                  <button
+                    type="button"
+                    disabled={refreshingId === p.githubSource.id}
+                    onClick={() => void handleCheckUpdates(p.githubSource!.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
+                  >
+                    <RefreshCw size={11} className={refreshingId === p.githubSource.id ? 'animate-spin' : ''} />
+                    Check for Updates
+                  </button>
                 </form>
+              )}
+
+              {pendingDiff && p.githubSource && pendingDiff.sourceId === p.githubSource.id && (
+                <ProjectSyncDiffPanel
+                  sourceId={pendingDiff.sourceId}
+                  result={pendingDiff.res}
+                  onApplied={(msg) => {
+                    setRefreshMsg(msg)
+                    setPendingDiff(null)
+                  }}
+                  onCancel={() => setPendingDiff(null)}
+                />
               )}
 
               {editingId === p.id && (
