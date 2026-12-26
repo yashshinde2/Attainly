@@ -5,6 +5,8 @@ import {
   listInstitutionAchievementCategories,
   listOwnAchievementsPaginated,
 } from '@/lib/server/services/student-achievements'
+import { isAchievementEvidenceEnabled } from '@/lib/server/achievement-evidence/config'
+import { listOwnAchievementDraftsService } from '@/lib/server/achievement-evidence/service'
 import { parseBoundedPage, parseStringParam } from '@/lib/url-params'
 
 export default async function StudentAchievementsPage({
@@ -23,9 +25,11 @@ export default async function StudentAchievementsPage({
       : undefined
   const q = parseStringParam(params.q)
 
-  const [paginated, categories] = await Promise.all([
+  const evidenceEnabled = isAchievementEvidenceEnabled()
+  const [paginated, categories, drafts] = await Promise.all([
     listOwnAchievementsPaginated({ principal, page, pageSize: 10, categoryCode, status, q }),
     listInstitutionAchievementCategories({ principal }),
+    evidenceEnabled ? listOwnAchievementDraftsService(principal) : Promise.resolve([]),
   ])
 
   return (
@@ -41,6 +45,17 @@ export default async function StudentAchievementsPage({
           activeCategoryCode={categoryCode}
           activeStatus={status ?? 'ALL'}
           activeQuery={q ?? ''}
+          achievementEvidenceEnabled={evidenceEnabled}
+          initialDrafts={drafts.map((d) => ({
+            id: d.id,
+            title: d.title,
+            categoryCode: d.categoryCode,
+            organizer: d.organizer,
+            awardedAt: d.awardedAt ? d.awardedAt.toISOString() : null,
+            primaryCertificateDocumentId: d.primaryCertificateDocumentId,
+            version: d.version,
+            lastSavedAt: d.lastSavedAt.toISOString(),
+          }))}
         />
       }
     />

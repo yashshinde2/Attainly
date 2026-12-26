@@ -40,6 +40,10 @@ import {
   DuplicateRecordSuggestionBanner,
   FormDraftBanner,
 } from '@/components/shared/smart-evidence-uploader'
+import {
+  AchievementEvidenceWizard,
+  type AchievementDraftSummary,
+} from './achievement-evidence-wizard'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
@@ -67,6 +71,8 @@ export function StudentAchievementsSection({
   activeCategoryCode,
   activeStatus = 'ALL',
   activeQuery = '',
+  achievementEvidenceEnabled = false,
+  initialDrafts = [],
 }: {
   items: Achievement[]
   total: number
@@ -76,6 +82,8 @@ export function StudentAchievementsSection({
   activeCategoryCode?: string
   activeStatus?: 'ALL' | 'VERIFIED' | 'PENDING' | 'REJECTED'
   activeQuery?: string
+  achievementEvidenceEnabled?: boolean
+  initialDrafts?: AchievementDraftSummary[]
 }) {
   const router = useRouter()
   const [addState, addAction, addPending] = useActionState(addStudentAchievement, initialState)
@@ -154,7 +162,14 @@ export function StudentAchievementsSection({
       />
 
       {/* Add Achievement Form */}
-      {showAddForm && (
+      {showAddForm && achievementEvidenceEnabled && (
+        <AchievementEvidenceWizard
+          categories={categories}
+          initialDrafts={initialDrafts}
+          onClose={() => setShowAddForm(false)}
+        />
+      )}
+      {showAddForm && !achievementEvidenceEnabled && (
       <form ref={addFormRef} action={addAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
         <input type="hidden" name="category" value={mapConfigToLegacyCategory(selectedCatCode)} />
 

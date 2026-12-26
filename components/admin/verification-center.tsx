@@ -10,6 +10,7 @@ import {
   type VerificationActionState,
 } from '@/app/actions/verification'
 import { DocumentPreviewDrawer } from '@/components/shared/attainly-ui'
+import { AchievementEvidenceViewerModal } from '@/components/admin/achievement-evidence-viewer'
 import { formatInstitutionTimestamp } from '@/lib/date-time'
 import { VERIFICATION_ENTITY_GROUPS, VERIFICATION_ENTITY_OPTIONS } from '@/lib/classifications/catalog'
 import { SmartSelect } from '@/components/ui/smart-select'
@@ -34,6 +35,7 @@ function VerificationRow({
   const [showReject, setShowReject] = useState(false)
   const [reason, setReason] = useState('')
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [evidenceModalOpen, setEvidenceModalOpen] = useState(false)
 
   const previewHref = item.fileUrl
     ? item.fileUrl.startsWith('http')
@@ -96,6 +98,15 @@ function VerificationRow({
                 </a>
               </span>
             )}
+            {item.itemType === 'ACHIEVEMENT' && (
+              <button
+                type="button"
+                onClick={() => setEvidenceModalOpen(true)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              >
+                <Eye size={13} /> Inspect Evidence &amp; History
+              </button>
+            )}
             {item.assignedReviewerName && (
               <span className="inline-flex items-center gap-1 text-xs text-[var(--status-verified)]">
                 <UserCheck size={13} /> Assigned to: {item.assignedReviewerName}
@@ -111,6 +122,12 @@ function VerificationRow({
           mimeType={previewMime}
           onClose={() => setPreviewOpen(false)}
         />
+        {evidenceModalOpen && item.itemType === 'ACHIEVEMENT' && (
+          <AchievementEvidenceViewerModal
+            achievementId={item.id}
+            onClose={() => setEvidenceModalOpen(false)}
+          />
+        )}
 
         <div className="flex flex-col items-end gap-2">
           <div className="flex items-center gap-2">

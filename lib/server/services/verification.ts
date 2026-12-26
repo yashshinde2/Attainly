@@ -4,6 +4,7 @@ import { prisma } from '@/lib/server/db'
 import { ClientError, sanitizeExplicitClientError } from '../api-error'
 import { AuthorizationError, requirePermission, type AuthenticatedPrincipal } from '../authorization'
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
+import { hasAchievementEvidenceSchema } from '../achievement-evidence/schema'
 import { z } from 'zod'
 
 export interface PendingVerificationItem {
@@ -126,7 +127,29 @@ export async function listPendingForInstitution(input: {
 
   const items: PendingVerificationItem[] = []
 
+  const evidenceReady = await hasAchievementEvidenceSchema()
+  const achCertByAchId = new Map<string, string>()
+  if (evidenceReady && achievements.length > 0) {
+    const certLinks = await prisma.achievementEvidence.findMany({
+      where: {
+        institutionId,
+        achievementId: { in: achievements.map((a) => a.id) },
+        evidenceType: 'CERTIFICATE',
+        archivedAt: null,
+      },
+      select: {
+        achievementId: true,
+        document: { select: { pathname: true } },
+      },
+    })
+    for (const link of certLinks) {
+      achCertByAchId.set(link.achievementId, link.document.pathname)
+    }
+  }
+
   for (const a of achievements) {
+    const structuredCertUrl = achCertByAchId.get(a.id) ?? null
+    const legacyUrl = a.documentUrls.find((u) => Boolean(u?.trim())) ?? null
     items.push({
       id: a.id,
       itemType: 'ACHIEVEMENT',
@@ -136,7 +159,7 @@ export async function listPendingForInstitution(input: {
       enrollmentNumber: a.studentProfile.enrollmentNumber,
       submittedAt: a.createdAt,
       details: `Category: ${a.category} | Status: ${a.status}${a.description ? ` | ${a.description}` : ''}`,
-      fileUrl: null,
+      fileUrl: structuredCertUrl ?? legacyUrl,
       version: a.version,
     })
   }
@@ -618,6 +641,21 @@ export async function setVerificationStatus(input: {
         comment: normalizedReason,
       },
     })
+
+    if (itemType === 'ACHIEVEMENT' && (await hasAchievementEvidenceSchema())) {
+      await tx.achievementEvidenceAuditLog.create({
+        data: {
+          institutionId,
+          achievementId: itemId,
+          action: status === 'VERIFIED' ? 'VERIFIED' : 'REJECTED',
+          actorUserId: input.principal.userId,
+          metadata: {
+            expectedVersion,
+            comment: normalizedReason,
+          },
+        },
+      })
+    }
   })
 }
 
@@ -732,6 +770,18 @@ async function listVerificationCenterQueueInternal(input: {
       )`
     : Prisma.empty
 
+  const evidenceReadyForSql = await hasAchievementEvidenceSchema()
+  const achFileUrlSql = evidenceReadyForSql
+    ? Prisma.sql`COALESCE(
+        (SELECT d.pathname FROM "AchievementEvidence" ae
+         JOIN "Document" d ON d.institution_id = ae.institution_id AND d.id = ae."documentId"
+         WHERE ae.institution_id = t.institution_id AND ae."achievementId" = t.id
+           AND ae."evidenceType" = 'CERTIFICATE' AND ae."archivedAt" IS NULL
+         LIMIT 1),
+        NULLIF(t."documentUrls"[1], '')
+      )`
+    : Prisma.sql`NULLIF(t."documentUrls"[1], '')`
+
   const branches: Array<{ key: PendingVerificationItem['itemType']; sql: Prisma.Sql }> = [
     {
       key: 'ACHIEVEMENT',
@@ -741,7 +791,7 @@ async function listVerificationCenterQueueInternal(input: {
           u.email AS student_email, sp."enrollmentNumber" AS enrollment_number,
           t."createdAt" AS submitted_at,
           CONCAT('Category: ', t.category, ' | Status: ', t.status, CASE WHEN t.description IS NOT NULL AND t.description <> '' THEN CONCAT(' | ', t.description) ELSE '' END) AS details,
-          NULL::text AS file_url, t.version, t."verificationStatus" AS verification_status,
+          ${achFileUrlSql} AS file_url, t.version, t."verificationStatus" AS verification_status,
           sp."departmentId" AS department_id, t."rejectionReason" AS rejection_reason
         FROM "Achievement" t
         JOIN "StudentProfile" sp ON sp.institution_id = t.institution_id AND sp.id = t."studentProfileId"

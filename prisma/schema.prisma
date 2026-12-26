@@ -150,6 +150,9 @@ model Institution {
   githubOAuthTransactions GitHubOAuthTransaction[]
   githubProjectSources   GitHubProjectSource[]
   githubContributionCaches GitHubContributionCache[]
+  achievementEvidences     AchievementEvidence[]
+  achievementDrafts        AchievementDraft[]
+  achievementEvidenceLogs  AchievementEvidenceAuditLog[]
   lifecycleBatches       LifecycleTransitionBatch[]
   studentLifecycleEvents StudentLifecycleEvent[]
   facultyLifecycleEvents FacultyLifecycleEvent[]
@@ -316,6 +319,7 @@ model StudentProfile {
   course                Course?                 @relation(fields: [institutionId, courseId], references: [institutionId, id], onDelete: SetNull)
   education             StudentEducation[]
   achievements          Achievement[]
+  achievementDrafts     AchievementDraft[]
   certifications        StudentCertification[]
   researchPapers        StudentResearchPaper[]
   patents               StudentPatent[]
@@ -380,6 +384,7 @@ model Achievement {
   createdAt          DateTime            @default(now())
   institution        Institution        @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   studentProfile     StudentProfile     @relation(fields: [institutionId, studentProfileId], references: [institutionId, id], onDelete: Cascade)
+  evidenceItems      AchievementEvidence[]
 
   @@id([institutionId, id])
   @@unique([institutionId, studentProfileId, sourceEventId])
@@ -1034,6 +1039,7 @@ model Document {
   createdAt          DateTime    @default(now())
   institution      Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   owner            User        @relation(fields: [institutionId, ownerUserId], references: [institutionId, id], onDelete: Cascade)
+  achievementLinks AchievementEvidence[]
 
   @@id([institutionId, id])
   @@unique([institutionId, pathname])
@@ -1740,4 +1746,75 @@ model GitHubContributionCache {
   @@id([institutionId, id])
   @@unique([institutionId, userId])
   @@index([expiresAt])
+}
+
+model AchievementEvidence {
+  id            String      @default(cuid())
+  institutionId String      @map("institution_id")
+  achievementId String
+  documentId    String
+  evidenceType  String
+  displayOrder  Int         @default(0)
+  isCover       Boolean     @default(false)
+  caption       String?
+  archivedAt    DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  institution   Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  achievement   Achievement @relation(fields: [institutionId, achievementId], references: [institutionId, id], onDelete: Cascade)
+  document      Document    @relation(fields: [institutionId, documentId], references: [institutionId, id], onDelete: Restrict)
+
+  @@id([institutionId, id])
+  @@index([institutionId, achievementId, evidenceType, displayOrder], map: "AchievementEvidence_lookup_idx")
+  @@index([institutionId, documentId], map: "AchievementEvidence_document_idx")
+}
+
+model AchievementDraft {
+  id                           String         @default(cuid())
+  institutionId                String         @map("institution_id")
+  studentProfileId             String
+  targetAchievementId          String?
+  title                        String         @default("")
+  category                     String         @default("TECHNICAL")
+  categoryCode                 String?
+  subcategory                  String?
+  status                       String         @default("PARTICIPATION")
+  participationLevel           String?
+  teamType                     String?
+  teamName                     String?
+  result                       String?
+  organizer                    String?
+  role                         String?
+  description                  String?
+  awardedAt                    DateTime?
+  primaryCertificateDocumentId String?
+  eventPhotosJson              Json           @default("[]")
+  supportingDocsJson           Json           @default("[]")
+  workflowState                String         @default("DRAFT")
+  submittedAchievementId       String?
+  version                      Int            @default(1)
+  lastSavedAt                  DateTime       @default(now())
+  createdAt                    DateTime       @default(now())
+  updatedAt                    DateTime       @updatedAt
+  institution                  Institution    @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  studentProfile               StudentProfile @relation(fields: [institutionId, studentProfileId], references: [institutionId, id], onDelete: Cascade)
+
+  @@id([institutionId, id])
+  @@index([institutionId, studentProfileId, workflowState, updatedAt], map: "AchievementDraft_owner_state_idx")
+}
+
+model AchievementEvidenceAuditLog {
+  id            String      @default(cuid())
+  institutionId String      @map("institution_id")
+  achievementId String
+  evidenceId    String?
+  documentId    String?
+  action        String
+  actorUserId   String
+  metadata      Json        @default("{}")
+  createdAt     DateTime    @default(now())
+  institution   Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@id([institutionId, id])
+  @@index([institutionId, achievementId, createdAt], map: "AchievementEvidenceAuditLog_achievement_idx")
 }
