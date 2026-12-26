@@ -386,6 +386,46 @@ export async function listEligibleGitHubRepositories(
   }
 }
 
+export type GitHubImportSkipReasonCode =
+  | 'ALREADY_IMPORTED'
+  | 'PREVIOUSLY_UNLINKED'
+  | 'REPOSITORY_UNAVAILABLE'
+  | 'NOT_ELIGIBLE'
+  | 'OWNERSHIP_CHANGED'
+  | 'CONCURRENT_CHANGE'
+  | 'VALIDATION_FAILED'
+  | 'IMPORT_FAILED'
+
+export interface GitHubImportSuccessItem {
+  repoId: string
+  repoName: string
+  projectId: string
+  visibilityState: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
+  includeInResume: boolean
+  isFeatured: boolean
+  featuredDeclinedReason?: 'FEATURED_LIMIT_REACHED'
+}
+
+export interface GitHubImportSkippedItem {
+  repoId: string
+  repoName?: string
+  reasonCode: GitHubImportSkipReasonCode
+  reason: string
+  suggestedAction?: 'VIEW_PROJECT' | 'RELINK_GITHUB' | 'RETRY'
+  existingProjectId?: string
+}
+
+export interface GitHubImportSummary {
+  importedCount: number
+  skippedCount: number
+  failedCount: number
+  profileVisibleCount: number
+  privateReviewCount: number
+  resumeIncludedCount: number
+  featuredCount: number
+  featuredLimitReachedCount: number
+}
+
 export async function importSelectedGitHubRepositories(
   principal: AuthenticatedPrincipal,
   input: {
@@ -447,12 +487,19 @@ export async function importSelectedGitHubRepositories(
   const hasNewCols = await hasSprint708SyncColumns()
   const hasUnlinkCol = await hasUnlinkedAtColumn()
   const imported: string[] = []
-  const skipped: Array<{ repoId: string; reason: string }> = []
+  const importedItems: GitHubImportSuccessItem[] = []
+  const skipped: GitHubImportSkippedItem[] = []
 
   for (const req of input.repos) {
     const repo = verifiedMap.get(req.repoId)
     if (!repo) {
-      skipped.push({ repoId: req.repoId, reason: 'Repository not found or not eligible.' })
+      skipped.push({
+        repoId: req.repoId,
+        repoName: req.title?.trim() || undefined,
+        reasonCode: 'NOT_ELIGIBLE',
+        reason: 'GitHub could not return this repository or it is not eligible for import. Please try again later.',
+        suggestedAction: 'RETRY',
+      })
       continue
     }
     const existing = await prisma.gitHubProjectSource.findUnique({
@@ -465,6 +512,7 @@ export async function importSelectedGitHubRepositories(
       },
       select: {
         id: true,
+        ownerUserId: true,
         studentProjectId: true,
         facultyProjectId: true,
         ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
@@ -476,11 +524,23 @@ export async function importSelectedGitHubRepositories(
     const hasExistingLocalProject =
       Boolean(existing) && (existing!.studentProjectId !== null || existing!.facultyProjectId !== null)
     if (hasExistingLocalProject) {
+      const sameOwner = existing!.ownerUserId === principal.userId
+      const ownedProjectId = sameOwner
+        ? (input.target === 'STUDENT' ? existing!.studentProjectId : existing!.facultyProjectId) ?? undefined
+        : undefined
       skipped.push({
         repoId: req.repoId,
+        repoName: repo.name,
+        reasonCode: isIntentionallyUnlinked ? 'PREVIOUSLY_UNLINKED' : 'ALREADY_IMPORTED',
         reason: isIntentionallyUnlinked
-          ? 'Previously unlinked from an existing project. Use Relink GitHub on that project to reconnect it without creating a duplicate or changing privacy.'
-          : 'Already imported.',
+          ? 'This repository belongs to an existing project. Use Relink GitHub to reconnect it without creating a duplicate.'
+          : 'This repository is already connected to an existing project.',
+        suggestedAction: sameOwner
+          ? isIntentionallyUnlinked
+            ? 'RELINK_GITHUB'
+            : 'VIEW_PROJECT'
+          : undefined,
+        existingProjectId: ownedProjectId,
       })
       continue
     }
@@ -520,7 +580,10 @@ export async function importSelectedGitHubRepositories(
       isFeatured: Boolean(req.isFeatured),
     })
 
-    const txSkippedReason = await prisma.$transaction(async (tx) => {
+    const txResult = await prisma.$transaction(async (tx): Promise<
+      | { ok: false; reasonCode: GitHubImportSkipReasonCode; reason: string; suggestedAction?: 'VIEW_PROJECT' | 'RELINK_GITHUB' | 'RETRY' }
+      | { ok: true; projectId: string; isFeatured: boolean; featuredDeclinedReason?: 'FEATURED_LIMIT_REACHED' }
+    > => {
       // Recheck source state under FOR UPDATE row lock to prevent concurrent import/relink duplicates
       // or stripping privacy from an existing local project.
       if (existing) {
@@ -535,12 +598,18 @@ export async function importSelectedGitHubRepositories(
         `
         const row = locked[0]
         if (row && (row.studentProjectId !== null || row.facultyProjectId !== null)) {
-          return 'Previously linked or unlinked from an existing project. Use Relink GitHub on that project.'
+          return {
+            ok: false,
+            reasonCode: 'CONCURRENT_CHANGE',
+            reason: 'This repository was updated in another session. Use Relink GitHub on the existing project if needed.',
+            suggestedAction: 'RELINK_GITHUB',
+          }
         }
       }
 
       // Deterministic owner-level advisory lock prevents concurrent featured count races.
       let isFeatured = false
+      let featuredDeclinedReason: 'FEATURED_LIMIT_REACHED' | undefined
       if (normalizedVis.isFeatured) {
         const lockKey = `attainly:featured:${principal.institutionId}:${principal.userId}`
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
@@ -552,7 +621,11 @@ export async function importSelectedGitHubRepositories(
             OR: [{ studentProjectId: { not: null } }, { facultyProjectId: { not: null } }],
           },
         })
-        isFeatured = activeFeatured < MAX_FEATURED_PROJECTS
+        if (activeFeatured < MAX_FEATURED_PROJECTS) {
+          isFeatured = true
+        } else {
+          featuredDeclinedReason = 'FEATURED_LIMIT_REACHED'
+        }
       }
 
       const now = new Date()
@@ -577,6 +650,7 @@ export async function importSelectedGitHubRepositories(
           }
         : { lastSyncedAt: now, ...(hasUnlinkCol ? { unlinkedAt: null } : {}) }
 
+      let createdProjectId: string
       if (input.target === 'STUDENT') {
         const created = await tx.studentProject.create({
           data: {
@@ -591,6 +665,7 @@ export async function importSelectedGitHubRepositories(
           },
           select: { id: true },
         })
+        createdProjectId = created.id
         if (existing) {
           // B01/F01/F03: Restore/relink cleanly with explicit select (safe on 16- & 17-migration DBs).
           await tx.gitHubProjectSource.update({
@@ -644,6 +719,7 @@ export async function importSelectedGitHubRepositories(
           },
           select: { id: true },
         })
+        createdProjectId = created.id
         if (existing) {
           await tx.gitHubProjectSource.update({
             where: { institutionId_id: { institutionId: principal.institutionId, id: existing.id } },
@@ -683,20 +759,46 @@ export async function importSelectedGitHubRepositories(
           })
         }
       }
-      return null
+      return { ok: true, projectId: createdProjectId, isFeatured, featuredDeclinedReason }
     })
-    if (txSkippedReason) {
-      skipped.push({ repoId: req.repoId, reason: txSkippedReason })
+    if (!txResult.ok) {
+      skipped.push({
+        repoId: req.repoId,
+        repoName: repo.name,
+        reasonCode: txResult.reasonCode,
+        reason: txResult.reason,
+        suggestedAction: txResult.suggestedAction,
+      })
       continue
     }
     imported.push(repo.name)
+    importedItems.push({
+      repoId: req.repoId,
+      repoName: repo.name,
+      projectId: txResult.projectId,
+      visibilityState: normalizedVis.visibilityState,
+      includeInResume: normalizedVis.includeInResume,
+      isFeatured: txResult.isFeatured,
+      ...(txResult.featuredDeclinedReason ? { featuredDeclinedReason: txResult.featuredDeclinedReason } : {}),
+    })
     logOperationalEvent('info', 'github.project_imported', {
       target: input.target,
       repoId: repo.id.toString(),
     })
   }
 
-  return { imported, skipped }
+  const summary: GitHubImportSummary = {
+    importedCount: importedItems.length,
+    skippedCount: skipped.filter((s) => s.reasonCode !== 'IMPORT_FAILED').length,
+    failedCount: skipped.filter((s) => s.reasonCode === 'IMPORT_FAILED').length,
+    profileVisibleCount: importedItems.filter((i) => i.visibilityState === 'PROFILE_VISIBLE').length,
+    privateReviewCount: importedItems.filter((i) => i.visibilityState === 'PRIVATE_REVIEW').length,
+    resumeIncludedCount: importedItems.filter((i) => i.includeInResume).length,
+    featuredCount: importedItems.filter((i) => i.isFeatured).length,
+    featuredLimitReachedCount: importedItems.filter((i) => i.featuredDeclinedReason === 'FEATURED_LIMIT_REACHED').length,
+  }
+
+  return { imported, skipped, importedItems, summary }
 }
 
 export async function getOrRefreshContributionCalendar(

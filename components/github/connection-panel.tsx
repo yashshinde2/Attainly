@@ -55,6 +55,35 @@ interface ReviewDraft {
   baselineTechStack: string[]
 }
 
+interface ImportResultItem {
+  repoId: string
+  repoName: string
+  projectId: string
+  visibilityState: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
+  includeInResume: boolean
+  isFeatured: boolean
+  featuredDeclinedReason?: 'FEATURED_LIMIT_REACHED'
+}
+
+interface ImportSkippedItem {
+  repoId: string
+  repoName?: string
+  reasonCode?: string
+  reason: string
+  suggestedAction?: 'VIEW_PROJECT' | 'RELINK_GITHUB' | 'RETRY'
+  existingProjectId?: string
+}
+
+interface ImportSummaryState {
+  tone: 'success' | 'warning' | 'neutral'
+  headline: string
+  detail?: string
+  importedItems: ImportResultItem[]
+  skipped: ImportSkippedItem[]
+  featuredLimitReachedCount: number
+  retryableDrafts: Record<string, ReviewDraft>
+}
+
 export function GitHubConnectionPanel({
   target,
   returnTo,
@@ -95,6 +124,8 @@ export function GitHubConnectionPanel({
   const cancelAnalysisRef = useRef(false)
   const analysisRunIdRef = useRef(0)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [importSummary, setImportSummary] = useState<ImportSummaryState | null>(null)
+  const [skippedExpanded, setSkippedExpanded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -326,17 +357,74 @@ export function GitHubConnectionPanel({
       const json = (await res.json()) as {
         error?: string
         imported?: string[]
-        skipped?: Array<{ repoId: string; reason: string }>
+        importedItems?: ImportResultItem[]
+        skipped?: ImportSkippedItem[]
+        summary?: {
+          importedCount: number
+          skippedCount: number
+          failedCount: number
+          profileVisibleCount: number
+          privateReviewCount: number
+          resumeIncludedCount: number
+          featuredCount: number
+          featuredLimitReachedCount: number
+        }
       }
       if (!res.ok) throw new Error(json.error || 'Import failed.')
-      const impCount = json.imported?.length ?? 0
-      const skipCount = json.skipped?.length ?? 0
-      const visibleCount = payloadRepos.filter((r) => r.visibilityState === 'PROFILE_VISIBLE').length
-      const resumeCount = payloadRepos.filter((r) => r.includeInResume).length
-      const featuredCount = payloadRepos.filter((r) => r.isFeatured).length
-      setFeedback(
-        `Imported ${impCount} project${impCount === 1 ? '' : 's'}${skipCount > 0 ? ` (${skipCount} skipped)` : ''} · ${visibleCount} profile visible, ${resumeCount} in ${target === 'FACULTY' ? 'Academic CV' : 'Resume'}, ${featuredCount} featured.`,
-      )
+
+      const items = json.importedItems ?? []
+      const skippedItems = json.skipped ?? []
+      const impCount = json.summary?.importedCount ?? items.length
+      const attnCount = skippedItems.length
+      const visibleCount = json.summary?.profileVisibleCount ?? items.filter((i) => i.visibilityState === 'PROFILE_VISIBLE').length
+      const privateCount = json.summary?.privateReviewCount ?? items.filter((i) => i.visibilityState === 'PRIVATE_REVIEW').length
+      const resumeCount = json.summary?.resumeIncludedCount ?? items.filter((i) => i.includeInResume).length
+      const featuredCount = json.summary?.featuredCount ?? items.filter((i) => i.isFeatured).length
+      const featuredLimitReachedCount =
+        json.summary?.featuredLimitReachedCount ??
+        items.filter((i) => i.featuredDeclinedReason === 'FEATURED_LIMIT_REACHED').length
+
+      const docLabel = target === 'FACULTY' ? 'Academic CV' : 'Resume'
+      const detailParts: string[] = []
+      if (impCount > 0) {
+        if (visibleCount > 0) detailParts.push(`${visibleCount} visible on your profile`)
+        if (privateCount > 0) detailParts.push(`${privateCount} in private review`)
+        if (resumeCount > 0) detailParts.push(`${resumeCount} in ${docLabel}`)
+        if (featuredCount > 0) detailParts.push(`${featuredCount} featured`)
+      }
+
+      let tone: ImportSummaryState['tone'] = 'success'
+      let headline = ''
+      if (impCount === 0) {
+        tone = 'warning'
+        headline = 'No new projects were imported.'
+      } else if (attnCount > 0) {
+        tone = 'warning'
+        headline = `${impCount} project${impCount === 1 ? '' : 's'} imported. ${attnCount} project${attnCount === 1 ? ' needs' : 's need'} your attention.`
+      } else {
+        tone = 'success'
+        headline = `${impCount} project${impCount === 1 ? '' : 's'} imported successfully.`
+      }
+
+      // Preserve reviewed drafts ONLY for retryable skipped repos so retry never re-imports successes.
+      const retryableDrafts: Record<string, ReviewDraft> = {}
+      for (const s of skippedItems) {
+        if (s.suggestedAction === 'RETRY' && selectedDrafts[s.repoId]) {
+          retryableDrafts[s.repoId] = selectedDrafts[s.repoId]
+        }
+      }
+
+      setFeedback(null)
+      setImportSummary({
+        tone,
+        headline,
+        detail: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+        importedItems: items,
+        skipped: skippedItems,
+        featuredLimitReachedCount,
+        retryableDrafts,
+      })
+      setSkippedExpanded(impCount === 0 && attnCount > 0)
       setSelectedDrafts({})
       setStep('select')
       setPickerOpen(false)
@@ -563,8 +651,108 @@ export function GitHubConnectionPanel({
         </div>
       )}
 
+      {importSummary && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`rounded-xl border px-3 py-2.5 text-xs space-y-2 ${
+            importSummary.tone === 'success'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+              : importSummary.tone === 'warning'
+                ? 'border-amber-500/30 bg-amber-500/10 text-amber-950 dark:text-amber-200'
+                : 'border-border bg-muted/40 text-foreground'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="font-semibold break-words">{importSummary.headline}</p>
+              {importSummary.detail && (
+                <p className="text-[11px] opacity-90 break-words">{importSummary.detail}</p>
+              )}
+              {importSummary.featuredLimitReachedCount > 0 && (
+                <p className="text-[11px] opacity-90">
+                  {importSummary.featuredLimitReachedCount === 1
+                    ? 'Your six featured project slots are already occupied.'
+                    : `${importSummary.featuredLimitReachedCount} projects could not be featured because all six featured slots are occupied.`}{' '}
+                  <a href="#projects-list" className="underline font-medium">
+                    Manage Featured Projects
+                  </a>
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {importSummary.skipped.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSkippedExpanded((v) => !v)}
+                  aria-expanded={skippedExpanded}
+                  className="rounded-lg border border-current/25 px-2 py-1 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/5"
+                >
+                  {skippedExpanded ? 'Hide details' : `View details (${importSummary.skipped.length})`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setImportSummary(null)}
+                aria-label="Dismiss import summary"
+                className="rounded-lg p-1 hover:bg-black/5 dark:hover:bg-white/5"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          {skippedExpanded && importSummary.skipped.length > 0 && (
+            <ul className="space-y-1.5 border-t border-current/15 pt-2">
+              {importSummary.skipped.map((s) => {
+                const retryDraft = importSummary.retryableDrafts[s.repoId]
+                const baseHref = target === 'FACULTY' ? '/faculty/projects' : '/student/projects'
+                return (
+                  <li key={`${s.repoId}-${s.reasonCode ?? 'skip'}`} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0 flex-1">
+                      <strong className="break-all">{s.repoName || `Repository #${s.repoId}`}</strong>
+                      <span className="opacity-85"> — {s.reason}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {s.existingProjectId && (
+                        <a
+                          href={`${baseHref}#project-${s.existingProjectId}`}
+                          className="rounded-md border border-current/25 px-2 py-0.5 font-medium hover:bg-black/5 dark:hover:bg-white/5"
+                        >
+                          View Project
+                        </a>
+                      )}
+                      {s.suggestedAction === 'RELINK_GITHUB' && s.existingProjectId && (
+                        <a
+                          href={`${baseHref}#project-${s.existingProjectId}`}
+                          className="rounded-md border border-current/25 bg-background/60 px-2 py-0.5 font-semibold hover:bg-background"
+                        >
+                          Relink GitHub
+                        </a>
+                      )}
+                      {s.suggestedAction === 'RETRY' && retryDraft && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDrafts({ [s.repoId]: retryDraft })
+                            setStep('review')
+                            setPickerOpen(true)
+                          }}
+                          className="rounded-md border border-current/25 bg-background/60 px-2 py-0.5 font-semibold hover:bg-background"
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       {feedback && (
-        <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+        <p role="status" aria-live="polite" className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
           {feedback}
         </p>
       )}

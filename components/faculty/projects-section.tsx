@@ -159,9 +159,9 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
           No projects recorded yet. Add a project above or import an owned public repository when GitHub is enabled.
         </div>
       ) : (
-        <div className="space-y-3">
+        <div id="projects-list" className="scroll-mt-24 space-y-3">
           {projects.map((p) => (
-            <article key={p.id} className="rounded-xl border border-border bg-background p-4 space-y-3">
+            <article key={p.id} id={`project-${p.id}`} className="scroll-mt-24 rounded-xl border border-border bg-background p-4 space-y-3 transition-colors target:bg-primary/5 target:ring-2 target:ring-primary/40">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">

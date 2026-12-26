@@ -160,7 +160,7 @@ export function StudentProjectsInternshipsSection({
           </div>
         </form>
 
-        <div className="divide-y divide-border">
+        <div id="projects-list" className="scroll-mt-24 divide-y divide-border">
           {projects.map((proj) =>
             editingProjId === proj.id ? (
               <form key={proj.id} action={projEditAction} className="grid gap-3 py-4 sm:grid-cols-3">
@@ -184,7 +184,7 @@ export function StudentProjectsInternshipsSection({
                 </div>
               </form>
             ) : (
-              <div key={proj.id} className="space-y-2.5 py-4">
+              <div key={proj.id} id={`project-${proj.id}`} className="scroll-mt-24 space-y-2.5 rounded-xl px-2 py-4 transition-colors target:bg-primary/5 target:ring-2 target:ring-primary/40">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -407,7 +407,7 @@ export function StudentProjectsInternshipsSection({
           </div>
         </form>
 
-        <div className="divide-y divide-border">
+        <div id="internships-list" className="divide-y divide-border">
           {internships.map((intItem) =>
             editingIntId === intItem.id ? (
               <form key={intItem.id} action={intEditAction} className="grid gap-3 py-4 sm:grid-cols-3">
