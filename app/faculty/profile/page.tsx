@@ -7,7 +7,7 @@ import { PrismaFacultyProfileRepository } from '@/lib/server/repositories/facult
 import { readOwnFacultyProfile } from '@/lib/server/services/faculty'
 import { getProfileCustomFields } from '@/lib/server/services/institution-config'
 import { CustomProfileFieldsCard } from '@/components/shared/custom-profile-fields'
-import { isGitHubEnabled } from '@/lib/server/github/config'
+import { isGitHubEnabled, isUserEligibleForGitHubRollout } from '@/lib/server/github/config'
 import { getGitHubConnectionSummary, getOrRefreshContributionCalendar } from '@/lib/server/github/service'
 import { GitHubConnectionPanel } from '@/components/github/connection-panel'
 import { GitHubContributionWidget } from '@/components/github/contribution-widget'
@@ -21,11 +21,17 @@ export default async function FacultyProfilePage() {
   ])
 
   const githubEnabled = isGitHubEnabled()
+  const githubRolloutEligible = isUserEligibleForGitHubRollout(principal)
   const [profile, githubConnection, contributionData] = await Promise.all([
     readOwnFacultyProfile({ principal, repository: profileRepository }),
     githubEnabled ? getGitHubConnectionSummary(principal) : Promise.resolve(null),
-    githubEnabled ? getOrRefreshContributionCalendar(principal) : Promise.resolve(null),
+    githubRolloutEligible ? getOrRefreshContributionCalendar(principal) : Promise.resolve(null),
   ])
+  const showGitHubPanel =
+    Boolean(githubConnection) &&
+    (githubRolloutEligible ||
+      githubConnection!.connected ||
+      githubConnection!.state === 'RECONNECT_REQUIRED')
   const customFields = profile
     ? await getProfileCustomFields(principal, { profileType: 'FACULTY', profileId: profile.id })
     : []
@@ -40,14 +46,16 @@ export default async function FacultyProfilePage() {
             email={session?.user?.email ?? ''}
             profile={profile}
           />
-          {githubConnection && (
+          {showGitHubPanel && githubConnection && (
             <GitHubConnectionPanel
               target="FACULTY"
               returnTo="/faculty/profile"
               connection={githubConnection}
+              disconnectOnly={!githubRolloutEligible}
             />
           )}
-          {githubConnection?.connected &&
+          {githubRolloutEligible &&
+            githubConnection?.connected &&
             githubConnection.showContributionGraph &&
             contributionData?.calendar && (
               <GitHubContributionWidget

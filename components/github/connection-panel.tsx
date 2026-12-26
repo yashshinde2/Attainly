@@ -44,10 +44,12 @@ export function GitHubConnectionPanel({
   target,
   returnTo,
   connection,
+  disconnectOnly = false,
 }: {
   target: 'STUDENT' | 'FACULTY'
   returnTo: string
   connection: GitHubConnectionSummary
+  disconnectOnly?: boolean
 }) {
   const router = useRouter()
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -300,15 +302,25 @@ export function GitHubConnectionPanel({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {connection.connected
-                ? 'Import personally owned public repositories into your portfolio. Manual projects remain available.'
-                : 'Read-only public authorization only. Never requests private repos, write access, or passwords.'}
+              {disconnectOnly
+                ? 'GitHub access is currently restricted for this account. You may disconnect and remove stored credentials at any time; previously imported projects are preserved.'
+                : connection.connected
+                  ? 'Import personally owned public repositories into your portfolio. Manual projects remain available.'
+                  : 'Read-only public authorization only. Never requests private repos, write access, or passwords.'}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!connection.connected ? (
+          {disconnectOnly ? (
+            <button
+              type="button"
+              onClick={() => setDisconnectOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-destructive/30 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10"
+            >
+              <Unlink size={12} /> Disconnect
+            </button>
+          ) : !connection.connected ? (
             <a
               href={`/api/github/connect?returnTo=${encodeURIComponent(returnTo)}`}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
@@ -351,7 +363,7 @@ export function GitHubConnectionPanel({
       </div>
 
       {/* Contribution Graph Preferences (default OFF) */}
-      {connection.connected && (
+      {!disconnectOnly && connection.connected && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">

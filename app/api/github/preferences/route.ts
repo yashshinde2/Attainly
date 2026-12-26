@@ -4,7 +4,7 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { ClientError } from '@/lib/server/api-error'
-import { isGitHubEnabled } from '@/lib/server/github/config'
+import { isGitHubEnabled, isUserEligibleForGitHubRollout } from '@/lib/server/github/config'
 import {
   getOrRefreshContributionCalendar,
   updateGitHubContributionPreferences,
@@ -25,6 +25,9 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'GitHub integration is currently disabled.' }, { status: 403 })
     }
     const principal = await getCurrentPrincipal()
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      return NextResponse.json({ error: 'GitHub integration is not available for this account.' }, { status: 403 })
+    }
     const body = preferencesSchema.parse(await request.json())
     const summary = await updateGitHubContributionPreferences(principal, body)
     return NextResponse.json(summary, {
@@ -54,6 +57,9 @@ export async function POST() {
       return NextResponse.json({ error: 'GitHub integration is currently disabled.' }, { status: 403 })
     }
     const principal = await getCurrentPrincipal()
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      return NextResponse.json({ error: 'GitHub integration is not available for this account.' }, { status: 403 })
+    }
     const result = await getOrRefreshContributionCalendar(principal, true)
     return NextResponse.json(result, {
       status: 200,

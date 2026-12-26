@@ -4,7 +4,12 @@ import { prisma } from '@/lib/server/db'
 import { ClientError } from '@/lib/server/api-error'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { logOperationalEvent } from '@/lib/server/logger'
-import { getGitHubOAuthConfig, isGitHubEnabled } from './config'
+import {
+  canUserDisconnectGitHub,
+  getGitHubOAuthConfig,
+  isGitHubEnabled,
+  isUserEligibleForGitHubRollout,
+} from './config'
 import { decryptGitHubSecret, encryptGitHubSecret } from './crypto'
 import {
   fetchAllGitHubOwnedPublicRepos,
@@ -288,8 +293,8 @@ export async function listEligibleGitHubRepositories(
     pageSize?: number
   } = {},
 ) {
-  if (!isGitHubEnabled()) {
-    throw new ClientError('GitHub integration is currently disabled.', 403)
+  if (!isUserEligibleForGitHubRollout(principal)) {
+    throw new ClientError('GitHub integration is not available for this account.', 403)
   }
   const cfg = getGitHubOAuthConfig()
   const { accessToken, githubUserId } = await getValidGitHubAccessToken(principal)
@@ -392,8 +397,8 @@ export async function importSelectedGitHubRepositories(
     }>
   },
 ) {
-  if (!isGitHubEnabled()) {
-    throw new ClientError('GitHub integration is currently disabled.', 403)
+  if (!isUserEligibleForGitHubRollout(principal)) {
+    throw new ClientError('GitHub integration is not available for this account.', 403)
   }
   if (input.repos.length === 0) {
     throw new ClientError('Select at least one repository to import.', 400)
@@ -599,7 +604,7 @@ export async function getOrRefreshContributionCalendar(
   stale: boolean
   refreshed: boolean
 }> {
-  if (!isGitHubEnabled()) {
+  if (!isUserEligibleForGitHubRollout(principal)) {
     return { enabled: false, calendar: null, fetchedAt: null, stale: false, refreshed: false }
   }
   const conn = await prisma.gitHubConnection.findUnique({
@@ -694,8 +699,8 @@ export async function updateGitHubContributionPreferences(
     showProfileLink?: boolean
   },
 ) {
-  if (!isGitHubEnabled()) {
-    throw new ClientError('GitHub integration is currently disabled.', 403)
+  if (!isUserEligibleForGitHubRollout(principal)) {
+    throw new ClientError('GitHub integration is not available for this account.', 403)
   }
   const updated = await prisma.gitHubConnection.updateMany({
     where: { institutionId: principal.institutionId, userId: principal.userId },
@@ -768,7 +773,7 @@ export async function filterProjectsForResume<T extends { id: string }>(
  * - Preserves all previously imported StudentProject / FacultyProject records.
  */
 export async function disconnectGitHubAccount(principal: AuthenticatedPrincipal) {
-  if (!isGitHubEnabled()) {
+  if (!canUserDisconnectGitHub(principal)) {
     throw new ClientError('GitHub integration is currently disabled.', 403)
   }
   const prefix = `${principal.institutionId}:${principal.userId}:`

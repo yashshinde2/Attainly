@@ -1,4 +1,9 @@
 import 'server-only'
+import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
+
+export type GitHubRolloutMode = 'disabled' | 'allowlist' | 'all'
+
+const COMPOSITE_PRINCIPAL_ID_RE = /^[A-Za-z0-9_-]{6,64}:[A-Za-z0-9_-]{6,64}$/
 
 export interface GitHubOAuthConfig {
   clientId: string
@@ -11,11 +16,79 @@ export interface GitHubOAuthConfig {
 }
 
 /**
- * Server-only feature flag. Default is FALSE.
+ * Server-only global fail-closed feature flag. Default is FALSE.
  * When false, GitHub tables must never be queried from existing pages or routes.
  */
 export function isGitHubEnabled(): boolean {
   return process.env.ATTAINLY_GITHUB_ENABLED === 'true'
+}
+
+/**
+ * Server-only rollout mode resolver. Missing, empty, or invalid values fail closed to 'disabled'.
+ */
+export function getGitHubRolloutMode(): GitHubRolloutMode {
+  const raw = process.env.ATTAINLY_GITHUB_ROLLOUT_MODE?.trim().toLowerCase()
+  if (raw === 'allowlist') return 'allowlist'
+  if (raw === 'all') return 'all'
+  return 'disabled'
+}
+
+/**
+ * Parses immutable composite allowlist entries in the exact format `<institutionId>:<userId>`.
+ * Rejects emails, wildcards, bare user IDs, and malformed entries.
+ * Server-only: never expose this set to client components.
+ */
+export function getGitHubAllowedPrincipalKeys(): Set<string> {
+  const raw = process.env.ATTAINLY_GITHUB_ALLOWED_USER_IDS
+  const allowed = new Set<string>()
+  if (!raw) return allowed
+  for (const part of raw.split(',')) {
+    const entry = part.trim()
+    if (!entry || entry.includes('@') || entry.includes('*')) continue
+    if (COMPOSITE_PRINCIPAL_ID_RE.test(entry)) {
+      allowed.add(entry)
+    }
+  }
+  return allowed
+}
+
+export function isGitHubRoleEligible(principal: AuthenticatedPrincipal): boolean {
+  return (
+    principal.permissions.includes('student_profile:edit_own') ||
+    principal.permissions.includes('faculty_profile:edit_own')
+  )
+}
+
+/**
+ * Centralized server-only eligibility resolver for GitHub connection, import,
+ * preferences, contribution graph retrieval, and synchronization.
+ * Allowlist membership never overrides role, institution, ownership, or active-account checks.
+ */
+export function isUserEligibleForGitHubRollout(
+  principal: AuthenticatedPrincipal | null | undefined,
+): boolean {
+  if (!isGitHubEnabled() || !principal?.institutionId || !principal?.userId) {
+    return false
+  }
+  if (!isGitHubRoleEligible(principal)) {
+    return false
+  }
+  const mode = getGitHubRolloutMode()
+  if (mode === 'disabled') return false
+  if (mode === 'all') return true
+  const allowed = getGitHubAllowedPrincipalKeys()
+  if (allowed.size === 0) return false
+  return allowed.has(`${principal.institutionId}:${principal.userId}`)
+}
+
+/**
+ * Previously connected users may always disconnect and delete stored credentials
+ * whenever the global GitHub flag is enabled, even if rollout mode is restricted.
+ */
+export function canUserDisconnectGitHub(
+  principal: AuthenticatedPrincipal | null | undefined,
+): boolean {
+  return isGitHubEnabled() && Boolean(principal?.institutionId && principal?.userId)
 }
 
 export function isGitHubContributionsEnabled(): boolean {

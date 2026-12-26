@@ -9,6 +9,7 @@ import { logOperationalEvent } from '@/lib/server/logger'
 import {
   getGitHubOAuthConfig,
   isGitHubEnabled,
+  isUserEligibleForGitHubRollout,
   sanitizeGitHubReturnPath,
 } from '@/lib/server/github/config'
 import {
@@ -82,6 +83,13 @@ export async function GET(request: NextRequest) {
     }
 
     const returnTo = sanitizeGitHubReturnPath(txRecord.returnTo)
+
+    // Re-check rollout eligibility during callback: if user was removed from allowlist
+    // mid-OAuth, state is already consumed above; do NOT exchange or store any credentials.
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      logOperationalEvent('warn', 'github.oauth_ineligible_at_callback', {})
+      return redirectWithStatus(request, returnTo, 'not_eligible')
+    }
 
     if (oauthError || !code) {
       logOperationalEvent('info', 'github.oauth_declined', {})

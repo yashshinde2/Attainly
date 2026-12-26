@@ -4,7 +4,7 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { ClientError } from '@/lib/server/api-error'
-import { isGitHubEnabled } from '@/lib/server/github/config'
+import { isGitHubEnabled, isUserEligibleForGitHubRollout } from '@/lib/server/github/config'
 import { sanitizeHomepageUrl } from '@/lib/server/github/client'
 import {
   importSelectedGitHubRepositories,
@@ -41,11 +41,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'GitHub integration is currently disabled.' }, { status: 403 })
     }
     const principal = await getCurrentPrincipal()
-    const canUse =
-      principal.permissions.includes('student_profile:edit_own') ||
-      principal.permissions.includes('faculty_profile:edit_own')
-    if (!canUse) {
-      return NextResponse.json({ error: 'Forbidden.' }, { status: 403 })
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      return NextResponse.json({ error: 'GitHub integration is not available for this account.' }, { status: 403 })
     }
 
     const search = request.nextUrl.searchParams.get('q') ?? undefined
@@ -89,6 +86,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'GitHub integration is currently disabled.' }, { status: 403 })
     }
     const principal = await getCurrentPrincipal()
+    if (!isUserEligibleForGitHubRollout(principal)) {
+      return NextResponse.json({ error: 'GitHub integration is not available for this account.' }, { status: 403 })
+    }
     const body = importBodySchema.parse(await request.json())
     const requiredPerm =
       body.target === 'STUDENT' ? 'student_profile:edit_own' : 'faculty_profile:edit_own'

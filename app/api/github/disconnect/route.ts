@@ -3,17 +3,17 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { AuthenticationRequiredError } from '@/lib/server/action-guard'
 import { AuthorizationError } from '@/lib/server/authorization'
 import { ClientError } from '@/lib/server/api-error'
-import { isGitHubEnabled } from '@/lib/server/github/config'
+import { canUserDisconnectGitHub } from '@/lib/server/github/config'
 import { disconnectGitHubAccount } from '@/lib/server/github/service'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST() {
   try {
-    if (!isGitHubEnabled()) {
+    const principal = await getCurrentPrincipal()
+    if (!canUserDisconnectGitHub(principal)) {
       return NextResponse.json({ error: 'GitHub integration is currently disabled.' }, { status: 403 })
     }
-    const principal = await getCurrentPrincipal()
     const result = await disconnectGitHubAccount(principal)
     return NextResponse.json(result, {
       status: 200,

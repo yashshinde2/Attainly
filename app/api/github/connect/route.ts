@@ -8,6 +8,7 @@ import { prisma } from '@/lib/server/db'
 import {
   getGitHubOAuthConfig,
   isGitHubEnabled,
+  isUserEligibleForGitHubRollout,
   sanitizeGitHubReturnPath,
 } from '@/lib/server/github/config'
 import {
@@ -36,8 +37,8 @@ export async function GET(request: NextRequest) {
     const canUseGitHub =
       principal.permissions.includes('student_profile:edit_own') ||
       principal.permissions.includes('faculty_profile:edit_own')
-    if (!canUseGitHub) {
-      return NextResponse.json({ error: 'GitHub connection is available for student and faculty accounts.' }, { status: 403 })
+    if (!canUseGitHub || !isUserEligibleForGitHubRollout(principal)) {
+      return NextResponse.json({ error: 'GitHub connection is not available for this account.' }, { status: 403 })
     }
 
     const cfg = getGitHubOAuthConfig()
