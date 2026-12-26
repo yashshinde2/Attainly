@@ -36,13 +36,18 @@ describe('Sprint 7.0.5 — End-to-End Wiring, Tech Removal, Advisory Lock & Acad
     )
   })
 
-  it('D/E: applyImportedProjectUpdates persists accepted edits and student UI wires Apply Selected Changes', () => {
+  it('D/E: applyImportedProjectUpdates persists accepted edits and shared ProjectSyncDiffPanel is wired for both roles', () => {
     const enrichSrc = readFileSync(resolve('app/actions/github-enrichment.ts'), 'utf8')
-    const uiSrc = readFileSync(resolve('components/student/projects-internships-section.tsx'), 'utf8')
+    const diffSrc = readFileSync(resolve('components/github/project-sync-diff.tsx'), 'utf8')
+    const studentUi = readFileSync(resolve('components/student/projects-internships-section.tsx'), 'utf8')
+    const facultyUi = readFileSync(resolve('components/faculty/projects-section.tsx'), 'utf8')
     assert.match(enrichSrc, /export async function applyImportedProjectUpdates/)
-    assert.match(uiSrc, /applyImportedProjectUpdates/)
-    assert.match(uiSrc, /Apply Selected Changes/)
-    assert.match(uiSrc, /Keep My Information/)
+    assert.match(diffSrc, /applyImportedProjectUpdates/)
+    assert.match(diffSrc, /expectedSyncVersion/)
+    assert.match(diffSrc, /Apply Selected Changes/)
+    assert.match(diffSrc, /Keep My Information/)
+    assert.match(studentUi, /ProjectSyncDiffPanel/)
+    assert.match(facultyUi, /ProjectSyncDiffPanel/)
   })
 
   it('I: Faculty Academic CV loads FacultyProject through filterProjectsForResume', () => {
