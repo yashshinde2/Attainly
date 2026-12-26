@@ -292,6 +292,17 @@ export async function detectDuplicateEvidenceWarnings(input: {
   return warnings
 }
 
+export function resolveAuthoritativeAchievementCertificate(input: {
+  activeStructuredCertPathname?: string | null
+  legacyDocumentUrls?: string[] | null
+}): string | null {
+  if (input.activeStructuredCertPathname?.trim()) {
+    return input.activeStructuredCertPathname.trim()
+  }
+  const firstLegacy = (input.legacyDocumentUrls ?? []).find((u) => Boolean(u?.trim()))
+  return firstLegacy?.trim() ?? null
+}
+
 export async function attachOrReplaceAchievementCertificate(input: {
   principal: AuthenticatedPrincipal
   achievementId: string
@@ -376,6 +387,26 @@ export async function attachOrReplaceAchievementCertificate(input: {
       select: { id: true },
     })
 
+    // A06: Keep Achievement.documentUrls consistent with the active structured certificate
+    // while preserving any unrelated legacy attachments.
+    const prevCertDoc = existingActiveCert
+      ? await tx.document.findUnique({
+          where: {
+            institutionId_id: {
+              institutionId: input.principal.institutionId,
+              id: existingActiveCert.documentId,
+            },
+          },
+          select: { pathname: true },
+        })
+      : null
+    const nextDocumentUrls = [
+      doc.pathname,
+      ...ach.documentUrls.filter(
+        (u) => u !== doc.pathname && (!prevCertDoc || u !== prevCertDoc.pathname),
+      ),
+    ]
+
     // Material change to a VERIFIED or REJECTED achievement moves it back to PENDING for re-verification.
     const nextVerificationStatus =
       ach.verificationStatus === 'VERIFIED' || input.isResubmission || ach.verificationStatus === 'REJECTED'
@@ -389,6 +420,7 @@ export async function attachOrReplaceAchievementCertificate(input: {
         version: input.expectedVersion,
       },
       data: {
+        documentUrls: nextDocumentUrls,
         verificationStatus: nextVerificationStatus,
         ...(nextVerificationStatus === 'PENDING' && ach.verificationStatus !== 'PENDING'
           ? { verifiedAt: null, verifiedByUserId: null, rejectionReason: null }
@@ -514,6 +546,13 @@ export async function addAchievementEventPhoto(input: {
       select: { id: true, displayOrder: true, isCover: true },
     })
 
+    // Increment parent achievement version so stale reviewer decisions are rejected
+    await tx.achievement.update({
+      where: { institutionId_id: { institutionId: input.principal.institutionId, id: ach.id } },
+      data: { version: { increment: 1 } },
+      select: { id: true },
+    })
+
     await tx.achievementEvidenceAuditLog.create({
       data: {
         institutionId: input.principal.institutionId,
@@ -563,6 +602,13 @@ export async function removeAchievementEventPhoto(input: {
     await tx.achievementEvidence.update({
       where: { institutionId_id: { institutionId: input.principal.institutionId, id: ev.id } },
       data: { archivedAt: new Date(), isCover: false },
+      select: { id: true },
+    })
+
+    // Increment parent achievement version so stale reviewer decisions are rejected
+    await tx.achievement.update({
+      where: { institutionId_id: { institutionId: input.principal.institutionId, id: input.achievementId } },
+      data: { version: { increment: 1 } },
       select: { id: true },
     })
 
@@ -696,6 +742,97 @@ export async function saveAchievementDraftService(
       lastSavedAt: now,
     },
   })
+}
+
+export async function getOwnAchievementDraftByIdService(
+  principal: AuthenticatedPrincipal,
+  draftId: string,
+) {
+  if (!(await hasAchievementEvidenceSchema())) {
+    throw new ClientError('Achievement drafts are not yet enabled.', 503)
+  }
+  requirePermission(principal, 'achievement:read_own')
+  const draft = await prisma.achievementDraft.findFirst({
+    where: {
+      institutionId: principal.institutionId,
+      id: draftId,
+      studentProfile: { userId: principal.userId },
+      workflowState: 'DRAFT',
+    },
+  })
+  if (!draft) {
+    throw new ClientError('Draft not found or no longer active.', 404)
+  }
+
+  const rawPhotos = Array.isArray(draft.eventPhotosJson) ? draft.eventPhotosJson : []
+  const parsedPhotos = z.array(draftEventPhotoSchema).safeParse(rawPhotos)
+  const photoSpecs = parsedPhotos.success ? parsedPhotos.data : []
+
+  const docIds = [
+    ...(draft.primaryCertificateDocumentId ? [draft.primaryCertificateDocumentId] : []),
+    ...photoSpecs.map((p) => p.documentId),
+  ]
+  const docs =
+    docIds.length > 0
+      ? await prisma.document.findMany({
+          where: {
+            institutionId: principal.institutionId,
+            ownerUserId: principal.userId,
+            id: { in: docIds },
+          },
+          select: {
+            id: true,
+            pathname: true,
+            originalFilename: true,
+            mimeType: true,
+            sizeBytes: true,
+            scanStatus: true,
+          },
+        })
+      : []
+  const docById = new Map(docs.map((d) => [d.id, d]))
+
+  const primaryCertificate = draft.primaryCertificateDocumentId
+    ? docById.get(draft.primaryCertificateDocumentId) ?? null
+    : null
+  const eventPhotos = photoSpecs
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((p, idx) => {
+      const d = docById.get(p.documentId)
+      if (!d) return null
+      return {
+        documentId: d.id,
+        pathname: d.pathname,
+        originalFilename: d.originalFilename,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        displayOrder: idx,
+        isCover: Boolean(p.isCover),
+        caption: p.caption ?? '',
+      }
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x))
+
+  return {
+    id: draft.id,
+    title: draft.title,
+    category: draft.category,
+    categoryCode: draft.categoryCode,
+    subcategory: draft.subcategory,
+    status: draft.status,
+    participationLevel: draft.participationLevel,
+    teamType: draft.teamType,
+    teamName: draft.teamName,
+    result: draft.result,
+    organizer: draft.organizer,
+    role: draft.role,
+    description: draft.description,
+    awardedAt: draft.awardedAt ? draft.awardedAt.toISOString().slice(0, 10) : '',
+    version: draft.version,
+    lastSavedAt: draft.lastSavedAt.toISOString(),
+    primaryCertificate,
+    eventPhotos,
+  }
 }
 
 export async function listOwnAchievementDraftsService(principal: AuthenticatedPrincipal) {

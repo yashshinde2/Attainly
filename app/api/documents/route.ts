@@ -19,7 +19,7 @@ import { prisma } from '@/lib/server/db'
 const storage = new VercelBlobDocumentStorage()
 const documentRepository = new PrismaDocumentRepository()
 
-const SAFE_INLINE_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png'])
+const SAFE_INLINE_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
 
 function extractLegacyOwnerUserId(pathname: string, institutionId: string): string | null {
   const prefix = `institutions/${institutionId}/users/`

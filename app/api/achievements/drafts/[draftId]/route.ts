@@ -7,6 +7,7 @@ import { ClientError } from '@/lib/server/api-error'
 import { isAchievementEvidenceEnabled } from '@/lib/server/achievement-evidence/config'
 import {
   discardAchievementDraftService,
+  getOwnAchievementDraftByIdService,
   submitAchievementDraftService,
 } from '@/lib/server/achievement-evidence/service'
 
@@ -15,6 +16,32 @@ export const dynamic = 'force-dynamic'
 const submitSchema = z.object({
   expectedVersion: z.number().int().positive().optional(),
 })
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ draftId: string }> },
+) {
+  try {
+    const { draftId } = await context.params
+    const principal = await getCurrentPrincipal()
+    const draft = await getOwnAchievementDraftByIdService(principal, draftId)
+    return NextResponse.json({ draft }, {
+      status: 200,
+      headers: { 'Cache-Control': 'private, no-store' },
+    })
+  } catch (err) {
+    if (err instanceof AuthenticationRequiredError) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 })
+    }
+    if (err instanceof AuthorizationError) {
+      return NextResponse.json({ error: 'Forbidden.' }, { status: 403 })
+    }
+    if (err instanceof ClientError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode })
+    }
+    return NextResponse.json({ error: 'Unable to load achievement draft.' }, { status: 500 })
+  }
+}
 
 export async function POST(
   request: NextRequest,

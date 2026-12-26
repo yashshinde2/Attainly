@@ -5,6 +5,7 @@ import { prisma } from '@/lib/server/db'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
 import { buildAchievementCategoryWhere, mapConfigToLegacyCategory } from '@/lib/classification'
 import { assertValidAchievementCategorySelection } from './classifications'
+import { isAchievementEvidenceEnabled } from '@/lib/server/achievement-evidence/config'
 import type { Achievement, AchievementCategoryConfig, Prisma } from '@/generated/prisma/client'
 
 const documentRepository = new PrismaDocumentRepository()
@@ -147,6 +148,10 @@ export async function addOwnAchievement<TAchievement>(input: {
   const parsed = achievementInput.parse(input.data)
   const data = await normalizeAndValidateAchievementTaxonomy(input.principal.institutionId, parsed)
   await validateDocumentUrls(input.principal, data.documentUrls)
+  // A04: When Sprint 7.2 is enabled, server actions cannot bypass the mandatory certificate rule.
+  if (isAchievementEvidenceEnabled() && !data.documentUrls.some((u) => Boolean(u?.trim()))) {
+    throw new Error('A valid primary certificate document is required before submitting an external achievement.')
+  }
 
   const profile = await prisma.studentProfile.findUnique({
     where: { institutionId_userId: { institutionId: input.principal.institutionId, userId: input.principal.userId } },

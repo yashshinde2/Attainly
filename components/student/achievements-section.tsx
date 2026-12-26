@@ -43,6 +43,7 @@ import {
 import {
   AchievementEvidenceWizard,
   type AchievementDraftSummary,
+  type HydratedAchievementDraft,
 } from './achievement-evidence-wizard'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
@@ -99,6 +100,9 @@ export function StudentAchievementsSection({
   const [selectedSubcategory, setSelectedSubcategory] = useState('')
   const [selectedTeamType, setSelectedTeamType] = useState('INDIVIDUAL')
   const [showAddForm, setShowAddForm] = useState(items.length === 0 && !activeCategoryCode && activeStatus === 'ALL' && !activeQuery)
+  const [resumedDraft, setResumedDraft] = useState<HydratedAchievementDraft | null>(null)
+  const [loadingDraftId, setLoadingDraftId] = useState<string | null>(null)
+  const [draftActionError, setDraftActionError] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState(activeQuery)
   const [draftTitle, setDraftTitle] = useState('')
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
@@ -161,12 +165,88 @@ export function StudentAchievementsSection({
         }}
       />
 
+      {/* Saved Drafts Workspace (Sprint 7.2.1 A03) */}
+      {achievementEvidenceEnabled && initialDrafts.length > 0 && !showAddForm && (
+        <section aria-label="Saved achievement drafts" className="mb-5 rounded-xl border border-border bg-muted/15 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Saved Drafts ({initialDrafts.length})
+            </h2>
+          </div>
+          {draftActionError && (
+            <p role="alert" className="text-xs text-destructive">{draftActionError}</p>
+          )}
+          <ul className="divide-y divide-border rounded-lg border border-border bg-background">
+            {initialDrafts.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-foreground">{d.title || 'Untitled Draft'}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {d.organizer ? `${d.organizer} · ` : ''}
+                    Saved {new Date(d.lastSavedAt).toLocaleString()}
+                    {d.primaryCertificateDocumentId ? ' · Certificate attached' : ' · Certificate pending'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={loadingDraftId === d.id}
+                    onClick={async () => {
+                      setLoadingDraftId(d.id)
+                      setDraftActionError(null)
+                      try {
+                        const res = await fetch(`/api/achievements/drafts/${encodeURIComponent(d.id)}`)
+                        const json = (await res.json()) as { draft?: HydratedAchievementDraft; error?: string }
+                        if (!res.ok || !json.draft) throw new Error(json.error || 'Unable to load draft.')
+                        setResumedDraft(json.draft)
+                        setShowAddForm(true)
+                      } catch (err) {
+                        setDraftActionError(err instanceof Error ? err.message : 'Unable to load draft.')
+                      } finally {
+                        setLoadingDraftId(null)
+                      }
+                    }}
+                    className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  >
+                    {loadingDraftId === d.id ? 'Loading…' : 'Continue Draft'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm(`Discard draft "${d.title || 'Untitled Draft'}"?`)) return
+                      setDraftActionError(null)
+                      const res = await fetch(`/api/achievements/drafts/${encodeURIComponent(d.id)}`, {
+                        method: 'DELETE',
+                      })
+                      if (!res.ok) {
+                        const json = (await res.json().catch(() => ({}))) as { error?: string }
+                        setDraftActionError(json.error || 'Unable to discard draft.')
+                        return
+                      }
+                      router.refresh()
+                    }}
+                    className="rounded-lg border border-destructive/30 px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Add Achievement Form */}
       {showAddForm && achievementEvidenceEnabled && (
         <AchievementEvidenceWizard
+          key={resumedDraft?.id ?? 'new'}
           categories={categories}
           initialDrafts={initialDrafts}
-          onClose={() => setShowAddForm(false)}
+          initialHydratedDraft={resumedDraft}
+          onClose={() => {
+            setResumedDraft(null)
+            setShowAddForm(false)
+          }}
         />
       )}
       {showAddForm && !achievementEvidenceEnabled && (

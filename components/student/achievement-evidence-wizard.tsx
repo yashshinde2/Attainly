@@ -8,8 +8,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
+  Maximize2,
   RotateCw,
   Save,
   Star,
@@ -22,7 +24,7 @@ import { buildAchievementCategoryOptions, PARTICIPATION_LEVEL_OPTIONS } from '@/
 import { SmartSelect } from '@/components/ui/smart-select'
 import type { AchievementCategoryConfig } from '@/generated/prisma/client'
 
-interface OwnedDocItem {
+export interface OwnedDocItem {
   id: string
   originalFilename: string
   mimeType: string
@@ -30,10 +32,11 @@ interface OwnedDocItem {
   pathname: string
 }
 
-interface DraftPhotoItem {
+export interface DraftPhotoItem {
   documentId: string
   originalFilename: string
   pathname: string
+  mimeType?: string
   displayOrder: number
   isCover: boolean
   caption: string
@@ -50,43 +53,166 @@ export interface AchievementDraftSummary {
   lastSavedAt: string
 }
 
+export interface HydratedAchievementDraft {
+  id: string
+  title: string
+  category: string
+  categoryCode: string | null
+  subcategory: string | null
+  status: string
+  participationLevel: string | null
+  teamType: string | null
+  teamName: string | null
+  result: string | null
+  organizer: string | null
+  role: string | null
+  description: string | null
+  awardedAt: string
+  version: number
+  lastSavedAt: string
+  primaryCertificate: OwnedDocItem | null
+  eventPhotos: Array<{
+    documentId: string
+    pathname: string
+    originalFilename: string
+    mimeType: string
+    sizeBytes: number
+    displayOrder: number
+    isCover: boolean
+    caption: string
+  }>
+}
+
+function inlineDocUrl(pathname: string): string {
+  return `/api/documents?pathname=${encodeURIComponent(pathname)}&disposition=inline`
+}
+
+function isImageMime(mime: string | undefined, filename: string): boolean {
+  if (mime?.toLowerCase().startsWith('image/')) return true
+  return /\.(png|jpe?g|webp)$/i.test(filename)
+}
+
+function isPdfMime(mime: string | undefined, filename: string): boolean {
+  if (mime?.toLowerCase() === 'application/pdf') return true
+  return /\.pdf$/i.test(filename)
+}
+
+/**
+ * Shared client adapter matching the exact POST /api/documents contract:
+ * - 201 Created: { fileUrl, documentId, originalFilename, mimeType, sizeBytes, scanStatus }
+ * - 200 Duplicate: { duplicateDetected: true, existingDocument: { id, fileUrl, originalFilename, mimeType, sizeBytes } }
+ */
+async function uploadDocumentFile(file: File): Promise<{ doc: OwnedDocItem; reusedDuplicate: boolean }> {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await fetch('/api/documents', { method: 'POST', body: fd })
+  const json = (await res.json()) as {
+    error?: string
+    duplicateDetected?: boolean
+    existingDocument?: {
+      id: string
+      fileUrl: string
+      originalFilename: string
+      mimeType: string
+      sizeBytes: number
+    }
+    fileUrl?: string
+    documentId?: string
+    originalFilename?: string
+    mimeType?: string
+    sizeBytes?: number
+  }
+  if (!res.ok) {
+    throw new Error(json.error || 'Upload failed.')
+  }
+  if (json.duplicateDetected && json.existingDocument) {
+    const ex = json.existingDocument
+    return {
+      reusedDuplicate: true,
+      doc: {
+        id: ex.id,
+        pathname: ex.fileUrl,
+        originalFilename: ex.originalFilename,
+        mimeType: ex.mimeType,
+        sizeBytes: ex.sizeBytes,
+      },
+    }
+  }
+  if (json.documentId && json.fileUrl) {
+    return {
+      reusedDuplicate: false,
+      doc: {
+        id: json.documentId,
+        pathname: json.fileUrl,
+        originalFilename: json.originalFilename || file.name,
+        mimeType: json.mimeType || file.type,
+        sizeBytes: json.sizeBytes ?? file.size,
+      },
+    }
+  }
+  throw new Error('Server did not return document metadata.')
+}
+
 export function AchievementEvidenceWizard({
   categories,
   initialDrafts = [],
+  initialHydratedDraft = null,
   onClose,
 }: {
   categories: AchievementCategoryConfig[]
   initialDrafts?: AchievementDraftSummary[]
+  initialHydratedDraft?: HydratedAchievementDraft | null
   onClose: () => void
 }) {
   const router = useRouter()
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1)
-  const [draftId, setDraftId] = useState<string | null>(null)
-  const [draftVersion, setDraftVersion] = useState<number | undefined>(undefined)
-  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null)
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(
+    initialHydratedDraft?.primaryCertificate ? 2 : 1,
+  )
+  const [draftId, setDraftId] = useState<string | null>(initialHydratedDraft?.id ?? null)
+  const [draftVersion, setDraftVersion] = useState<number | undefined>(initialHydratedDraft?.version)
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(initialHydratedDraft?.lastSavedAt ?? null)
 
   // Step 1: Certificate
-  const [certDoc, setCertDoc] = useState<OwnedDocItem | null>(null)
+  const [certDoc, setCertDoc] = useState<OwnedDocItem | null>(
+    initialHydratedDraft?.primaryCertificate ?? null,
+  )
   const [existingDocs, setExistingDocs] = useState<OwnedDocItem[]>([])
   const [showDocPicker, setShowDocPicker] = useState(false)
   const [uploadingCert, setUploadingCert] = useState(false)
+  const [fullscreenUrl, setFullscreenUrl] = useState<{ url: string; title: string; isPdf: boolean } | null>(null)
 
   // Step 2: Details
   const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
-  const [title, setTitle] = useState('')
-  const [categoryCode, setCategoryCode] = useState(categories[0]?.code ?? 'TECHNICAL')
-  const [subcategory, setSubcategory] = useState('')
-  const [organizer, setOrganizer] = useState('')
-  const [awardedAt, setAwardedAt] = useState('')
-  const [status, setStatus] = useState<'PARTICIPATION' | 'WINNER'>('PARTICIPATION')
-  const [participationLevel, setParticipationLevel] = useState('')
-  const [teamType, setTeamType] = useState('INDIVIDUAL')
-  const [teamName, setTeamName] = useState('')
-  const [result, setResult] = useState('')
-  const [description, setDescription] = useState('')
+  const [title, setTitle] = useState(initialHydratedDraft?.title ?? '')
+  const [categoryCode, setCategoryCode] = useState(
+    initialHydratedDraft?.categoryCode ?? categories[0]?.code ?? 'TECHNICAL',
+  )
+  const [subcategory, setSubcategory] = useState(initialHydratedDraft?.subcategory ?? '')
+  const [organizer, setOrganizer] = useState(initialHydratedDraft?.organizer ?? '')
+  const [awardedAt, setAwardedAt] = useState(initialHydratedDraft?.awardedAt ?? '')
+  const [status, setStatus] = useState<'PARTICIPATION' | 'WINNER'>(
+    initialHydratedDraft?.status === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
+  )
+  const [participationLevel, setParticipationLevel] = useState(
+    initialHydratedDraft?.participationLevel ?? '',
+  )
+  const [teamType, setTeamType] = useState(initialHydratedDraft?.teamType ?? 'INDIVIDUAL')
+  const [teamName, setTeamName] = useState(initialHydratedDraft?.teamName ?? '')
+  const [result, setResult] = useState(initialHydratedDraft?.result ?? '')
+  const [description, setDescription] = useState(initialHydratedDraft?.description ?? '')
 
   // Step 3: Event Photographs (0–5)
-  const [photos, setPhotos] = useState<DraftPhotoItem[]>([])
+  const [photos, setPhotos] = useState<DraftPhotoItem[]>(
+    (initialHydratedDraft?.eventPhotos ?? []).map((p, idx) => ({
+      documentId: p.documentId,
+      originalFilename: p.originalFilename,
+      pathname: p.pathname,
+      mimeType: p.mimeType,
+      displayOrder: idx,
+      isCover: p.isCover,
+      caption: p.caption,
+    })),
+  )
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [previewRotation, setPreviewRotation] = useState(0)
 
@@ -94,33 +220,24 @@ export function AchievementEvidenceWizard({
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-
-  async function uploadSingleFile(file: File): Promise<OwnedDocItem> {
-    const fd = new FormData()
-    fd.append('file', file)
-    const res = await fetch('/api/documents', { method: 'POST', body: fd })
-    const json = (await res.json()) as { error?: string; document?: OwnedDocItem; id?: string; pathname?: string; originalFilename?: string; mimeType?: string; sizeBytes?: number }
-    if (!res.ok) throw new Error(json.error || 'Upload failed.')
-    const doc = json.document ?? (json.id && json.pathname ? {
-      id: json.id,
-      pathname: json.pathname,
-      originalFilename: json.originalFilename || file.name,
-      mimeType: json.mimeType || file.type,
-      sizeBytes: json.sizeBytes || file.size,
-    } : null)
-    if (!doc) throw new Error('Server did not return document metadata.')
-    return doc
-  }
+  const [notice, setNotice] = useState<string | null>(
+    initialHydratedDraft ? `Resumed draft: ${initialHydratedDraft.title || 'Untitled draft'}` : null,
+  )
 
   async function handleCertFile(file: File | undefined) {
     if (!file) return
     setUploadingCert(true)
     setError(null)
+    setNotice(null)
     try {
-      const doc = await uploadSingleFile(file)
+      const { doc, reusedDuplicate } = await uploadDocumentFile(file)
       setCertDoc(doc)
-      setNotice(`Certificate uploaded: ${doc.originalFilename}`)
+      setPreviewRotation(0)
+      setNotice(
+        reusedDuplicate
+          ? `Reused existing uploaded document: ${doc.originalFilename}`
+          : `Certificate uploaded: ${doc.originalFilename}`,
+      )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to upload certificate.')
     } finally {
@@ -132,10 +249,30 @@ export function AchievementEvidenceWizard({
     setShowDocPicker(true)
     setError(null)
     try {
-      const res = await fetch('/api/documents/mine?pageSize=20')
-      const json = (await res.json()) as { items?: OwnedDocItem[]; error?: string }
+      const res = await fetch('/api/documents/mine?limit=20')
+      const json = (await res.json()) as {
+        items?: Array<{
+          id: string
+          originalFilename: string
+          mimeType: string
+          sizeBytes: number
+          pathname?: string
+          fileUrl?: string
+        }>
+        error?: string
+      }
       if (!res.ok) throw new Error(json.error || 'Unable to load documents.')
-      setExistingDocs(json.items ?? [])
+      setExistingDocs(
+        (json.items ?? [])
+          .map((d) => ({
+            id: d.id,
+            originalFilename: d.originalFilename,
+            mimeType: d.mimeType,
+            sizeBytes: d.sizeBytes,
+            pathname: d.pathname ?? d.fileUrl ?? '',
+          }))
+          .filter((d) => Boolean(d.pathname)),
+      )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load existing documents.')
     }
@@ -150,19 +287,27 @@ export function AchievementEvidenceWizard({
     }
     const toUpload = Array.from(fileList)
     if (toUpload.length > remaining) {
-      setError(`You can add ${remaining} more photograph${remaining === 1 ? '' : 's'} (maximum 5 total). Only the first ${remaining} will be uploaded.`)
+      setError(
+        `You can add ${remaining} more photograph${remaining === 1 ? '' : 's'} (maximum 5 total). Only the first ${remaining} will be uploaded.`,
+      )
     } else {
       setError(null)
     }
     setUploadingPhoto(true)
     try {
       const next: DraftPhotoItem[] = []
+      const seenIds = new Set(photos.map((p) => p.documentId))
       for (const f of toUpload.slice(0, remaining)) {
-        const doc = await uploadSingleFile(f)
+        const { doc } = await uploadDocumentFile(f)
+        if (seenIds.has(doc.id)) {
+          continue
+        }
+        seenIds.add(doc.id)
         next.push({
           documentId: doc.id,
           originalFilename: doc.originalFilename,
           pathname: doc.pathname,
+          mimeType: doc.mimeType,
           displayOrder: photos.length + next.length,
           isCover: photos.length === 0 && next.length === 0,
           caption: '',
@@ -230,6 +375,7 @@ export function AchievementEvidenceWizard({
       setDraftVersion(json.draft.version)
       setLastSavedAt(json.draft.lastSavedAt)
       setNotice('Draft saved.')
+      router.refresh()
       return { id: json.draft.id, version: json.draft.version }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to save draft.')
@@ -269,14 +415,21 @@ export function AchievementEvidenceWizard({
   }
 
   const stepLabels = ['1. Certificate', '2. Details', '3. Photos', '4. Review'] as const
+  const certUrl = certDoc ? inlineDocUrl(certDoc.pathname) : null
+  const certIsImg = certDoc ? isImageMime(certDoc.mimeType, certDoc.originalFilename) : false
+  const certIsPdf = certDoc ? isPdfMime(certDoc.mimeType, certDoc.originalFilename) : false
 
   return (
     <div className="mb-6 rounded-2xl border border-border bg-muted/15 p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-foreground">Submit Achievement</h3>
+          <h3 className="text-sm font-semibold text-foreground">
+            {draftId ? 'Continue Achievement Draft' : 'Submit Achievement'}
+          </h3>
           <p className="text-[11px] text-muted-foreground">
-            {lastSavedAt ? `Draft saved at ${new Date(lastSavedAt).toLocaleTimeString()}` : 'Saved on server — never stored in browser local storage.'}
+            {lastSavedAt
+              ? `Last saved at ${new Date(lastSavedAt).toLocaleTimeString()}`
+              : 'Saved on server — never stored in browser local storage.'}
           </p>
         </div>
         <button type="button" onClick={onClose} aria-label="Close achievement wizard" className="rounded-lg p-1.5 hover:bg-muted">
@@ -307,7 +460,7 @@ export function AchievementEvidenceWizard({
 
       {initialDrafts.length > 0 && !draftId && (
         <div className="rounded-xl border border-border bg-background px-3 py-2 text-xs text-muted-foreground">
-          You have {initialDrafts.length} saved draft{initialDrafts.length === 1 ? '' : 's'} available on your profile.
+          You have {initialDrafts.length} saved draft{initialDrafts.length === 1 ? '' : 's'} listed below.
         </div>
       )}
 
@@ -337,7 +490,11 @@ export function AchievementEvidenceWizard({
                 accept="application/pdf,image/jpeg,image/png,image/webp"
                 className="sr-only"
                 disabled={uploadingCert}
-                onChange={(e) => void handleCertFile(e.target.files?.[0])}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  void handleCertFile(f)
+                }}
               />
             </label>
             <button
@@ -356,30 +513,65 @@ export function AchievementEvidenceWizard({
             </button>
           </div>
 
-          {certDoc && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background p-3 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
-                <div className="min-w-0">
-                  <p className="font-medium truncate">{certDoc.originalFilename}</p>
-                  <p className="text-[11px] text-muted-foreground">{Math.round(certDoc.sizeBytes / 1024)} KB · {certDoc.mimeType}</p>
+          {certDoc && certUrl && (
+            <div className="rounded-xl border border-border bg-background p-3 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
+                  <div className="min-w-0">
+                    <p className="font-medium truncate">{certDoc.originalFilename}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {Math.round(certDoc.sizeBytes / 1024)} KB · {certDoc.mimeType}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {certIsImg && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRotation((r) => (r + 90) % 360)}
+                      className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted inline-flex items-center gap-1"
+                    >
+                      <RotateCw size={11} /> Rotate Preview
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenUrl({ url: certUrl, title: certDoc.originalFilename, isPdf: certIsPdf })}
+                    className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted inline-flex items-center gap-1"
+                  >
+                    <Maximize2 size={11} /> Expand
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCertDoc(null)}
+                    className="rounded-lg border border-destructive/30 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
+                  >
+                    Remove
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewRotation((r) => (r + 90) % 360)}
-                  className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted inline-flex items-center gap-1"
-                >
-                  <RotateCw size={11} /> Rotate Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCertDoc(null)}
-                  className="rounded-lg border border-destructive/30 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
-                >
-                  Remove
-                </button>
+
+              {/* Real visual preview */}
+              <div className="overflow-hidden rounded-lg border border-border bg-muted/20 p-2 flex items-center justify-center min-h-[160px]">
+                {certIsImg ? (
+                  <img
+                    src={certUrl}
+                    alt={`Preview of ${certDoc.originalFilename}`}
+                    style={{ transform: `rotate(${previewRotation}deg)` }}
+                    className="max-h-64 w-auto object-contain rounded transition-transform duration-150"
+                  />
+                ) : certIsPdf ? (
+                  <iframe
+                    src={certUrl}
+                    title={`PDF preview of ${certDoc.originalFilename}`}
+                    className="h-72 w-full rounded bg-background"
+                  />
+                ) : (
+                  <a href={certUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                    Open document <ExternalLink size={12} />
+                  </a>
+                )}
               </div>
             </div>
           )}
@@ -400,6 +592,7 @@ export function AchievementEvidenceWizard({
                       type="button"
                       onClick={() => {
                         setCertDoc(d)
+                        setPreviewRotation(0)
                         setShowDocPicker(false)
                       }}
                       className="flex w-full items-center justify-between px-2 py-2 text-left text-xs hover:bg-muted/50"
@@ -419,11 +612,11 @@ export function AchievementEvidenceWizard({
       {step === 2 && (
         <div className="grid gap-3 sm:grid-cols-2 text-xs">
           <div className="sm:col-span-2">
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Achievement Title *</label>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Smart India Hackathon Finalist" />
+            <label htmlFor="wiz-title" className="block text-[11px] font-medium text-muted-foreground mb-1">Achievement Title *</label>
+            <input id="wiz-title" value={title} onChange={(e) => setTitle(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Smart India Hackathon Finalist" />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Category *</label>
+            <label htmlFor="wiz-cat-code" className="block text-[11px] font-medium text-muted-foreground mb-1">Category *</label>
             <SmartSelect
               id="wiz-cat-code"
               name="categoryCode"
@@ -435,27 +628,27 @@ export function AchievementEvidenceWizard({
             />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Subcategory</label>
-            <input value={subcategory} onChange={(e) => setSubcategory(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Hackathon, Coding, Sports…" />
+            <label htmlFor="wiz-subcat" className="block text-[11px] font-medium text-muted-foreground mb-1">Subcategory</label>
+            <input id="wiz-subcat" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Hackathon, Coding, Sports…" />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Organizer *</label>
-            <input value={organizer} onChange={(e) => setOrganizer(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Ministry of Education / IEEE" />
+            <label htmlFor="wiz-org" className="block text-[11px] font-medium text-muted-foreground mb-1">Organizer *</label>
+            <input id="wiz-org" value={organizer} onChange={(e) => setOrganizer(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Ministry of Education / IEEE" />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Achievement Date *</label>
-            <input type="date" value={awardedAt} onChange={(e) => setAwardedAt(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
+            <label htmlFor="wiz-date" className="block text-[11px] font-medium text-muted-foreground mb-1">Achievement Date *</label>
+            <input id="wiz-date" type="date" value={awardedAt} onChange={(e) => setAwardedAt(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Status *</label>
-            <select value={status} onChange={(e) => setStatus(e.target.value === 'WINNER' ? 'WINNER' : 'PARTICIPATION')} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <label htmlFor="wiz-status" className="block text-[11px] font-medium text-muted-foreground mb-1">Status *</label>
+            <select id="wiz-status" value={status} onChange={(e) => setStatus(e.target.value === 'WINNER' ? 'WINNER' : 'PARTICIPATION')} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
               <option value="PARTICIPATION">Participation</option>
               <option value="WINNER">Winner</option>
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Participation Level</label>
-            <select value={participationLevel} onChange={(e) => setParticipationLevel(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <label htmlFor="wiz-level" className="block text-[11px] font-medium text-muted-foreground mb-1">Participation Level</label>
+            <select id="wiz-level" value={participationLevel} onChange={(e) => setParticipationLevel(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
               <option value="">Select level</option>
               {PARTICIPATION_LEVEL_OPTIONS.map((o) => (
                 <option key={o.code} value={o.code}>{o.label}</option>
@@ -463,27 +656,27 @@ export function AchievementEvidenceWizard({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Participation Type</label>
-            <select value={teamType} onChange={(e) => setTeamType(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <label htmlFor="wiz-team-type" className="block text-[11px] font-medium text-muted-foreground mb-1">Participation Type</label>
+            <select id="wiz-team-type" value={teamType} onChange={(e) => setTeamType(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
               <option value="INDIVIDUAL">Individual</option>
               <option value="TEAM">Team</option>
             </select>
           </div>
           {teamType === 'TEAM' && (
             <div>
-              <label className="block text-[11px] font-medium text-muted-foreground mb-1">Team Name</label>
-              <input value={teamName} onChange={(e) => setTeamName(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
+              <label htmlFor="wiz-team-name" className="block text-[11px] font-medium text-muted-foreground mb-1">Team Name</label>
+              <input id="wiz-team-name" value={teamName} onChange={(e) => setTeamName(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
             </div>
           )}
           {status === 'WINNER' && (
             <div>
-              <label className="block text-[11px] font-medium text-muted-foreground mb-1">Position / Result</label>
-              <input value={result} onChange={(e) => setResult(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="First Place / Gold Medal" />
+              <label htmlFor="wiz-result" className="block text-[11px] font-medium text-muted-foreground mb-1">Position / Result</label>
+              <input id="wiz-result" value={result} onChange={(e) => setResult(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="First Place / Gold Medal" />
             </div>
           )}
           <div className="sm:col-span-2">
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">Description</label>
-            <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
+            <label htmlFor="wiz-desc" className="block text-[11px] font-medium text-muted-foreground mb-1">Description</label>
+            <textarea id="wiz-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
           </div>
         </div>
       )}
@@ -503,32 +696,55 @@ export function AchievementEvidenceWizard({
               multiple
               disabled={uploadingPhoto || photos.length >= 5}
               className="sr-only"
-              onChange={(e) => void handlePhotoFiles(e.target.files)}
+              onChange={(e) => {
+                const fl = e.target.files
+                void handlePhotoFiles(fl)
+                e.target.value = ''
+              }}
             />
           </label>
           <div className="space-y-2">
-            {photos.map((p, idx) => (
-              <div key={p.documentId} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-background p-2.5">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate font-medium">{p.originalFilename}</span>
-                    {p.isCover && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">Cover</span>}
+            {photos.map((p, idx) => {
+              const pUrl = inlineDocUrl(p.pathname)
+              return (
+                <div key={p.documentId} className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-background p-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenUrl({ url: pUrl, title: p.originalFilename, isPdf: false })}
+                    className="size-14 shrink-0 overflow-hidden rounded-lg border border-border bg-muted/30"
+                    aria-label={`Preview ${p.originalFilename}`}
+                  >
+                    <img src={pUrl} alt={p.originalFilename} className="size-full object-cover" loading="lazy" />
+                  </button>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate font-medium">{p.originalFilename}</span>
+                      {p.isCover && (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                          Cover
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      value={p.caption}
+                      onChange={(e) =>
+                        setPhotos((prev) =>
+                          prev.map((x) => (x.documentId === p.documentId ? { ...x, caption: e.target.value } : x)),
+                        )
+                      }
+                      placeholder="Optional caption"
+                      className="w-full rounded-lg border border-input bg-background px-2 py-1 text-[11px]"
+                    />
                   </div>
-                  <input
-                    value={p.caption}
-                    onChange={(e) => setPhotos((prev) => prev.map((x) => (x.documentId === p.documentId ? { ...x, caption: e.target.value } : x)))}
-                    placeholder="Optional caption"
-                    className="w-full rounded-lg border border-input bg-background px-2 py-1 text-[11px]"
-                  />
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => movePhoto(idx, -1)} disabled={idx === 0} aria-label="Move photograph up" className="rounded border border-border p-1 disabled:opacity-40"><ChevronUp size={12} /></button>
+                    <button type="button" onClick={() => movePhoto(idx, 1)} disabled={idx === photos.length - 1} aria-label="Move photograph down" className="rounded border border-border p-1 disabled:opacity-40"><ChevronDown size={12} /></button>
+                    <button type="button" onClick={() => setCoverPhoto(p.documentId)} aria-label="Set as cover photograph" className={`rounded border border-border p-1 hover:bg-muted ${p.isCover ? 'text-amber-600' : 'text-muted-foreground'}`}><Star size={12} /></button>
+                    <button type="button" onClick={() => setPhotos((prev) => prev.filter((x) => x.documentId !== p.documentId))} aria-label="Remove photograph" className="rounded border border-destructive/30 p-1 text-destructive hover:bg-destructive/10"><Trash2 size={12} /></button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button type="button" onClick={() => movePhoto(idx, -1)} disabled={idx === 0} aria-label="Move photograph up" className="rounded border border-border p-1 disabled:opacity-40"><ChevronUp size={12} /></button>
-                  <button type="button" onClick={() => movePhoto(idx, 1)} disabled={idx === photos.length - 1} aria-label="Move photograph down" className="rounded border border-border p-1 disabled:opacity-40"><ChevronDown size={12} /></button>
-                  <button type="button" onClick={() => setCoverPhoto(p.documentId)} aria-label="Set as cover photograph" className="rounded border border-border p-1 text-amber-600 hover:bg-muted"><Star size={12} /></button>
-                  <button type="button" onClick={() => setPhotos((prev) => prev.filter((x) => x.documentId !== p.documentId))} aria-label="Remove photograph" className="rounded border border-destructive/30 p-1 text-destructive hover:bg-destructive/10"><Trash2 size={12} /></button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}
@@ -544,12 +760,29 @@ export function AchievementEvidenceWizard({
             <div><span className="text-muted-foreground">Status:</span> <strong>{status}</strong></div>
             <div><span className="text-muted-foreground">Photos:</span> <strong>{photos.length} of 5</strong></div>
           </div>
-          <div className="border-t border-border pt-2">
-            <span className="text-muted-foreground">Primary Certificate:</span>{' '}
-            <strong className={certDoc ? 'text-emerald-700 dark:text-emerald-300' : 'text-destructive'}>
-              {certDoc ? certDoc.originalFilename : 'Required before submitting'}
-            </strong>
+          <div className="border-t border-border pt-2 flex flex-wrap items-center gap-3">
+            <div>
+              <span className="text-muted-foreground">Primary Certificate:</span>{' '}
+              <strong className={certDoc ? 'text-emerald-700 dark:text-emerald-300' : 'text-destructive'}>
+                {certDoc ? certDoc.originalFilename : 'Required before submitting'}
+              </strong>
+            </div>
+            {certDoc && certUrl && certIsImg && (
+              <img src={certUrl} alt="Certificate thumbnail" className="h-12 w-auto rounded border border-border object-contain" />
+            )}
           </div>
+          {photos.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-t border-border pt-2">
+              {photos.map((p) => (
+                <img
+                  key={p.documentId}
+                  src={inlineDocUrl(p.pathname)}
+                  alt={p.caption || p.originalFilename}
+                  className={`size-12 rounded border object-cover ${p.isCover ? 'border-amber-500 ring-1 ring-amber-500' : 'border-border'}`}
+                />
+              ))}
+            </div>
+          )}
           <p className="text-[11px] text-muted-foreground">
             Submitting sends this achievement to your institution&apos;s Verification Center. Event photographs remain private by default.
           </p>
@@ -576,6 +809,27 @@ export function AchievementEvidenceWizard({
           </button>
         )}
       </div>
+
+      {/* Fullscreen preview modal */}
+      {fullscreenUrl && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label={fullscreenUrl.title}>
+          <div className="relative flex max-h-[92vh] w-full max-w-4xl flex-col rounded-2xl bg-popover p-3 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-border">
+              <span className="truncate text-xs font-semibold">{fullscreenUrl.title}</span>
+              <button type="button" onClick={() => setFullscreenUrl(null)} aria-label="Close fullscreen preview" className="rounded-lg p-1 hover:bg-muted">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-3 flex items-center justify-center">
+              {fullscreenUrl.isPdf ? (
+                <iframe src={fullscreenUrl.url} title={fullscreenUrl.title} className="h-[75vh] w-full rounded bg-background" />
+              ) : (
+                <img src={fullscreenUrl.url} alt={fullscreenUrl.title} className="max-h-[75vh] w-auto object-contain rounded" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
