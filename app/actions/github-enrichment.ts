@@ -182,3 +182,81 @@ export async function refreshImportedGitHubProject(
     }
   }
 }
+
+/**
+ * Part D & E: Actually persists user-accepted updates from refreshImportedGitHubProject
+ * into StudentProject or FacultyProject (never overwrites unselected fields).
+ */
+export async function applyImportedProjectUpdates(input: {
+  sourceId: string
+  description?: string | null
+  techStack?: string[]
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const principal = await getCurrentPrincipal()
+    const src = await prisma.gitHubProjectSource.findUnique({
+      where: { institutionId_id: { institutionId: principal.institutionId, id: input.sourceId } },
+      select: {
+        id: true,
+        ownerUserId: true,
+        studentProjectId: true,
+        facultyProjectId: true,
+      },
+    })
+    if (!src || src.ownerUserId !== principal.userId) {
+      return { ok: false, error: 'Linked GitHub project not found.' }
+    }
+
+    const data: { description?: string | null; techStack?: string[] } = {}
+    if (input.description !== undefined) {
+      data.description = input.description?.trim().slice(0, 1200) || null
+    }
+    if (input.techStack !== undefined) {
+      const seen = new Set<string>()
+      const cleaned: string[] = []
+      for (const t of input.techStack) {
+        const val = t.trim().slice(0, 40)
+        if (!val) continue
+        const key = val.toLowerCase()
+        if (!seen.has(key)) {
+          seen.add(key)
+          cleaned.push(val)
+        }
+        if (cleaned.length >= 12) break
+      }
+      data.techStack = cleaned
+    }
+
+    if (src.studentProjectId) {
+      await prisma.studentProject.updateMany({
+        where: { institutionId: principal.institutionId, id: src.studentProjectId },
+        data,
+      })
+    } else if (src.facultyProjectId) {
+      await prisma.facultyProject.updateMany({
+        where: { institutionId: principal.institutionId, id: src.facultyProjectId },
+        data,
+      })
+    } else {
+      return { ok: false, error: 'No active project linked to this repository.' }
+    }
+
+    await prisma.gitHubProjectSource.updateMany({
+      where: { institutionId: principal.institutionId, id: src.id, ownerUserId: principal.userId },
+      data: { lastSyncedAt: new Date() },
+    })
+
+    revalidatePath('/student/projects')
+    revalidatePath('/student/profile')
+    revalidatePath('/student/resume')
+    revalidatePath('/faculty/projects')
+    revalidatePath('/faculty/profile')
+    revalidatePath('/faculty/cv')
+    return { ok: true }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to apply project updates.',
+    }
+  }
+}

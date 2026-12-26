@@ -205,15 +205,18 @@ export async function updateGitHubProjectVisibility(
       }
 
       if (normalized.isFeatured && !existing.isFeatured) {
-        const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT "id"
-          FROM "GitHubProjectSource"
-          WHERE "institution_id" = ${principal.institutionId}
-            AND "ownerUserId" = ${principal.userId}
-            AND "isFeatured" = true
-          FOR UPDATE
-        `
-        if (lockedRows.length >= MAX_FEATURED_PROJECTS) {
+        // Deterministic owner-level advisory lock shared with importSelectedGitHubRepositories.
+        const lockKey = `attainly:featured:${principal.institutionId}:${principal.userId}`
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+        const activeCount = await tx.gitHubProjectSource.count({
+          where: {
+            institutionId: principal.institutionId,
+            ownerUserId: principal.userId,
+            isFeatured: true,
+            OR: [{ studentProjectId: { not: null } }, { facultyProjectId: { not: null } }],
+          },
+        })
+        if (activeCount >= MAX_FEATURED_PROJECTS) {
           return {
             ok: false as const,
             message: `You can feature up to ${MAX_FEATURED_PROJECTS} projects at a time.`,

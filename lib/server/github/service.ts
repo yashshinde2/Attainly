@@ -5,12 +5,11 @@ import { ClientError } from '@/lib/server/api-error'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { logOperationalEvent } from '@/lib/server/logger'
 import {
-  canUserDisconnectGitHub,
-  getGitHubOAuthConfig,
-  isGitHubContributionsEnabled,
-  isGitHubEnabled,
-  isUserEligibleForGitHubRollout,
-} from './config'
+  MAX_FEATURED_PROJECTS,
+  normalizeVisibilitySelection,
+  parseGitHubProjectVisibility,
+} from '@/lib/github-visibility'
+import { getGitHubOAuthConfig, isGitHubContributionsEnabled, isGitHubEnabled, isUserEligibleForGitHubRollout } from './config'
 import { decryptGitHubSecret, encryptGitHubSecret } from './crypto'
 import {
   fetchAllGitHubOwnedPublicRepos,
@@ -43,8 +42,8 @@ const repoListCache = new Map<
   { ts: number; repos: GitHubRepoRecord[]; hasMore: boolean }
 >()
 const REPO_LIST_CACHE_TTL_MS = 60_000
+import { canUserDisconnectGitHub } from './config'
 const CONTRIBUTION_CACHE_TTL_MS = 12 * 60 * 60 * 1000
-const MAX_FEATURED_PROJECTS = 6
 
 export function tokenAad(institutionId: string, userId: string, kind: 'access' | 'refresh' | 'pkce'): string {
   return `${institutionId}:${userId}:github:${kind}`
@@ -394,6 +393,8 @@ export async function importSelectedGitHubRepositories(
       description?: string | null
       techStack?: string[]
       homepage?: string | null
+      visibilityState?: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
+      includeInResume?: boolean
       isFeatured?: boolean
     }>
   },
@@ -438,15 +439,6 @@ export async function importSelectedGitHubRepositories(
     throw new ClientError('Profile not found for current user.', 404)
   }
 
-  const currentFeatured = await prisma.gitHubProjectSource.count({
-    where: {
-      institutionId: principal.institutionId,
-      ownerUserId: principal.userId,
-      isFeatured: true,
-    },
-  })
-  let featuredSlotsLeft = Math.max(0, MAX_FEATURED_PROJECTS - currentFeatured)
-
   const imported: string[] = []
   const skipped: Array<{ repoId: string; reason: string }> = []
 
@@ -475,17 +467,56 @@ export async function importSelectedGitHubRepositories(
 
     const title = (req.title?.trim() || readableProjectTitleFromRepoName(repo.name)).slice(0, 140)
     const description = (req.description ?? repo.description ?? null)?.slice(0, 1200) ?? null
-    const techStack = [
-      ...new Set([
-        ...(req.techStack ?? []),
-        ...(repo.language ? [repo.language] : []),
-        ...repo.topics.slice(0, 5),
-      ]),
-    ].slice(0, 12)
-    const isFeatured = Boolean(req.isFeatured) && featuredSlotsLeft > 0
-    if (isFeatured) featuredSlotsLeft--
+
+    // Part C: Strictly respect user-reviewed technology selections (even if empty!).
+    // Never silently re-add removed languages or force unrelated GitHub topics back in.
+    const rawTechs =
+      req.techStack !== undefined
+        ? req.techStack
+        : repo.language
+          ? [repo.language]
+          : []
+    const seenTech = new Set<string>()
+    const techStack: string[] = []
+    for (const t of rawTechs) {
+      const cleaned = t.trim().slice(0, 40)
+      if (!cleaned) continue
+      const key = cleaned.toLowerCase()
+      if (!seenTech.has(key)) {
+        seenTech.add(key)
+        techStack.push(cleaned)
+      }
+      if (techStack.length >= 12) break
+    }
+
+    // Part G: Normalize visibility, resume/CV inclusion, and featured flags consistently.
+    // PRIVATE_REVIEW can NEVER be featured or included in Resume / Academic CV.
+    const parsedVisibility = req.visibilityState
+      ? parseGitHubProjectVisibility(req.visibilityState)
+      : 'PRIVATE_REVIEW'
+    const normalizedVis = normalizeVisibilitySelection({
+      visibilityState: parsedVisibility,
+      includeInResume: Boolean(req.includeInResume),
+      isFeatured: Boolean(req.isFeatured),
+    })
 
     await prisma.$transaction(async (tx) => {
+      // Deterministic owner-level advisory lock prevents concurrent featured count races.
+      let isFeatured = false
+      if (normalizedVis.isFeatured) {
+        const lockKey = `attainly:featured:${principal.institutionId}:${principal.userId}`
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+        const activeFeatured = await tx.gitHubProjectSource.count({
+          where: {
+            institutionId: principal.institutionId,
+            ownerUserId: principal.userId,
+            isFeatured: true,
+            OR: [{ studentProjectId: { not: null } }, { facultyProjectId: { not: null } }],
+          },
+        })
+        isFeatured = activeFeatured < MAX_FEATURED_PROJECTS
+      }
+
       if (input.target === 'STUDENT') {
         const created = await tx.studentProject.create({
           data: {
@@ -510,8 +541,8 @@ export async function importSelectedGitHubRepositories(
               canonicalUrl: repo.htmlUrl,
               studentProjectId: created.id,
               facultyProjectId: null,
-              visibilityState: 'PRIVATE_REVIEW',
-              includeInResume: false,
+              visibilityState: normalizedVis.visibilityState,
+              includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
               ownershipVerifiedAt: new Date(),
@@ -528,8 +559,8 @@ export async function importSelectedGitHubRepositories(
               repoName: repo.name,
               canonicalUrl: repo.htmlUrl,
               studentProjectId: created.id,
-              visibilityState: 'PRIVATE_REVIEW',
-              includeInResume: false,
+              visibilityState: normalizedVis.visibilityState,
+              includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
               ownershipVerifiedAt: new Date(),
@@ -559,8 +590,8 @@ export async function importSelectedGitHubRepositories(
               canonicalUrl: repo.htmlUrl,
               studentProjectId: null,
               facultyProjectId: created.id,
-              visibilityState: 'PRIVATE_REVIEW',
-              includeInResume: false,
+              visibilityState: normalizedVis.visibilityState,
+              includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
               ownershipVerifiedAt: new Date(),
@@ -577,8 +608,8 @@ export async function importSelectedGitHubRepositories(
               repoName: repo.name,
               canonicalUrl: repo.htmlUrl,
               facultyProjectId: created.id,
-              visibilityState: 'PRIVATE_REVIEW',
-              includeInResume: false,
+              visibilityState: normalizedVis.visibilityState,
+              includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
               ownershipVerifiedAt: new Date(),

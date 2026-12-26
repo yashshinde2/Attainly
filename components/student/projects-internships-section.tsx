@@ -15,7 +15,11 @@ import {
   updateGitHubProjectVisibility,
   type FacultyProjectActionState,
 } from '@/app/actions/faculty-projects'
-import { refreshImportedGitHubProject } from '@/app/actions/github-enrichment'
+import {
+  applyImportedProjectUpdates,
+  refreshImportedGitHubProject,
+  type RefreshImportedProjectResult,
+} from '@/app/actions/github-enrichment'
 import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
 import type { StudentInternship, StudentProject } from '@/generated/prisma/client'
 import {
@@ -59,11 +63,19 @@ export function StudentProjectsInternshipsSection({
   const [visState, visAction, visPending] = useActionState(updateGitHubProjectVisibility, initialVisState)
   const [refreshMsg, setRefreshMsg] = useState<string | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
+  const [pendingDiff, setPendingDiff] = useState<{
+    sourceId: string
+    res: RefreshImportedProjectResult
+    applyDesc: boolean
+    applyTech: boolean
+  } | null>(null)
+  const [applyingDiff, setApplyingDiff] = useState(false)
   const [editingProjId, setEditingProjId] = useState<string | null>(null)
 
   async function handleRefreshProject(sourceId: string) {
     setRefreshingId(sourceId)
     setRefreshMsg(null)
+    setPendingDiff(null)
     try {
       const res = await refreshImportedGitHubProject(sourceId)
       if (!res.ok) {
@@ -71,15 +83,36 @@ export function StudentProjectsInternshipsSection({
       } else if (res.availabilityState === 'UNAVAILABLE') {
         setRefreshMsg(res.warnings?.[0] || 'Repository is no longer publicly available. Local project preserved.')
       } else {
-        const techNote = res.suggestedTechs?.length ? ` Suggested stack: ${res.suggestedTechs.slice(0, 6).join(', ')}.` : ''
-        const descNote =
-          res.descriptionDiff?.decision === 'CONFLICT_REVIEW'
-            ? ' Description differs from GitHub — your manual text was preserved.'
-            : ''
-        setRefreshMsg(`Checked ${res.repoName ?? 'repository'} (${res.availabilityState}).${techNote}${descNote}`)
+        setPendingDiff({
+          sourceId,
+          res,
+          applyDesc: res.descriptionDiff?.decision === 'GITHUB_UPDATED',
+          applyTech: Boolean(res.suggestedTechs?.length),
+        })
       }
     } finally {
       setRefreshingId(null)
+    }
+  }
+
+  async function handleApplyDiff() {
+    if (!pendingDiff) return
+    setApplyingDiff(true)
+    setRefreshMsg(null)
+    try {
+      const out = await applyImportedProjectUpdates({
+        sourceId: pendingDiff.sourceId,
+        ...(pendingDiff.applyDesc ? { description: pendingDiff.res.descriptionDiff?.latest ?? null } : {}),
+        ...(pendingDiff.applyTech ? { techStack: pendingDiff.res.suggestedTechs ?? [] } : {}),
+      })
+      if (!out.ok) {
+        setRefreshMsg(out.error || 'Unable to apply selected updates.')
+      } else {
+        setRefreshMsg('Selected GitHub updates applied to your project.')
+        setPendingDiff(null)
+      }
+    } finally {
+      setApplyingDiff(false)
     }
   }
 
@@ -281,6 +314,61 @@ export function StudentProjectsInternshipsSection({
                     </button>
                   )}
                 </form>
+              )}
+              {pendingDiff && pendingDiff.sourceId === githubSources[proj.id]?.id && (
+                <div className="rounded-lg border border-border bg-card p-3 space-y-2 text-[11px]">
+                  <div className="font-semibold text-foreground">
+                    Review GitHub suggestions for {pendingDiff.res.repoName}
+                  </div>
+                  {pendingDiff.res.descriptionDiff?.latest && (
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pendingDiff.applyDesc}
+                        onChange={(e) =>
+                          setPendingDiff((p) => (p ? { ...p, applyDesc: e.target.checked } : p))
+                        }
+                      />
+                      <span>
+                        <strong>Description:</strong> {pendingDiff.res.descriptionDiff.latest}
+                        <span className="ml-1 text-muted-foreground">
+                          ({pendingDiff.res.descriptionDiff.decision})
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                  {pendingDiff.res.suggestedTechs && pendingDiff.res.suggestedTechs.length > 0 && (
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pendingDiff.applyTech}
+                        onChange={(e) =>
+                          setPendingDiff((p) => (p ? { ...p, applyTech: e.target.checked } : p))
+                        }
+                      />
+                      <span>
+                        <strong>Tech stack:</strong> {pendingDiff.res.suggestedTechs.join(', ')}
+                      </span>
+                    </label>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={applyingDiff || (!pendingDiff.applyDesc && !pendingDiff.applyTech)}
+                      onClick={() => void handleApplyDiff()}
+                      className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground disabled:opacity-50"
+                    >
+                      {applyingDiff ? 'Applying…' : 'Apply Selected Changes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDiff(null)}
+                      className="rounded-lg border border-border px-2.5 py-1 text-[11px] hover:bg-muted"
+                    >
+                      Keep My Information
+                    </button>
+                  </div>
+                </div>
               )}
               </div>
             ),

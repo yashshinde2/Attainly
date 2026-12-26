@@ -28,6 +28,8 @@ const importBodySchema = z.object({
           .nullable()
           .optional()
           .transform((val) => (val ? sanitizeHomepageUrl(val) : null)),
+        visibilityState: z.enum(['PRIVATE_REVIEW', 'PROFILE_VISIBLE']).optional(),
+        includeInResume: z.boolean().optional(),
         isFeatured: z.boolean().optional(),
       }),
     )

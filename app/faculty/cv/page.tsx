@@ -15,6 +15,8 @@ import {
   listOwnFacultyPatents,
   readOwnFacultyProfile,
 } from '@/lib/server/services/faculty'
+import { prisma } from '@/lib/server/db'
+import { filterProjectsForResume } from '@/lib/server/github/service'
 import {
   listOwnCanonicalPublications,
   listOwnConsultancies,
@@ -62,6 +64,29 @@ export default async function FacultyCvPage() {
     listOwnContributions(principal),
   ])
 
+  // Part I: Load FacultyProject rows and enforce includeInResume / PRIVATE_REVIEW privacy.
+  const hasFacultyProjectTable = await prisma.$queryRaw<Array<{ present: boolean }>>`
+    SELECT to_regclass('public."FacultyProject"') IS NOT NULL AS "present"
+  `
+  const rawProjects =
+    hasFacultyProjectTable[0]?.present && profile
+      ? await prisma.facultyProject.findMany({
+          where: {
+            institutionId: principal.institutionId,
+            facultyProfileId: profile.id,
+          },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            title: true,
+            description: true,
+            techStack: true,
+            repositoryUrl: true,
+          },
+        })
+      : []
+  const cvProjects = await filterProjectsForResume(principal, 'FACULTY', rawProjects)
+
   return (
     <PortalDashboard
       portal="faculty"
@@ -80,6 +105,7 @@ export default async function FacultyCvPage() {
           patents={patents}
           consultancies={consultancies}
           contributions={contributions}
+          projects={cvProjects}
         />
       }
     />

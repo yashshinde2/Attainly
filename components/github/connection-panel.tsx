@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import type { GitHubConnectionSummary } from '@/lib/server/github/service'
+import { analyzeSelectedGitHubRepo } from '@/app/actions/github-enrichment'
 
 interface PickerRepo {
   repoId: string
@@ -37,7 +38,13 @@ interface ReviewDraft {
   description: string
   techStack: string
   homepage: string
+  visibilityState: 'PRIVATE_REVIEW' | 'PROFILE_VISIBLE'
+  includeInResume: boolean
   isFeatured: boolean
+  analysisStatus: 'idle' | 'analyzing' | 'done' | 'error'
+  analysisError?: string
+  descriptionSource?: string
+  techSource?: string
 }
 
 export function GitHubConnectionPanel({
@@ -76,6 +83,8 @@ export function GitHubConnectionPanel({
 
   // Persistent selection across pages and searches
   const [selectedDrafts, setSelectedDrafts] = useState<Record<string, ReviewDraft>>({})
+  const [analyzingProgress, setAnalyzingProgress] = useState<{ done: number; total: number } | null>(null)
+  const cancelAnalysisRef = useRef(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -148,9 +157,14 @@ export function GitHubConnectionPanel({
           name: r.name,
           title: r.suggestedTitle,
           description: r.description ?? '',
-          techStack: [...new Set([...(r.language ? [r.language] : []), ...r.topics.slice(0, 5)])].join(', '),
+          techStack: r.language ?? '',
           homepage: r.homepage ?? '',
+          visibilityState: 'PRIVATE_REVIEW',
+          includeInResume: false,
           isFeatured: false,
+          analysisStatus: 'idle',
+          descriptionSource: r.description ? 'From GitHub' : undefined,
+          techSource: r.language ? 'From GitHub' : undefined,
         }
       }
       return next
@@ -162,6 +176,62 @@ export function GitHubConnectionPanel({
       ...prev,
       [repoId]: { ...prev[repoId], ...patch },
     }))
+  }
+
+  async function analyzeOneRepo(repoId: string) {
+    updateDraft(repoId, { analysisStatus: 'analyzing', analysisError: undefined })
+    try {
+      const res = await analyzeSelectedGitHubRepo(repoId)
+      if (!res.ok || !res.extraction) {
+        updateDraft(repoId, {
+          analysisStatus: 'error',
+          analysisError: res.error || 'Unable to analyze repository.',
+        })
+        return
+      }
+      const ex = res.extraction
+      const extractedTechs = [...new Set(ex.technologies.map((t) => t.name))]
+      setSelectedDrafts((prev) => {
+        const cur = prev[repoId]
+        if (!cur) return prev
+        return {
+          ...prev,
+          [repoId]: {
+            ...cur,
+            title: cur.title || ex.title.value,
+            description: ex.description.value ?? cur.description,
+            techStack: extractedTechs.length > 0 ? extractedTechs.join(', ') : cur.techStack,
+            homepage: ex.liveDemoUrl.value ?? cur.homepage,
+            analysisStatus: 'done',
+            analysisError: undefined,
+            descriptionSource: ex.description.source === 'README' ? 'From README' : 'From GitHub',
+            techSource: extractedTechs.length > 0 ? 'From dependencies' : cur.techSource,
+          },
+        }
+      })
+    } catch {
+      updateDraft(repoId, {
+        analysisStatus: 'error',
+        analysisError: 'Analysis failed. You can retry or continue with basic metadata.',
+      })
+    }
+  }
+
+  async function startReviewWithAnalysis() {
+    setError(null)
+    setStep('review')
+    const toAnalyze = selectedList.filter((d) => d.analysisStatus === 'idle').map((d) => d.repoId)
+    if (toAnalyze.length === 0) return
+    cancelAnalysisRef.current = false
+    setAnalyzingProgress({ done: 0, total: toAnalyze.length })
+    let completed = 0
+    for (const id of toAnalyze) {
+      if (cancelAnalysisRef.current) break
+      await analyzeOneRepo(id)
+      completed++
+      setAnalyzingProgress({ done: completed, total: toAnalyze.length })
+    }
+    setAnalyzingProgress(null)
   }
 
   async function handleImport() {
@@ -179,7 +249,9 @@ export function GitHubConnectionPanel({
           .filter(Boolean)
           .slice(0, 12),
         homepage: d.homepage.trim() || null,
-        isFeatured: d.isFeatured,
+        visibilityState: d.visibilityState,
+        includeInResume: d.visibilityState === 'PROFILE_VISIBLE' ? d.includeInResume : false,
+        isFeatured: d.visibilityState === 'PROFILE_VISIBLE' ? d.isFeatured : false,
       }))
       const res = await fetch('/api/github/repositories', {
         method: 'POST',
@@ -601,13 +673,10 @@ export function GitHubConnectionPanel({
                     <button
                       type="button"
                       disabled={selectedList.length === 0}
-                      onClick={() => {
-                        setError(null)
-                        setStep('review')
-                      }}
+                      onClick={() => void startReviewWithAnalysis()}
                       className="rounded-xl bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
                     >
-                      Review Selected ({selectedList.length})
+                      Analyze &amp; Review ({selectedList.length})
                     </button>
                   </div>
                 </div>
@@ -615,25 +684,70 @@ export function GitHubConnectionPanel({
             ) : (
               <>
                 {error && <p role="alert" className="my-2 text-xs text-destructive">{error}</p>}
+                {analyzingProgress && (
+                  <div className="my-2 flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs">
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw size={12} className="animate-spin" />
+                      Analyzing {Math.min(analyzingProgress.done + 1, analyzingProgress.total)} of {analyzingProgress.total} repositories…
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelAnalysisRef.current = true
+                        setAnalyzingProgress(null)
+                      }}
+                      className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 <div className="my-3 flex-1 overflow-y-auto space-y-3">
                   {selectedList.map((d) => (
                     <div key={d.repoId} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-foreground">{d.name}</strong>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedDrafts((prev) => {
-                              const next = { ...prev }
-                              delete next[d.repoId]
-                              return next
-                            })
-                          }}
-                          className="text-[11px] text-muted-foreground hover:text-destructive"
-                        >
-                          Remove
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-foreground">{d.name}</strong>
+                          {d.analysisStatus === 'analyzing' && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Analyzing…</span>
+                          )}
+                          {d.descriptionSource && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{d.descriptionSource}</span>
+                          )}
+                          {d.techSource && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{d.techSource}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {d.analysisStatus === 'error' && (
+                            <button
+                              type="button"
+                              onClick={() => void analyzeOneRepo(d.repoId)}
+                              className="text-[11px] font-medium text-primary hover:underline"
+                            >
+                              Retry
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDrafts((prev) => {
+                                const next = { ...prev }
+                                delete next[d.repoId]
+                                return next
+                              })
+                            }}
+                            className="text-[11px] text-muted-foreground hover:text-destructive"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </div>
+                      {d.analysisError && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                          {d.analysisError} You can continue with basic metadata.
+                        </p>
+                      )}
                       <input
                         value={d.title}
                         onChange={(e) => updateDraft(d.repoId, { title: e.target.value })}
@@ -642,7 +756,12 @@ export function GitHubConnectionPanel({
                       />
                       <textarea
                         value={d.description}
-                        onChange={(e) => updateDraft(d.repoId, { description: e.target.value })}
+                        onChange={(e) =>
+                          updateDraft(d.repoId, {
+                            description: e.target.value,
+                            descriptionSource: 'Manually entered',
+                          })
+                        }
                         placeholder="Project description"
                         rows={2}
                         className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
@@ -650,7 +769,12 @@ export function GitHubConnectionPanel({
                       <div className="grid gap-2 sm:grid-cols-2">
                         <input
                           value={d.techStack}
-                          onChange={(e) => updateDraft(d.repoId, { techStack: e.target.value })}
+                          onChange={(e) =>
+                            updateDraft(d.repoId, {
+                              techStack: e.target.value,
+                              techSource: 'Manually entered',
+                            })
+                          }
                           placeholder="Tech stack (comma separated)"
                           className="min-h-[34px] rounded-lg border border-input bg-background px-2.5 text-xs"
                         />
@@ -661,14 +785,61 @@ export function GitHubConnectionPanel({
                           className="min-h-[34px] rounded-lg border border-input bg-background px-2.5 text-xs"
                         />
                       </div>
-                      <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={d.isFeatured}
-                          onChange={(e) => updateDraft(d.repoId, { isFeatured: e.target.checked })}
-                        />
-                        <span>Feature on profile (max 6)</span>
-                      </label>
+                      <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px]">
+                        <select
+                          value={d.visibilityState}
+                          onChange={(e) => {
+                            const nextVis =
+                              e.target.value === 'PROFILE_VISIBLE' ? 'PROFILE_VISIBLE' : 'PRIVATE_REVIEW'
+                            updateDraft(d.repoId, {
+                              visibilityState: nextVis,
+                              ...(nextVis === 'PRIVATE_REVIEW'
+                                ? { includeInResume: false, isFeatured: false }
+                                : {}),
+                            })
+                          }}
+                          className="rounded-lg border border-input bg-background px-2 py-1 text-[11px]"
+                        >
+                          <option value="PRIVATE_REVIEW">Private review</option>
+                          <option value="PROFILE_VISIBLE">Show on profile</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft(d.repoId, {
+                              visibilityState: 'PROFILE_VISIBLE',
+                              includeInResume: true,
+                            })
+                          }
+                          className="rounded-lg border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
+                        >
+                          Profile + {target === 'FACULTY' ? 'CV' : 'Resume'}
+                        </button>
+                        {d.visibilityState === 'PROFILE_VISIBLE' && (
+                          <>
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={d.includeInResume}
+                                onChange={(e) =>
+                                  updateDraft(d.repoId, { includeInResume: e.target.checked })
+                                }
+                              />
+                              <span>Include in {target === 'FACULTY' ? 'Academic CV' : 'Resume'}</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={d.isFeatured}
+                                onChange={(e) =>
+                                  updateDraft(d.repoId, { isFeatured: e.target.checked })
+                                }
+                              />
+                              <span>Feature (max 6)</span>
+                            </label>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

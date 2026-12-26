@@ -474,10 +474,26 @@ async function safeGitHubJsonFetch(
       redirect: 'error',
       signal: controller.signal,
     })
-    if (!res.ok) return null
-    const text = await res.text()
-    if (text.length > maxBytes) return null
-    return JSON.parse(text) as unknown
+    if (!res.ok || !res.body) return null
+
+    // Part K: Bounded streaming byte consumption with early abort.
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let received = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        received += value.byteLength
+        if (received > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          return null
+        }
+        chunks.push(value)
+      }
+    }
+    const merged = Buffer.concat(chunks.map((c) => Buffer.from(c)))
+    return JSON.parse(merged.toString('utf8')) as unknown
   } catch {
     return null
   } finally {
