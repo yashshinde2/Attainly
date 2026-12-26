@@ -175,7 +175,8 @@ describe('Sprint 7.1.2 — Fix 1 (unlinkedAt lifecycle), Fix 2 (baseline), Fix 3
       assert.equal(afterRelink?.visibilityState, 'PRIVATE_REVIEW')
       assert.equal(afterRelink?.includeInResume, false)
 
-      // Unlink again and link a DIFFERENT repo (Repo B) to the same local project!
+      // D02: Unlink again and verify linking a DIFFERENT repo (Repo B) is safely blocked
+      // when the project retains a PRIVATE_REVIEW unlinked repository record (no silent privacy loss!).
       await unlinkGitHubProjectSourceService(studentPrincipal, relinkPrivate.sourceId!)
       const linkB = await linkManualProjectToGitHubService(studentPrincipal, {
         target: 'STUDENT',
@@ -187,8 +188,11 @@ describe('Sprint 7.1.2 — Fix 1 (unlinkedAt lifecycle), Fix 2 (baseline), Fix 3
         visibilityState: 'PRIVATE_REVIEW',
         includeInResume: false,
       })
-      assert.equal(linkB.ok, true)
-      srcIds.push(linkB.sourceId!)
+      assert.equal(linkB.ok, false)
+      assert.match(linkB.error ?? '', /private unlinked repository/i)
+      // Original project MUST remain excluded from resumes/CVs
+      const stillPrivate = await filterProjectsForResume(studentPrincipal, 'STUDENT', [proj])
+      assert.equal(stillPrivate.length, 0)
     } finally {
       if (srcIds.length > 0) {
         await admin.query('DELETE FROM "GitHubProjectSource" WHERE "id" = ANY($1::text[])', [srcIds])

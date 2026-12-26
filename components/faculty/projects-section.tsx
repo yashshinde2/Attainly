@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useActionState, useState } from 'react'
 import { Edit3, ExternalLink, GitBranch, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
 import { formatGitHubProjectVisibility } from '@/lib/github-visibility'
@@ -36,6 +37,7 @@ export interface FacultyProjectRow {
     isFeatured: boolean
     includeInResume: boolean
     availabilityState: string
+    isUnlinked?: boolean
   } | null
 }
 
@@ -46,6 +48,7 @@ const fieldCls =
 const labelCls = 'block text-[11px] font-medium text-muted-foreground'
 
 export function FacultyProjectsSection({ projects }: { projects: FacultyProjectRow[] }) {
+  const router = useRouter()
   const [addState, addAction, addPending] = useActionState(addFacultyProject, initialState)
   const [editState, editAction, editPending] = useActionState(updateFacultyProject, initialState)
   const [delState, delAction] = useActionState(deleteFacultyProject, initialState)
@@ -166,6 +169,7 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                     {p.githubSource && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
                         <GitBranch size={10} /> {p.githubSource.repoName}
+                        {p.githubSource.isUnlinked ? ' (Unlinked)' : ''}
                       </span>
                     )}
                     {p.githubSource?.isFeatured && (
@@ -204,11 +208,12 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {!p.githubSource && (
+                  {(!p.githubSource || p.githubSource.isUnlinked) && (
                     <LinkGitHubProjectButton
                       target="FACULTY"
                       projectId={p.id}
                       projectTitle={p.title}
+                      label={p.githubSource?.isUnlinked ? 'Relink GitHub' : 'Link GitHub'}
                     />
                   )}
                   <button
@@ -230,7 +235,7 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                 </div>
               </div>
 
-              {p.githubSource && (
+              {p.githubSource && !p.githubSource.isUnlinked && (
                 <form action={visAction} className="flex flex-wrap items-center gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-[11px]">
                   <input type="hidden" name="sourceId" value={p.githubSource.id} />
                   <label className="inline-flex items-center gap-1.5">
@@ -276,7 +281,7 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                     className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
                   >
                     <RefreshCw size={11} className={refreshingId === p.githubSource.id ? 'animate-spin' : ''} />
-                    Check for Updates
+                    {p.githubSource.availabilityState === 'UNAVAILABLE' ? 'Retry Check' : 'Check for Updates'}
                   </button>
                   <button
                     type="button"
@@ -284,6 +289,7 @@ export function FacultyProjectsSection({ projects }: { projects: FacultyProjectR
                       if (!window.confirm('Unlink this repository? Your local project and privacy setting will be preserved.')) return
                       const out = await unlinkGitHubProjectSource(p.githubSource!.id)
                       setRefreshMsg(out.ok ? 'Repository unlinked. Local project and privacy preserved.' : out.error || 'Unable to unlink.')
+                      if (out.ok) router.refresh()
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 bg-background px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
                   >

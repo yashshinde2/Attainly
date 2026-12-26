@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useActionState, useState } from 'react'
 import { Edit3, ExternalLink, GitBranch, Plus, RefreshCw, Star } from 'lucide-react'
 import {
@@ -46,6 +47,7 @@ export interface StudentProjectGitHubMeta {
   includeInResume: boolean
   isFeatured: boolean
   availabilityState: string
+  isUnlinked?: boolean
 }
 
 export function StudentProjectsInternshipsSection({
@@ -59,6 +61,7 @@ export function StudentProjectsInternshipsSection({
   githubSources?: Record<string, StudentProjectGitHubMeta>
   githubRolloutEligible?: boolean
 }) {
+  const router = useRouter()
   const [projAddState, projAddAction, projAddPending] = useActionState(addStudentProject, initialState)
   const [projEditState, projEditAction, projEditPending] = useActionState(updateStudentProject, initialState)
   const [projDelState, projDelAction] = useActionState(deleteStudentProject, initialState)
@@ -190,7 +193,14 @@ export function StudentProjectsInternshipsSection({
                       <>
                         <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
                           <GitBranch size={10} /> {githubSources[proj.id].repoName}
+                          {githubSources[proj.id].isUnlinked ? ' (Unlinked)' : ''}
                         </span>
+                        {!githubSources[proj.id].isUnlinked &&
+                          githubSources[proj.id].availabilityState === 'UNAVAILABLE' && (
+                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                              Temporarily unavailable
+                            </span>
+                          )}
                         <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {formatGitHubProjectVisibility(githubSources[proj.id].visibilityState)}
                         </span>
@@ -230,11 +240,12 @@ export function StudentProjectsInternshipsSection({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {githubRolloutEligible && !githubSources[proj.id] && (
+                  {githubRolloutEligible && (!githubSources[proj.id] || githubSources[proj.id].isUnlinked) && (
                     <LinkGitHubProjectButton
                       target="STUDENT"
                       projectId={proj.id}
                       projectTitle={proj.title}
+                      label={githubSources[proj.id]?.isUnlinked ? 'Relink GitHub' : 'Link GitHub'}
                     />
                   )}
                   <button type="button" onClick={() => setEditingProjId(proj.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
@@ -243,7 +254,7 @@ export function StudentProjectsInternshipsSection({
                   <ConfirmDeleteForm id={proj.id} action={projDelAction} itemLabel={proj.title} />
                 </div>
               </div>
-              {githubSources[proj.id] && (
+              {githubSources[proj.id] && !githubSources[proj.id].isUnlinked && (
                 <form action={visAction} className="flex flex-wrap items-center gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-[11px]">
                   <input type="hidden" name="sourceId" value={githubSources[proj.id].id} />
                   <label className="inline-flex items-center gap-1.5">
@@ -290,7 +301,7 @@ export function StudentProjectsInternshipsSection({
                       className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
                     >
                       <RefreshCw size={11} className={refreshingId === githubSources[proj.id].id ? 'animate-spin' : ''} />
-                      Check for Updates
+                      {githubSources[proj.id].availabilityState === 'UNAVAILABLE' ? 'Retry Check' : 'Check for Updates'}
                     </button>
                   )}
                   <button
@@ -299,6 +310,7 @@ export function StudentProjectsInternshipsSection({
                       if (!window.confirm('Unlink this repository? Your local project and privacy setting will be preserved.')) return
                       const out = await unlinkGitHubProjectSource(githubSources[proj.id].id)
                       setRefreshMsg(out.ok ? 'Repository unlinked. Local project and privacy preserved.' : out.error || 'Unable to unlink.')
+                      if (out.ok) router.refresh()
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 bg-background px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
                   >

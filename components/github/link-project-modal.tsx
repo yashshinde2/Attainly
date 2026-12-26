@@ -21,10 +21,12 @@ export function LinkGitHubProjectButton({
   target,
   projectId,
   projectTitle,
+  label = 'Link GitHub',
 }: {
   target: 'STUDENT' | 'FACULTY'
   projectId: string
   projectTitle: string
+  label?: string
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -127,7 +129,7 @@ export function LinkGitHubProjectButton({
         }}
         className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-border px-2 text-[11px] font-medium text-foreground hover:bg-muted"
       >
-        <GitBranch size={11} /> Link GitHub
+        <GitBranch size={11} /> {label}
       </button>
 
       {open && (

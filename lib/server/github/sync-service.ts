@@ -460,6 +460,8 @@ export async function linkManualProjectToGitHubService(
           studentProjectId: true,
           facultyProjectId: true,
           ownerUserId: true,
+          visibilityState: true,
+          includeInResume: true,
           ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
         },
       })
@@ -478,9 +480,20 @@ export async function linkManualProjectToGitHubService(
         }
 
         const linkedDifferentProject =
-          input.target === 'STUDENT'
+          (existingByRepo.studentProjectId !== null || existingByRepo.facultyProjectId !== null) &&
+          (input.target === 'STUDENT'
             ? existingByRepo.studentProjectId !== input.projectId
-            : existingByRepo.facultyProjectId !== input.projectId
+            : existingByRepo.facultyProjectId !== input.projectId)
+
+        // D02: Never strip privacy association from a previously private/excluded project.
+        if (
+          linkedDifferentProject &&
+          (existingByRepo.visibilityState === 'PRIVATE_REVIEW' || !existingByRepo.includeInResume)
+        ) {
+          throw new SyncConflictError(
+            'This repository was previously linked to a private or excluded project. Remove or publish the original project explicitly before reusing this repository elsewhere.',
+          )
+        }
 
         // Fix 3: Apply reviewed visibility & inclusion to relinked source, and reset stale
         // baseline metadata when attaching to a different project!
@@ -520,7 +533,28 @@ export async function linkManualProjectToGitHubService(
       // Free unique (institution_id, studentProjectId/facultyProjectId) from any PREVIOUSLY UNLINKED
       // source row so a different eligible repository can be linked to this local project cleanly.
       // Privacy stays safe because linkVis defaults strictly to PRIVATE_REVIEW!
+      // D02: Refuse to detach a previously unlinked source from a PRIVATE_REVIEW / excluded project.
       if (hasUnlinkCol) {
+        const oldPrivate = await tx.gitHubProjectSource.findFirst({
+          where: {
+            institutionId: principal.institutionId,
+            unlinkedAt: { not: null },
+            NOT: {
+              githubOwnerId: input.githubOwnerId,
+              githubRepoId: input.githubRepoId,
+            },
+            OR: [{ visibilityState: 'PRIVATE_REVIEW' }, { includeInResume: false }],
+            ...(input.target === 'STUDENT'
+              ? { studentProjectId: input.projectId }
+              : { facultyProjectId: input.projectId }),
+          },
+          select: { id: true },
+        })
+        if (oldPrivate) {
+          throw new SyncConflictError(
+            'This project retains a private unlinked repository record. Explicitly publish or delete it before linking a different repository.',
+          )
+        }
         await tx.gitHubProjectSource.updateMany({
           where: {
             institutionId: principal.institutionId,

@@ -9,6 +9,7 @@ import {
   isUserEligibleForGitHubRollout,
 } from '@/lib/server/github/config'
 import { getGitHubConnectionSummary } from '@/lib/server/github/service'
+import { hasUnlinkedAtColumn } from '@/lib/server/github/sync-service'
 
 export default async function FacultyProjectsPage() {
   const principal = await getCurrentPrincipal()
@@ -26,6 +27,7 @@ export default async function FacultyProjectsPage() {
     select: { id: true },
   })
 
+  const hasUnlinkCol = githubEnabled ? await hasUnlinkedAtColumn() : false
   const [rawProjects, githubConnection] = await Promise.all([
     profile
       ? prisma.facultyProject.findMany({
@@ -44,6 +46,7 @@ export default async function FacultyProjectsPage() {
                     isFeatured: true,
                     includeInResume: true,
                     availabilityState: true,
+                    ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
                   },
                 },
               }
@@ -54,7 +57,25 @@ export default async function FacultyProjectsPage() {
   ])
 
   const projects: FacultyProjectRow[] = rawProjects.map((p) => {
-    const src = 'githubSource' in p && p.githubSource ? (p.githubSource as FacultyProjectRow['githubSource']) : null
+    const rawSrc =
+      'githubSource' in p && p.githubSource
+        ? (p.githubSource as Omit<NonNullable<FacultyProjectRow['githubSource']>, 'isUnlinked'> & {
+            unlinkedAt?: Date | null
+          })
+        : null
+    const src: FacultyProjectRow['githubSource'] = rawSrc
+      ? {
+          id: rawSrc.id,
+          repoName: rawSrc.repoName,
+          visibilityState: rawSrc.visibilityState,
+          isFeatured: rawSrc.isFeatured,
+          includeInResume: rawSrc.includeInResume,
+          availabilityState: rawSrc.availabilityState,
+          isUnlinked: hasUnlinkCol
+            ? Boolean(rawSrc.unlinkedAt)
+            : rawSrc.availabilityState === 'UNAVAILABLE',
+        }
+      : null
     return {
       id: p.id,
       title: p.title,

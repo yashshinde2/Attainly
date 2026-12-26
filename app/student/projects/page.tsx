@@ -10,6 +10,7 @@ import {
   isGitHubEnabled,
   isUserEligibleForGitHubRollout,
 } from '@/lib/server/github/config'
+import { hasUnlinkedAtColumn } from '@/lib/server/github/sync-service'
 import { getGitHubConnectionSummary } from '@/lib/server/github/service'
 import { GitHubConnectionPanel } from '@/components/github/connection-panel'
 
@@ -30,6 +31,7 @@ export default async function StudentProjectsPage() {
         SELECT to_regclass('public."GitHubProjectSource"') IS NOT NULL AS "present"
       `
       if (!exists[0]?.present) return {}
+      const hasUnlinkCol = await hasUnlinkedAtColumn()
       const rows = await prisma.gitHubProjectSource.findMany({
         where: {
           institutionId: principal.institutionId,
@@ -44,6 +46,7 @@ export default async function StudentProjectsPage() {
           includeInResume: true,
           isFeatured: true,
           availabilityState: true,
+          ...(hasUnlinkCol ? { unlinkedAt: true } : {}),
         },
       })
       const map: Record<
@@ -55,6 +58,7 @@ export default async function StudentProjectsPage() {
           includeInResume: boolean
           isFeatured: boolean
           availabilityState: string
+          isUnlinked: boolean
         }
       > = {}
       for (const r of rows) {
@@ -66,6 +70,9 @@ export default async function StudentProjectsPage() {
             includeInResume: r.includeInResume,
             isFeatured: r.isFeatured,
             availabilityState: r.availabilityState,
+            isUnlinked: hasUnlinkCol
+              ? Boolean((r as { unlinkedAt?: Date | null }).unlinkedAt)
+              : r.availabilityState === 'UNAVAILABLE',
           }
         }
       }
