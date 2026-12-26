@@ -45,20 +45,25 @@ export function computeProjectSyncVersion(input: {
 }
 
 /**
- * Schema readiness guard so application code remains 100% compatible with the
- * live 16-migration Supabase database until Sprint 7.0.8 migration is deployed.
+ * F01: Verifies ALL 6 Sprint 7.0.8 columns exist before any query reads or writes them.
+ * Keeps application 100% compatible with the live 16-migration Supabase database.
  */
 export async function hasSprint708SyncColumns(): Promise<boolean> {
-  const rows = await prisma.$queryRaw<Array<{ present: boolean }>>`
-    SELECT EXISTS (
-      SELECT 1
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-        AND table_name = 'GitHubProjectSource'
-        AND column_name = 'previousSyncedDescription'
-    ) AS "present"
+  const rows = await prisma.$queryRaw<Array<{ cnt: number }>>`
+    SELECT count(*)::int AS "cnt"
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'GitHubProjectSource'
+      AND column_name IN (
+        'liveDemoUrl',
+        'previousSyncedDescription',
+        'previousSyncedTechStack',
+        'removedTechSuggestions',
+        'lastCheckedAt',
+        'contentFingerprint'
+      )
   `
-  return Boolean(rows[0]?.present)
+  return Number(rows[0]?.cnt ?? 0) === 6
 }
 
 export function deduplicateTechStack(items: string[]): string[] {
@@ -451,12 +456,23 @@ export async function linkManualProjectToGitHubService(
 }
 
 /**
- * Part E: Unlink a GitHub source from a Student/Faculty project without deleting the local project.
+ * F02: Durable privacy-preserving unlink.
+ * - Verifies owner permission, institution, and ownerUserId.
+ * - Keeps studentProjectId / facultyProjectId intact with visibilityState='PRIVATE_REVIEW',
+ *   includeInResume=false, isFeatured=false, availabilityState='UNAVAILABLE' so a previously
+ *   private or excluded project can NEVER leak onto resumes/CVs after unlink or shutdown!
+ * - Local StudentProject / FacultyProject record and uploaded evidence are preserved intact.
  */
 export async function unlinkGitHubProjectSourceService(
   principal: AuthenticatedPrincipal,
   sourceId: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  const canEdit =
+    principal.permissions.includes('student_profile:edit_own') ||
+    principal.permissions.includes('faculty_profile:edit_own')
+  if (!canEdit) {
+    return { ok: false, error: 'You do not have permission to unlink this project.' }
+  }
   const updated = await prisma.gitHubProjectSource.updateMany({
     where: {
       institutionId: principal.institutionId,
@@ -464,8 +480,8 @@ export async function unlinkGitHubProjectSourceService(
       ownerUserId: principal.userId,
     },
     data: {
-      studentProjectId: null,
-      facultyProjectId: null,
+      availabilityState: 'UNAVAILABLE',
+      visibilityState: 'PRIVATE_REVIEW',
       isFeatured: false,
       includeInResume: false,
     },

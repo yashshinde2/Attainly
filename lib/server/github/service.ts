@@ -10,6 +10,7 @@ import {
   parseGitHubProjectVisibility,
 } from '@/lib/github-visibility'
 import { getGitHubOAuthConfig, isGitHubContributionsEnabled, isGitHubEnabled, isUserEligibleForGitHubRollout } from './config'
+import { hasSprint708SyncColumns } from './sync-service'
 import { decryptGitHubSecret, encryptGitHubSecret } from './crypto'
 import {
   fetchAllGitHubOwnedPublicRepos,
@@ -439,6 +440,7 @@ export async function importSelectedGitHubRepositories(
     throw new ClientError('Profile not found for current user.', 404)
   }
 
+  const hasNewCols = await hasSprint708SyncColumns()
   const imported: string[] = []
   const skipped: Array<{ repoId: string; reason: string }> = []
 
@@ -517,6 +519,18 @@ export async function importSelectedGitHubRepositories(
         isFeatured = activeFeatured < MAX_FEATURED_PROJECTS
       }
 
+      const now = new Date()
+      const syncInitFields = hasNewCols
+        ? {
+            liveDemoUrl: sanitizeHomepageUrl(req.homepage) ?? repo.homepage,
+            previousSyncedDescription: description,
+            previousSyncedTechStack: techStack,
+            removedTechSuggestions: [] as string[],
+            lastCheckedAt: now,
+            lastSyncedAt: now,
+          }
+        : { lastSyncedAt: now }
+
       if (input.target === 'STUDENT') {
         const created = await tx.studentProject.create({
           data: {
@@ -532,7 +546,7 @@ export async function importSelectedGitHubRepositories(
           select: { id: true },
         })
         if (existing) {
-          // B01: Restore/relink previously archived/deleted source record cleanly.
+          // B01/F01/F03: Restore/relink cleanly with explicit select (safe on 16- & 17-migration DBs).
           await tx.gitHubProjectSource.update({
             where: { institutionId_id: { institutionId: principal.institutionId, id: existing.id } },
             data: {
@@ -545,9 +559,10 @@ export async function importSelectedGitHubRepositories(
               includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
-              ownershipVerifiedAt: new Date(),
-              lastSyncedAt: new Date(),
+              ownershipVerifiedAt: now,
+              ...syncInitFields,
             },
+            select: { id: true },
           })
         } else {
           await tx.gitHubProjectSource.create({
@@ -563,8 +578,10 @@ export async function importSelectedGitHubRepositories(
               includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
-              ownershipVerifiedAt: new Date(),
+              ownershipVerifiedAt: now,
+              ...syncInitFields,
             },
+            select: { id: true },
           })
         }
       } else {
@@ -594,9 +611,10 @@ export async function importSelectedGitHubRepositories(
               includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
-              ownershipVerifiedAt: new Date(),
-              lastSyncedAt: new Date(),
+              ownershipVerifiedAt: now,
+              ...syncInitFields,
             },
+            select: { id: true },
           })
         } else {
           await tx.gitHubProjectSource.create({
@@ -612,8 +630,10 @@ export async function importSelectedGitHubRepositories(
               includeInResume: normalizedVis.includeInResume,
               isFeatured,
               availabilityState: repo.isArchived ? 'ARCHIVED' : 'AVAILABLE',
-              ownershipVerifiedAt: new Date(),
+              ownershipVerifiedAt: now,
+              ...syncInitFields,
             },
+            select: { id: true },
           })
         }
       }
