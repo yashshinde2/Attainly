@@ -232,7 +232,20 @@ export default async function PublicEventPage({
                   { label: 'Registrations', val: data.stats.registrations },
                   { label: 'Confirmed Attendance', val: data.stats.confirmedAttendance },
                   { label: 'Unique Participants', val: data.stats.uniqueParticipants },
-                  { label: data.stats.confirmedTeams > 0 ? 'Participating Teams' : data.stats.teams > 0 ? 'Registered Teams' : 'Winners', val: data.stats.confirmedTeams > 0 ? data.stats.confirmedTeams : data.stats.teams > 0 ? data.stats.teams : data.stats.winnersCount },
+                  {
+                    label:
+                      data.stats.confirmedTeams > 0
+                        ? `Participating Team${data.stats.confirmedTeams === 1 ? '' : 's'}`
+                        : data.stats.teams > 0
+                          ? `Registered Team${data.stats.teams === 1 ? '' : 's'}`
+                          : `Winner${data.stats.winnersCount === 1 ? '' : 's'}`,
+                    val:
+                      data.stats.confirmedTeams > 0
+                        ? data.stats.confirmedTeams
+                        : data.stats.teams > 0
+                          ? data.stats.teams
+                          : data.stats.winnersCount,
+                  },
                 ].map((kpi) => (
                   <div key={kpi.label} className="rounded-xl border border-slate-200 bg-white p-3 text-center dark:border-slate-800 dark:bg-slate-950/40">
                     <p className="text-2xl font-bold text-[#132249] dark:text-slate-50">{kpi.val}</p>
