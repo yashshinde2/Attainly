@@ -7,6 +7,8 @@ import { prisma } from '@/lib/server/db'
 import { resolveLocalBlobPath } from '@/lib/server/repositories/blob-document-storage'
 import { resolveBlobReadWriteToken } from '@/lib/server/env'
 import { getInstitutionSharingPolicy } from '@/lib/server/public-verification/policy-service'
+import { evaluatePublicSharingPolicy } from '@/lib/public-verification/policy'
+import { PUBLIC_EVENT_RECORD_TYPES } from '@/lib/public-verification/event-sharing'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,6 +48,25 @@ export async function GET(
     }
     if (policy.emergencySuspended || !policy.futureControls.approvedEventPhotos) {
       return NextResponse.json({ error: 'Public event media is currently disabled.' }, { status: 403, headers: NO_STORE })
+    }
+
+    // Require an active, non-expired, non-revoked public event publication whose category is enabled.
+    const now = new Date()
+    const activeLinks = await prisma.publicVerification.findMany({
+      where: {
+        institutionId: media.institutionId,
+        recordId: media.eventId,
+        recordType: { in: [...PUBLIC_EVENT_RECORD_TYPES] },
+        status: 'ACTIVE',
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      select: { recordType: true },
+    })
+    const hasAllowedActiveLink = activeLinks.some(
+      (link) => evaluatePublicSharingPolicy(policy, link.recordType).allowed,
+    )
+    if (!hasAllowedActiveLink) {
+      return NextResponse.json({ error: 'Media unavailable.' }, { status: 403, headers: NO_STORE })
     }
 
     // If backed by a Document record, stream bytes securely from storage without exposing storage URLs.
