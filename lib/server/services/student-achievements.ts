@@ -4,7 +4,7 @@ import { requirePermission, type AuthenticatedPrincipal } from '../authorization
 import { prisma } from '@/lib/server/db'
 import { PrismaDocumentRepository } from '../repositories/document-repository'
 import { buildAchievementCategoryWhere, mapConfigToLegacyCategory } from '@/lib/classification'
-import { assertValidAchievementCategorySelection } from './classifications'
+import { normalizeAchievementCategorySelection } from './classifications'
 import { isAchievementEvidenceEnabled } from '@/lib/server/achievement-evidence/config'
 import { hasAchievementEvidenceSchema } from '@/lib/server/achievement-evidence/schema'
 import { ClientError } from '@/lib/server/api-error'
@@ -129,20 +129,19 @@ async function normalizeAndValidateAchievementTaxonomy(
 ): Promise<StudentAchievementInput> {
   const rawCode = data.categoryCode?.trim()
   if (!rawCode) return data
-  // Part 1: Delegate to shared Sprint 2.2 classification validator using actual DB record for legacy comparison.
-  await assertValidAchievementCategorySelection(institutionId, rawCode, data.subcategory, {
+  // Reuse shared Sprint 7.2.6 normalization + validation helper against institution config
+  const norm = await normalizeAchievementCategorySelection(institutionId, rawCode, data.subcategory, {
     existingCategoryCode: existing?.categoryCode ?? null,
     existingSubcategory: existing?.subcategory ?? null,
   })
-  const upperCode = rawCode.toUpperCase()
-  const configured = await prisma.achievementCategoryConfig.findUnique({
-    where: { institutionId_code: { institutionId, code: upperCode } },
-    select: { code: true },
-  })
-  const resolvedCode = configured?.code ?? rawCode
+  if (!norm.valid) {
+    throw new ClientError(norm.reason ?? 'Invalid achievement category selection.', 400)
+  }
+  const resolvedCode = norm.categoryCode ?? rawCode
   return {
     ...data,
     categoryCode: resolvedCode,
+    subcategory: norm.subcategory,
     category: mapConfigToLegacyCategory(resolvedCode),
   }
 }

@@ -18,7 +18,7 @@ import type {
 } from './contracts'
 import { hasAchievementEvidenceSchema } from './schema'
 import { mapConfigToLegacyCategory } from '@/lib/classification'
-import { assertValidAchievementCategorySelection } from '@/lib/server/services/classifications'
+import { normalizeAchievementCategorySelection } from '@/lib/server/services/classifications'
 
 export const draftEventPhotoSchema = z.object({
   documentId: z.string().trim().min(1).max(120),
@@ -1060,13 +1060,18 @@ export async function submitAchievementDraftService(
 
   let resolvedCategory = preDraft.category as 'TECHNICAL' | 'NON_TECHNICAL' | 'SPORTS' | 'CULTURAL'
   let resolvedCategoryCode = preDraft.categoryCode
+  let resolvedSubcategory = preDraft.subcategory?.trim() || null
   if (preDraft.categoryCode?.trim()) {
-    await assertValidAchievementCategorySelection(
+    const norm = await normalizeAchievementCategorySelection(
       principal.institutionId,
       preDraft.categoryCode.trim(),
       preDraft.subcategory,
     )
-    resolvedCategoryCode = preDraft.categoryCode.trim().toUpperCase()
+    if (!norm.valid) {
+      throw new ClientError(norm.reason ?? 'Invalid achievement category selection.', 400)
+    }
+    resolvedCategoryCode = norm.categoryCode
+    resolvedSubcategory = norm.subcategory
     resolvedCategory = mapConfigToLegacyCategory(resolvedCategoryCode)
   }
 
@@ -1123,7 +1128,7 @@ export async function submitAchievementDraftService(
         title: lockedDraft.title.trim(),
         category: resolvedCategory,
         categoryCode: resolvedCategoryCode,
-        subcategory: lockedDraft.subcategory,
+        subcategory: resolvedSubcategory,
         status: lockedDraft.status === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
         participationLevel: lockedDraft.participationLevel,
         teamType: lockedDraft.teamType,

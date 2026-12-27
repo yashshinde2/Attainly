@@ -23,33 +23,61 @@ export const ACHIEVEMENT_DISCOVERY_GROUPS: readonly ClassificationGroup[] = [
   { code: 'OTHER', label: 'Other Categories', sortOrder: 100 },
 ]
 
-function inferAchievementGroup(code: string, name: string): { code: string; label: string } {
-  const token = `${code} ${name}`.toUpperCase()
-  if (/HACKATHON|TECH|CODING|ROBOT|INNOVAT|PROJECT/.test(token)) {
-    return { code: 'TECHNICAL_INNOVATION', label: 'Technical and Innovation' }
+const EXPLICIT_ACHIEVEMENT_GROUP_BY_CODE: Record<string, { code: string; label: string }> = {
+  TECHNICAL: { code: 'TECHNICAL_INNOVATION', label: 'Technical and Innovation' },
+  HACKATHON: { code: 'TECHNICAL_INNOVATION', label: 'Technical and Innovation' },
+  CODING: { code: 'TECHNICAL_INNOVATION', label: 'Technical and Innovation' },
+  ROBOTICS: { code: 'TECHNICAL_INNOVATION', label: 'Technical and Innovation' },
+  SPORTS: { code: 'SPORTS_ATHLETICS', label: 'Sports and Athletics' },
+  CULTURAL: { code: 'CULTURAL_CREATIVE', label: 'Cultural and Creative Activities' },
+  ACADEMIC: { code: 'ACADEMIC_EXCELLENCE', label: 'Academic Excellence' },
+  RESEARCH: { code: 'RESEARCH_INNOVATION', label: 'Research and Innovation' },
+  PATENT: { code: 'RESEARCH_INNOVATION', label: 'Research and Innovation' },
+  SOCIAL_SERVICE: { code: 'SOCIAL_COMMUNITY', label: 'Social and Community Service' },
+  NSS: { code: 'SOCIAL_COMMUNITY', label: 'Social and Community Service' },
+  NCC: { code: 'SOCIAL_COMMUNITY', label: 'Social and Community Service' },
+  ENTREPRENEURSHIP: { code: 'ENTREPRENEURSHIP', label: 'Entrepreneurship' },
+  STARTUP: { code: 'ENTREPRENEURSHIP', label: 'Entrepreneurship' },
+  LEADERSHIP: { code: 'LEADERSHIP', label: 'Leadership and Responsibilities' },
+  PROFESSIONAL: { code: 'PROFESSIONAL_DEV', label: 'Professional Development' },
+  NON_TECHNICAL: { code: 'OTHER', label: 'Other Categories' },
+}
+
+export function inferAchievementGroup(code: string, name: string): { code: string; label: string } {
+  const upperCode = code.trim().toUpperCase()
+  const explicit = EXPLICIT_ACHIEVEMENT_GROUP_BY_CODE[upperCode]
+  if (explicit) return explicit
+
+  const token = `${code} ${name}`.toUpperCase().replace(/[_-]+/g, ' ')
+  // Check NON_TECHNICAL / STARTUP / ENTREPRENEURSHIP BEFORE broad technical/cultural checks
+  if (/\bNON\s+TECHNICAL\b/.test(token)) {
+    return { code: 'OTHER', label: 'Other Categories' }
   }
-  if (/SPORT|ATHLET|CRICKET|FOOTBALL|CHESS|BADMINTON|VOLLEY/.test(token)) {
-    return { code: 'SPORTS_ATHLETICS', label: 'Sports and Athletics' }
-  }
-  if (/CULTUR|MUSIC|DANCE|DRAMA|ART|CREATIV|DEBATE/.test(token)) {
-    return { code: 'CULTURAL_CREATIVE', label: 'Cultural and Creative Activities' }
-  }
-  if (/ACADEM|SCHOLAR|RANK|MERIT|QUIZ|OLYMPIAD/.test(token)) {
-    return { code: 'ACADEMIC_EXCELLENCE', label: 'Academic Excellence' }
-  }
-  if (/RESEARCH|PAPER|PATENT|PUB/.test(token)) {
-    return { code: 'RESEARCH_INNOVATION', label: 'Research and Innovation' }
-  }
-  if (/SOCIAL|NSS|NCC|COMMUNITY|VOLUNTEER|OUTREACH/.test(token)) {
-    return { code: 'SOCIAL_COMMUNITY', label: 'Social and Community Service' }
-  }
-  if (/ENTREPREN|STARTUP|VENTURE|BUSINESS/.test(token)) {
+  if (/\b(ENTREPRENEUR|ENTREPRENEURSHIP|STARTUP|STARTUPS|VENTURE|INCUBATION|BUSINESS)\b/.test(token)) {
     return { code: 'ENTREPRENEURSHIP', label: 'Entrepreneurship' }
   }
-  if (/LEAD|CLUB|COUNCIL|COMMITTEE|RESPONSIB/.test(token)) {
+  if (/\b(HACKATHON|HACKATHONS|TECHNICAL|CODING|ROBOT|ROBOTICS|INNOVATION|IDEATHON|BUILDATHON)\b/.test(token)) {
+    return { code: 'TECHNICAL_INNOVATION', label: 'Technical and Innovation' }
+  }
+  if (/\b(SPORT|SPORTS|ATHLETIC|ATHLETICS|CRICKET|FOOTBALL|CHESS|BADMINTON|VOLLEYBALL)\b/.test(token)) {
+    return { code: 'SPORTS_ATHLETICS', label: 'Sports and Athletics' }
+  }
+  if (/\b(CULTURAL|MUSIC|DANCE|DRAMA|THEATRE|ART|ARTS|CREATIVE|DEBATE|LITERARY)\b/.test(token)) {
+    return { code: 'CULTURAL_CREATIVE', label: 'Cultural and Creative Activities' }
+  }
+  if (/\b(ACADEMIC|ACADEMICS|SCHOLARSHIP|RANK|MERIT|QUIZ|OLYMPIAD)\b/.test(token)) {
+    return { code: 'ACADEMIC_EXCELLENCE', label: 'Academic Excellence' }
+  }
+  if (/\b(RESEARCH|PAPER|PATENT|PUBLICATION|PUBLICATIONS)\b/.test(token)) {
+    return { code: 'RESEARCH_INNOVATION', label: 'Research and Innovation' }
+  }
+  if (/\b(SOCIAL|NSS|NCC|COMMUNITY|VOLUNTEER|OUTREACH)\b/.test(token)) {
+    return { code: 'SOCIAL_COMMUNITY', label: 'Social and Community Service' }
+  }
+  if (/\b(LEADERSHIP|COUNCIL|COMMITTEE|RESPONSIBILITY|RESPONSIBILITIES)\b/.test(token)) {
     return { code: 'LEADERSHIP', label: 'Leadership and Responsibilities' }
   }
-  if (/PROF|CERT|TRAINING|WORKSHOP/.test(token)) {
+  if (/\b(PROFESSIONAL|CERTIFICATION|TRAINING|WORKSHOP|MENTORSHIP)\b/.test(token)) {
     return { code: 'PROFESSIONAL_DEV', label: 'Professional Development' }
   }
   return { code: 'OTHER', label: 'Other Categories' }

@@ -20,7 +20,15 @@ import {
   X,
 } from 'lucide-react'
 import { mapConfigToLegacyCategory } from '@/lib/classification'
-import { buildAchievementCategoryOptions, PARTICIPATION_LEVEL_OPTIONS } from '@/lib/classifications/catalog'
+import {
+  ACHIEVEMENT_DISCOVERY_GROUPS,
+  buildAchievementCategoryOptions,
+  PARTICIPATION_LEVEL_OPTIONS,
+} from '@/lib/classifications/catalog'
+import {
+  buildHierarchicalCategoryPathOptions,
+  resolveChildSubcategoryOptions,
+} from '@/lib/classifications/selection'
 import { SmartSelect } from '@/components/ui/smart-select'
 import type { AchievementCategoryConfig } from '@/generated/prisma/client'
 
@@ -199,11 +207,17 @@ export function AchievementEvidenceWizard({
 
   // Step 2: Details
   const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
+  const pathOptions = buildHierarchicalCategoryPathOptions(categoryOptions)
   const [title, setTitle] = useState(initialHydratedDraft?.title ?? '')
   const [categoryCode, setCategoryCode] = useState(
     initialHydratedDraft?.categoryCode ?? categories[0]?.code ?? 'TECHNICAL',
   )
   const [subcategory, setSubcategory] = useState(initialHydratedDraft?.subcategory ?? '')
+  const activeCategoryOpt = categoryOptions.find((c) => c.code === categoryCode)
+  const subcategoryOptions = resolveChildSubcategoryOptions(
+    activeCategoryOpt,
+    initialHydratedDraft?.categoryCode === categoryCode ? initialHydratedDraft?.subcategory : undefined,
+  )
   const [organizer, setOrganizer] = useState(initialHydratedDraft?.organizer ?? '')
   const [awardedAt, setAwardedAt] = useState(initialHydratedDraft?.awardedAt ?? '')
   const [status, setStatus] = useState<'PARTICIPATION' | 'WINNER'>(
@@ -427,7 +441,12 @@ export function AchievementEvidenceWizard({
         body: JSON.stringify({ expectedVersion: saved.version }),
       })
       const json = (await res.json()) as { error?: string; achievementId?: string }
-      if (!res.ok) throw new Error(json.error || 'Unable to submit achievement.')
+      if (!res.ok) {
+        if (json.error && /subcategory|category/i.test(json.error)) {
+          setStep(2)
+        }
+        throw new Error(json.error || 'Unable to submit achievement.')
+      }
       setNotice('Achievement submitted for verification.')
       router.refresh()
       onClose()
@@ -682,14 +701,59 @@ export function AchievementEvidenceWizard({
               name="categoryCode"
               ariaLabel="Achievement category"
               value={categoryCode}
-              onChange={(val) => { if (val) setCategoryCode(val) }}
-              options={categoryOptions}
-              placeholder="Select category"
+              onChange={(nextCode, opt) => {
+                if (!nextCode) return
+                const pathMatch = opt as { targetCategoryCode?: string; targetSubcategory?: string } | undefined
+                if (pathMatch?.targetCategoryCode && pathMatch?.targetSubcategory) {
+                  setCategoryCode(pathMatch.targetCategoryCode)
+                  setSubcategory(pathMatch.targetSubcategory)
+                  setError(null)
+                  return
+                }
+                const nextCat = categoryOptions.find((c) => c.code === nextCode)
+                setCategoryCode(nextCode)
+                setError(null)
+                if (
+                  subcategory &&
+                  !(nextCat?.subcategories ?? []).some((s) => s.toLowerCase() === subcategory.toLowerCase())
+                ) {
+                  setSubcategory('')
+                }
+              }}
+              options={[...categoryOptions, ...pathOptions]}
+              groups={ACHIEVEMENT_DISCOVERY_GROUPS}
+              placeholder="Select category…"
+              searchPlaceholder="Search category or subcategory…"
             />
           </div>
           <div>
-            <label htmlFor="wiz-subcat" className="block text-[11px] font-medium text-muted-foreground mb-1">Subcategory</label>
-            <input id="wiz-subcat" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Hackathon, Coding, Sports…" />
+            <label htmlFor="wiz-subcat" className="block text-[11px] font-medium text-muted-foreground mb-1">
+              Subcategory (optional)
+            </label>
+            {subcategoryOptions.length > 0 ? (
+              <SmartSelect
+                id="wiz-subcat"
+                name="subcategory"
+                ariaLabel="Achievement subcategory"
+                value={subcategory}
+                onChange={(val) => {
+                  setSubcategory(val)
+                  setError(null)
+                }}
+                options={subcategoryOptions}
+                allowClear
+                placeholder="Select specific type…"
+                searchPlaceholder="Search subcategory…"
+              />
+            ) : (
+              <input
+                id="wiz-subcat"
+                value={subcategory}
+                onChange={(e) => setSubcategory(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs"
+                placeholder="Optional specific type"
+              />
+            )}
           </div>
           <div>
             <label htmlFor="wiz-org" className="block text-[11px] font-medium text-muted-foreground mb-1">Organizer *</label>
