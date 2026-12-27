@@ -94,7 +94,8 @@ DECLARE
     'AcademicYear', 'VerificationAssignment', 'LifecycleTransitionBatch',
     'AdminReminderRule', 'InstitutionConfig', 'CustomFieldDefinition', 'CustomFieldValue',
     'AccessGrant', 'AccessGrantCapability',
-    'GitHubConnection', 'GitHubProjectSource', 'AchievementEvidence'
+    'GitHubConnection', 'GitHubProjectSource', 'AchievementEvidence',
+    'PublicVerification', 'EventPublicMedia'
   ];
   full_dml_tables text[] := ARRAY[
     'Course', 'StudentProfile', 'StudentEducation', 'Achievement', 'StudentCertification',
@@ -120,8 +121,8 @@ BEGIN
   all_app_tables := read_only_tables || append_only_tables || select_update_tables || no_delete_tables || full_dml_tables;
   all_expected_tables := all_app_tables || ARRAY['_prisma_migrations'];
 
-  IF array_length(all_app_tables, 1) <> 71 THEN
-    RAISE EXCEPTION 'Aborting CI P0.3: Expected 71 unique application tables, got %.', array_length(all_app_tables, 1);
+  IF array_length(all_app_tables, 1) <> 73 THEN
+    RAISE EXCEPTION 'Aborting CI P0.3: Expected 73 unique application tables, got %.', array_length(all_app_tables, 1);
   END IF;
 
   SELECT count(*) INTO missing_count
@@ -183,6 +184,12 @@ BEGIN
     EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_update ON public.%I;', t);
     EXECUTE format('DROP POLICY IF EXISTS auth_session_runtime_delete ON public.%I;', t);
     EXECUTE format('DROP POLICY IF EXISTS rate_limit_bucket_runtime_delete ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS public_verification_runtime_select ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS public_verification_runtime_insert ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS public_verification_runtime_update ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS event_public_media_runtime_select ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS event_public_media_runtime_insert ON public.%I;', t);
+    EXECUTE format('DROP POLICY IF EXISTS event_public_media_runtime_update ON public.%I;', t);
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', t);
   END LOOP;
 

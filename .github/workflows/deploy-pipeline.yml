@@ -68,8 +68,8 @@ jobs:
         run: pnpm exec tsc --noEmit
       - name: Run mandatory PG17 automated tests (restricted runtime role)
         run: |
-          pnpm exec tsx --import ./tests/server-only-stub.mjs --test --test-concurrency=2 $(ls tests/*.test.ts | grep -v 'phase13d4a-and-13d5.test.ts')
-          pnpm exec tsx --import ./tests/server-only-stub.mjs --test tests/phase13d4a-and-13d5.test.ts
+          pnpm exec tsx --import ./tests/server-only-stub.mjs --test --test-concurrency=2 $(ls tests/*.test.ts | grep -vE 'phase13d4a-and-13d5\.test\.ts|sprint85a-governance\.test\.ts|sprint85b-event-media\.test\.ts')
+          pnpm exec tsx --import ./tests/server-only-stub.mjs --test --test-concurrency=1 tests/phase13d4a-and-13d5.test.ts tests/sprint85a-governance.test.ts tests/sprint85b-event-media.test.ts
       - name: Production Next.js build
         run: pnpm build
 
