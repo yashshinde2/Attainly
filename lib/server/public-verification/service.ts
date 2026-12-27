@@ -281,6 +281,68 @@ async function loadAuthoritativeRecord(params: {
     }
 
     case 'FACULTY_RESEARCH_PAPER': {
+      // Check canonical publications first (used by /faculty/research UI), supporting independent co-authors.
+      const canonical = await prisma.canonicalPublication.findFirst({
+        where: {
+          institutionId: params.institutionId,
+          id: params.recordId,
+          ...(params.expectedOwnerUserId
+            ? { contributors: { some: { facultyProfile: { userId: params.expectedOwnerUserId } } } }
+            : {}),
+        },
+        select: {
+          title: true,
+          publicationType: true,
+          journalOrConference: true,
+          publisher: true,
+          doi: true,
+          publishedAt: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          version: true,
+          institution: { select: { name: true } },
+          contributors: {
+            ...(params.expectedOwnerUserId
+              ? { where: { facultyProfile: { userId: params.expectedOwnerUserId } } }
+              : { orderBy: { authorOrder: 'asc' as const }, take: 1 }),
+            select: {
+              facultyProfile: {
+                select: {
+                  userId: true,
+                  user: { select: { firstName: true, lastName: true, isActive: true } },
+                },
+              },
+            },
+          },
+        },
+      })
+      if (canonical && canonical.contributors[0]) {
+        const author = canonical.contributors[0].facultyProfile
+        return {
+          ownerUserId: author.userId,
+          ownerActive: author.user.isActive,
+          sourceVersion: canonical.version,
+          verificationStatus: canonical.verificationStatus,
+          recordTypeLabel: 'Research Publication',
+          authorityKind: 'EXTERNALLY_ISSUED_VERIFIED',
+          authorityLabel: 'Published Externally · Verified by Institution',
+          authorityExplanation:
+            'This publication record was reviewed and verified by an authorized institutional reviewer. Verify indexing or journal status directly with the publisher.',
+          title: canonical.title,
+          issuingOrganization: canonical.journalOrConference ?? canonical.publisher ?? null,
+          categoryLabel: canonical.publicationType === 'CONFERENCE' ? 'Conference Publication' : 'Journal Publication',
+          statusBadge: 'Verified Publication',
+          awardedAt: canonical.publishedAt,
+          verifiedAt: canonical.verifiedAt,
+          recipientName: `${author.user.firstName} ${author.user.lastName}`.trim(),
+          recipientVerb: 'Authored by',
+          externalUrl: normalizeDoiUrl(canonical.doi),
+          referenceNumber: canonical.doi?.trim() || null,
+          description: null,
+          institutionName: canonical.institution.name,
+        }
+      }
+
       const paper = await prisma.facultyResearchPaper.findFirst({
         where: {
           institutionId: params.institutionId,

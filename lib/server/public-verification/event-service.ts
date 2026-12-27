@@ -7,7 +7,7 @@ import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { resolveTrustedPublicOrigin } from './origin'
 import { isValidPublicTokenFormat } from '@/lib/public-verification/contracts'
 import { computeEffectiveExpirationDate } from '@/lib/public-verification/policy'
-import { evaluateInstitutionSharingPolicy } from './policy-service'
+import { evaluateInstitutionSharingPolicy, getActivePublicityGrants } from './policy-service'
 import {
   PUBLIC_EVENT_RECORD_TYPES,
   type AdminEventShareDTO,
@@ -65,21 +65,29 @@ function formatCategory(raw: string | null | undefined): string {
 }
 
 /**
- * External event publicity requires institutional administration authority
- * (`institution:manage`) or an explicit future `event:manage` permission.
- * `event:create` alone is granted to Faculty and Department Coordinators for
- * internal event creation and MUST NOT grant unrestricted external publicity.
+ * External event publicity requires:
+ * - `institution:manage` (or explicit future `event:manage`), OR
+ * - an active, non-expired, non-revoked delegated `EVENT_PUBLICITY_INSTITUTION` grant, OR
+ * - an active delegated `EVENT_PUBLICITY_DEPARTMENT` grant matching the event's `departmentId`.
+ * `event:create` alone MUST NOT grant unrestricted external publicity.
  */
-function assertEventSharePermission(principal: AuthenticatedPrincipal): void {
-  const allowed =
+async function assertEventSharePermission(
+  principal: AuthenticatedPrincipal,
+  eventDepartmentId?: string,
+): Promise<void> {
+  if (
     principal.permissions.includes('institution:manage') ||
     principal.permissions.includes('event:manage')
-  if (!allowed) {
-    throw new ClientError(
-      'External public event sharing requires institution administrator permission.',
-      403,
-    )
+  ) {
+    return
   }
+  const grants = await getActivePublicityGrants(principal)
+  if (grants.canPublishAllEvents) return
+  if (eventDepartmentId && grants.allowedEventDepartmentIds.has(eventDepartmentId)) return
+  throw new ClientError(
+    'External public event sharing requires institution administrator or delegated publicity permission.',
+    403,
+  )
 }
 
 function computeRegistrationState(event: {
@@ -178,11 +186,11 @@ export async function getAdminEventShareStateService(
   eventId: string,
   recordType: PublicEventRecordType,
 ): Promise<{ preview: AdminEventSharePreviewDTO; share: AdminEventShareDTO | null }> {
-  assertEventSharePermission(principal)
   const event = await prisma.event.findFirst({
     where: { institutionId: principal.institutionId, id: eventId },
     select: {
       id: true,
+      departmentId: true,
       title: true,
       type: true,
       categoryCode: true,
@@ -199,7 +207,11 @@ export async function getAdminEventShareStateService(
       institution: { select: { name: true } },
     },
   })
-  if (!event) throw new ClientError('Event not found.', 404)
+  if (!event) {
+    await assertEventSharePermission(principal)
+    throw new ClientError('Event not found.', 404)
+  }
+  await assertEventSharePermission(principal, event.departmentId)
 
   const stats = await loadEventStats(principal.institutionId, event.id)
   const registrationState = computeRegistrationState(event, stats.registrations)
@@ -256,7 +268,6 @@ export async function enableAdminEventShareService(
   principal: AuthenticatedPrincipal,
   rawInput: unknown,
 ): Promise<AdminEventShareDTO> {
-  assertEventSharePermission(principal)
   const data = enableEventShareSchema.parse(rawInput)
   const { preview, share } = await getAdminEventShareStateService(
     principal,
@@ -318,7 +329,7 @@ export async function updateAdminEventShareService(
   shareId: string,
   rawInput: unknown,
 ): Promise<AdminEventShareDTO> {
-  assertEventSharePermission(principal)
+  await assertEventSharePermission(principal)
   const data = updateEventShareSchema.parse(rawInput)
   const existing = await prisma.publicVerification.findFirst({
     where: {
@@ -347,7 +358,7 @@ export async function revokeAdminEventShareService(
   principal: AuthenticatedPrincipal,
   shareId: string,
 ): Promise<AdminEventShareDTO> {
-  assertEventSharePermission(principal)
+  await assertEventSharePermission(principal)
   const existing = await prisma.publicVerification.findFirst({
     where: {
       institutionId: principal.institutionId,
@@ -373,7 +384,7 @@ export async function replaceAdminEventShareService(
   principal: AuthenticatedPrincipal,
   shareId: string,
 ): Promise<AdminEventShareDTO> {
-  assertEventSharePermission(principal)
+  await assertEventSharePermission(principal)
   const existing = await prisma.publicVerification.findFirst({
     where: {
       institutionId: principal.institutionId,

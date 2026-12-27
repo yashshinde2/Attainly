@@ -8,8 +8,10 @@ import {
   evaluatePublicSharingPolicy,
 } from '../lib/public-verification/policy'
 import {
+  adminRestorePublicRecordService,
   adminRevokePublicLinkService,
   getInstitutionSharingPolicy,
+  getOwnerSharingNotificationsService,
   listPublicSharingRecordsService,
   updateInstitutionSharingPolicyService,
 } from '../lib/server/public-verification/policy-service'
@@ -192,6 +194,10 @@ describe('Sprint 8.5A — Institutional Public Sharing Governance & Privacy Cont
       // 8. Admin revocation permanently revokes & blocks owner bypass
       await adminRevokePublicLinkService(pAdminA, share.id, { reason: 'Institutional compliance review' })
       assert.equal((await resolvePublicVerificationByTokenService(share.publicToken)).state, 'REVOKED')
+      const revNotifs = await getOwnerSharingNotificationsService(instA, ownerUserId)
+      const revNotif = revNotifs.find((n) => n.kind === 'ADMIN_REVOKED' && n.verificationRef === share.verificationRef)
+      assert.ok(revNotif, 'Owner must receive ADMIN_REVOKED notification')
+      assert.ok(!revNotif.message.includes('compliance review'), 'Internal admin note must not leak in owner notification')
       await assert.rejects(
         () => replacePublicVerificationLinkService(pOwner, share.id),
         /administrator/i,
@@ -205,6 +211,23 @@ describe('Sprint 8.5A — Institutional Public Sharing Governance & Privacy Cont
           }),
         /administrator/i,
       )
+
+      // 9. Admin restoration clears lock, keeps old URL permanently revoked, requires fresh link & new token
+      await adminRestorePublicRecordService(pAdminA, share.id, { reason: 'Review resolved by committee' })
+      assert.equal((await resolvePublicVerificationByTokenService(share.publicToken)).state, 'REVOKED')
+      await assert.rejects(
+        () => adminRestorePublicRecordService(pAdminA, share.id, { reason: 'Duplicate restore attempt' }),
+        /not currently administratively restricted/i,
+      )
+      const freshShare = await enablePublicVerificationService(pOwner, {
+        recordType: 'STUDENT_ACHIEVEMENT',
+        recordId: ach.id,
+        consentAccepted: true,
+      })
+      assert.notEqual(freshShare.publicToken, share.publicToken)
+      assert.equal((await resolvePublicVerificationByTokenService(freshShare.publicToken)).state, 'VALID')
+      const resNotifs = await getOwnerSharingNotificationsService(instA, ownerUserId)
+      assert.ok(resNotifs.some((n) => n.kind === 'ADMIN_RESTORED' && n.verificationRef === share.verificationRef))
     } finally {
       await updateInstitutionSharingPolicyService(pAdminA, {
         emergencySuspended: origPolicyA.emergencySuspended,

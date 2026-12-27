@@ -8,6 +8,7 @@ import {
   type PublicSharingPolicyCategory,
 } from '@/lib/public-verification/policy'
 import type {
+  GovernanceAuditEntryDTO,
   GovernanceRecordRowDTO,
   GovernanceSummaryDTO,
 } from '@/lib/server/public-verification/policy-service'
@@ -16,9 +17,10 @@ export function PublicSharingSettingsPanel() {
   const [policy, setPolicy] = useState<PublicSharingPolicy | null>(null)
   const [summary, setSummary] = useState<GovernanceSummaryDTO | null>(null)
   const [records, setRecords] = useState<GovernanceRecordRowDTO[]>([])
+  const [auditHistory, setAuditHistory] = useState<GovernanceAuditEntryDTO[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED' | 'REVOKED' | 'EXPIRED'>('ALL')
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED' | 'REVOKED' | 'EXPIRED' | 'ADMIN_REVOKED'>('ALL')
   const [typeFilter, setTypeFilter] = useState('ALL')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
@@ -27,6 +29,8 @@ export function PublicSharingSettingsPanel() {
   const [notice, setNotice] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<GovernanceRecordRowDTO | null>(null)
   const [revokeReason, setRevokeReason] = useState('')
+  const [restoreTarget, setRestoreTarget] = useState<GovernanceRecordRowDTO | null>(null)
+  const [restoreReason, setRestoreReason] = useState('')
 
   const loadRecords = useCallback(async (nextPage: number, st: string, rt: string, q: string) => {
     const params = new URLSearchParams({
@@ -41,12 +45,14 @@ export function PublicSharingSettingsPanel() {
       items?: GovernanceRecordRowDTO[]
       total?: number
       summary?: GovernanceSummaryDTO
+      auditHistory?: GovernanceAuditEntryDTO[]
       error?: string
     }
     if (!res.ok) throw new Error(json.error || 'Unable to load public links.')
     setRecords(json.items ?? [])
     setTotal(json.total ?? 0)
     if (json.summary) setSummary(json.summary)
+    if (json.auditHistory) setAuditHistory(json.auditHistory)
   }, [])
 
   useEffect(() => {
@@ -125,6 +131,32 @@ export function PublicSharingSettingsPanel() {
     }
   }
 
+  async function submitAdminRestore() {
+    if (!restoreTarget || restoreReason.trim().length < 5) {
+      setError('Please enter a restoration reason (at least 5 characters).')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/admin/public-sharing/${encodeURIComponent(restoreTarget.id)}/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: restoreReason.trim() }),
+      })
+      const json = (await res.json()) as { error?: string }
+      if (!res.ok) throw new Error(json.error || 'Unable to restore sharing eligibility.')
+      setRestoreTarget(null)
+      setRestoreReason('')
+      setNotice('Administrative restriction cleared. Old URL stays revoked; owner must give fresh consent for a new link.')
+      await loadRecords(page, statusFilter, typeFilter, search)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to restore sharing eligibility.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   function toggleCategory(key: PublicSharingPolicyCategory, next: boolean, label: string) {
     const affected = summary?.byCategory[key] ?? 0
     const confirmMsg =
@@ -176,11 +208,12 @@ export function PublicSharingSettingsPanel() {
         <div className="mt-5 space-y-6">
           {/* Summary Strip */}
           {summary && (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               {[
-                { label: 'Active public links', val: summary.totalActive },
+                { label: 'Effectively live', val: summary.effectivelyActive },
+                { label: 'Technically active', val: summary.totalActive },
                 { label: 'Paused links', val: summary.totalPaused },
-                { label: 'Revoked links', val: summary.totalRevoked },
+                { label: 'Admin revoked', val: summary.totalAdminRevoked },
                 { label: 'Expired links', val: summary.totalExpired },
               ].map((s) => (
                 <div key={s.label} className="rounded-xl border border-border bg-muted/20 p-3.5">
@@ -355,7 +388,8 @@ export function PublicSharingSettingsPanel() {
                   <option value="ALL">All statuses</option>
                   <option value="ACTIVE">Active</option>
                   <option value="DISABLED">Paused</option>
-                  <option value="REVOKED">Revoked</option>
+                  <option value="ADMIN_REVOKED">Admin Revoked</option>
+                  <option value="REVOKED">All Revoked</option>
                   <option value="EXPIRED">Expired</option>
                 </select>
                 <select
@@ -390,7 +424,7 @@ export function PublicSharingSettingsPanel() {
                     <th className="px-3 py-2.5 font-semibold">Category</th>
                     <th className="px-3 py-2.5 font-semibold">Owner</th>
                     <th className="px-3 py-2.5 font-semibold">Token</th>
-                    <th className="px-3 py-2.5 font-semibold">Status</th>
+                    <th className="px-3 py-2.5 font-semibold">Effective Status</th>
                     <th className="px-3 py-2.5 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
@@ -410,18 +444,18 @@ export function PublicSharingSettingsPanel() {
                         <td className="px-3 py-2.5 font-mono text-muted-foreground">{r.tokenMasked}</td>
                         <td className="px-3 py-2.5">
                           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            r.status === 'ACTIVE'
+                            r.effectiveStatus === 'ACTIVE'
                               ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
-                              : r.status === 'REVOKED'
+                              : r.effectiveStatus === 'ADMIN_REVOKED' || r.effectiveStatus === 'REVOKED'
                                 ? 'bg-red-500/15 text-red-700 dark:text-red-300'
                                 : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                           }`}>
-                            {r.status === 'ACTIVE' ? <ShieldCheck size={11} /> : <ShieldOff size={11} />}
-                            {r.adminRevoked ? 'ADMIN REVOKED' : r.status}
+                            {r.effectiveStatus === 'ACTIVE' ? <ShieldCheck size={11} /> : <ShieldOff size={11} />}
+                            {r.effectiveStatus.replace(/_/g, ' ')}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right">
-                          {r.status !== 'REVOKED' && (
+                          {r.status !== 'REVOKED' ? (
                             <button
                               type="button"
                               onClick={() => { setRevokeTarget(r); setRevokeReason('') }}
@@ -429,7 +463,15 @@ export function PublicSharingSettingsPanel() {
                             >
                               Revoke
                             </button>
-                          )}
+                          ) : r.adminRevoked ? (
+                            <button
+                              type="button"
+                              onClick={() => { setRestoreTarget(r); setRestoreReason('') }}
+                              className="rounded-lg border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted"
+                            >
+                              Restore eligibility
+                            </button>
+                          ) : null}
                         </td>
                       </tr>
                     ))
@@ -437,6 +479,28 @@ export function PublicSharingSettingsPanel() {
                 </tbody>
               </table>
             </div>
+
+            {auditHistory.length > 0 && (
+              <details className="rounded-xl border border-border p-3.5 text-xs">
+                <summary className="cursor-pointer font-semibold text-foreground">
+                  Recent governance audit history ({auditHistory.length})
+                </summary>
+                <ul className="mt-3 divide-y divide-border">
+                  {auditHistory.map((a, i) => (
+                    <li key={`${a.verificationRef}-${i}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <div>
+                        <span className="font-mono font-semibold">{a.verificationRef}</span>{' '}
+                        <span className="text-muted-foreground">· {a.action.replace(/_/g, ' ')}</span>
+                        {a.note && <span className="block text-[11px] text-muted-foreground">{a.note}</span>}
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        {new Date(a.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </div>
         </div>
       )}
@@ -474,6 +538,34 @@ export function PublicSharingSettingsPanel() {
                 className="min-h-[38px] rounded-xl bg-red-600 px-4 text-sm font-semibold text-white disabled:opacity-50"
               >
                 {saving ? 'Revoking…' : 'Confirm Revoke'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Administrative Restoration Modal */}
+      {restoreTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-background p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-foreground">Restore Sharing Eligibility</h3>
+            <p className="text-sm text-muted-foreground">
+              Clear the administrative restriction for <strong className="font-mono text-foreground">{restoreTarget.verificationRef}</strong>.
+              The previously revoked URL stays permanently revoked and nothing is published automatically. The owner must provide fresh consent to generate a new link.
+            </p>
+            <textarea
+              rows={3}
+              value={restoreReason}
+              onChange={(e) => setRestoreReason(e.target.value)}
+              placeholder="Enter restoration reason (min 5 characters)…"
+              aria-label="Administrative restoration reason"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={saving} onClick={() => setRestoreTarget(null)} className="min-h-[38px] rounded-xl border border-border px-4 text-sm font-medium">
+                Cancel
+              </button>
+              <button type="button" disabled={saving || restoreReason.trim().length < 5} onClick={() => void submitAdminRestore()} className="min-h-[38px] rounded-xl bg-[#132249] px-4 text-sm font-semibold text-white disabled:opacity-50">
+                {saving ? 'Restoring…' : 'Confirm Restore'}
               </button>
             </div>
           </div>
