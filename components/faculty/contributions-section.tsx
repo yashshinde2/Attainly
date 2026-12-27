@@ -1,7 +1,8 @@
 'use client'
 
 import { useActionState, useState } from 'react'
-import { Edit3, Plus } from 'lucide-react'
+import { Edit3, Plus, Share2 } from 'lucide-react'
+import { RecordShareDialog } from '@/components/shared/record-share-dialog'
 import {
   addFacultyContributionAction,
   deleteFacultyContributionAction,
@@ -43,6 +44,7 @@ export function FacultyContributionsSection({
   const [editState, editAction, editPending] = useActionState(updateFacultyContributionAction, initialState)
   const [delState, delAction] = useActionState(deleteFacultyContributionAction, initialState)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [sharingItem, setSharingItem] = useState<FacultyContribution | null>(null)
 
   return (
     <div className="rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-5 shadow-[0_3px_6px_rgba(19,34,73,0.03)] sm:p-7">
@@ -147,7 +149,22 @@ export function FacultyContributionsSection({
                 </div>
                 <ReviewerFeedbackBanner status={c.verificationStatus} rejectionReason={c.rejectionReason} />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={c.verificationStatus !== 'VERIFIED'}
+                  title={c.verificationStatus !== 'VERIFIED' ? 'Only verified contributions can be shared publicly.' : 'Share verified contribution'}
+                  onClick={() => {
+                    if (c.verificationStatus === 'VERIFIED') setSharingItem(c)
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    c.verificationStatus === 'VERIFIED'
+                      ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                      : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                  }`}
+                >
+                  <Share2 size={12} aria-hidden="true" /> Share
+                </button>
                 <button type="button" onClick={() => setEditingId(c.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
                   <Edit3 size={12} /> Edit
                 </button>
@@ -157,6 +174,15 @@ export function FacultyContributionsSection({
           ),
         )}
       </div>
+      {sharingItem && (
+        <RecordShareDialog
+          recordType="FACULTY_CONTRIBUTION"
+          recordId={sharingItem.id}
+          recordTitle={sharingItem.title}
+          verificationStatus={sharingItem.verificationStatus}
+          onClose={() => setSharingItem(null)}
+        />
+      )}
     </div>
   )
 }

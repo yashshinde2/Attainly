@@ -162,7 +162,7 @@ export default async function OpenGraphImage({
             </span>
             {data.recipientName && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '26px', color: '#334155' }}>
-                <span>Awarded to</span>
+                <span>{data.recipientVerb || 'Awarded to'}</span>
                 <span style={{ fontWeight: 700, color: '#132249' }}>{data.recipientName}</span>
               </div>
             )}

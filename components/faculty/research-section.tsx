@@ -1,7 +1,9 @@
 'use client'
 
 import { useActionState, useRef, useState } from 'react'
-import { Edit3, Plus, Users } from 'lucide-react'
+import { Edit3, Plus, Share2, Users } from 'lucide-react'
+import { RecordShareDialog } from '@/components/shared/record-share-dialog'
+import type { PublicVerificationRecordType } from '@/lib/public-verification/contracts'
 import {
   addCanonicalPublicationAction,
   addFacultyGrantAction,
@@ -60,6 +62,12 @@ export function FacultyResearchSection({
   const [patEditState, patEditAction, patEditPending] = useActionState(updateFacultyPatent, initialState)
   const [patDelState, patDelAction] = useActionState(deleteFacultyPatent, initialState)
   const [editingPatId, setEditingPatId] = useState<string | null>(null)
+  const [sharing, setSharing] = useState<{
+    recordType: PublicVerificationRecordType
+    recordId: string
+    recordTitle: string
+    verificationStatus: string
+  } | null>(null)
   const [pubTitle, setPubTitle] = useState('')
   const [pubDoi, setPubDoi] = useState('')
   const pubFormRef = useRef<HTMLFormElement>(null)
@@ -234,7 +242,24 @@ export function FacultyResearchSection({
                   </div>
                   <ReviewerFeedbackBanner status={pub.verificationStatus} rejectionReason={pub.rejectionReason} />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={pub.verificationStatus !== 'VERIFIED'}
+                    title={pub.verificationStatus !== 'VERIFIED' ? 'Only verified publications can be shared publicly.' : 'Share verified publication'}
+                    onClick={() => {
+                      if (pub.verificationStatus === 'VERIFIED') {
+                        setSharing({ recordType: 'FACULTY_RESEARCH_PAPER', recordId: pub.id, recordTitle: pub.title, verificationStatus: pub.verificationStatus })
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                      pub.verificationStatus === 'VERIFIED'
+                        ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                        : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                    }`}
+                  >
+                    <Share2 size={12} aria-hidden="true" /> Share
+                  </button>
                   <button type="button" onClick={() => setEditingPubId(pub.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
                     <Edit3 size={12} /> Edit
                   </button>
@@ -455,7 +480,36 @@ export function FacultyResearchSection({
                   </div>
                   <ReviewerFeedbackBanner status={pat.verificationStatus} rejectionReason={pat.rejectionReason} />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(() => {
+                    const patStatus = (pat.status ?? '').trim().toUpperCase()
+                    const canShare = pat.verificationStatus === 'VERIFIED' && (patStatus === 'PUBLISHED' || patStatus === 'GRANTED')
+                    return (
+                      <button
+                        type="button"
+                        disabled={!canShare}
+                        title={
+                          pat.verificationStatus !== 'VERIFIED'
+                            ? 'Only verified patents can be shared publicly.'
+                            : !canShare
+                              ? 'Unpublished patent applications (Filed) remain private.'
+                              : 'Share verified patent'
+                        }
+                        onClick={() => {
+                          if (canShare) {
+                            setSharing({ recordType: 'FACULTY_PATENT', recordId: pat.id, recordTitle: pat.title, verificationStatus: pat.verificationStatus })
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                          canShare
+                            ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                            : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                        }`}
+                      >
+                        <Share2 size={12} aria-hidden="true" /> Share
+                      </button>
+                    )
+                  })()}
                   <button type="button" onClick={() => setEditingPatId(pat.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
                     <Edit3 size={12} /> Edit
                   </button>
@@ -466,6 +520,15 @@ export function FacultyResearchSection({
           )}
         </div>
       </section>
+      {sharing && (
+        <RecordShareDialog
+          recordType={sharing.recordType}
+          recordId={sharing.recordId}
+          recordTitle={sharing.recordTitle}
+          verificationStatus={sharing.verificationStatus}
+          onClose={() => setSharing(null)}
+        />
+      )}
     </div>
   )
 }

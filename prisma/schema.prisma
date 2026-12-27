@@ -755,7 +755,9 @@ model Event {
   completionReportUrl        String?
   completionPhotoUrls        String[]             @default([])
   feedbackSummary            String?
-  completedAt                DateTime?
+  completedAt                  DateTime?
+  externalRegistrationUrl      String?
+  externalRegistrationApproved Boolean            @default(false)
   createdAt                  DateTime             @default(now())
   updatedAt                  DateTime             @updatedAt
   institution                Institution          @relation(fields: [institutionId], references: [id], onDelete: Cascade)
@@ -785,7 +787,10 @@ model EventParticipation {
   syncedContributionId String?
   confirmedAt          DateTime?
   confirmedByUserId    String?
-  notes                String?
+  notes                        String?
+  publicRecognitionApproved    Boolean                @default(false)
+  publicDisplayName            String?
+  publicRecognitionConsentAt   DateTime?
   createdAt            DateTime               @default(now())
   institution          Institution            @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   event                Event                  @relation(fields: [institutionId, eventId], references: [institutionId, id], onDelete: Cascade)
@@ -1499,6 +1504,7 @@ model InstitutionConfig {
   reportHeaderSubtitle     String?
   brandPrimaryColor        String?
   inspectionTemplatesJson  Json?
+  publicSharingPolicyJson  Json?
   updatedAt                DateTime    @updatedAt
   institution              Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
 }
@@ -1849,4 +1855,35 @@ model PublicVerification {
   @@id([institutionId, id])
   @@index([institutionId, ownerUserId, recordType, recordId])
   @@index([institutionId, recordType, recordId, status])
+}
+
+
+// ────────────────────────────────────────────────────────────
+// Sprint 8.5B — Event Public Media & Publicity Governance
+// ────────────────────────────────────────────────────────────
+
+model EventPublicMedia {
+  id               String    @default(cuid())
+  institutionId    String    @map("institution_id")
+  eventId          String
+  documentId       String?
+  mediaUrl         String
+  kind             String    @default("PHOTO")
+  isCover          Boolean   @default(false)
+  sortOrder        Int       @default(0)
+  caption          String?
+  altText          String    @default("")
+  approvalStatus   String    @default("PRIVATE")
+  consentBasis     String?
+  consentConfirmed Boolean   @default(false)
+  uploadedByUserId String
+  approvedByUserId String?
+  approvedAt       DateTime?
+  withdrawnAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@id([institutionId, id])
+  @@index([institutionId, eventId, approvalStatus, sortOrder])
+  @@index([institutionId, eventId, kind])
 }

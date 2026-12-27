@@ -1,0 +1,23 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { getCurrentPrincipal } from '@/lib/server/current-principal'
+import { AuthenticationRequiredError } from '@/lib/server/action-guard'
+import { AuthorizationError } from '@/lib/server/authorization'
+import { ClientError } from '@/lib/server/api-error'
+import { replaceAdminEventShareService } from '@/lib/server/public-verification/event-service'
+
+export const dynamic = 'force-dynamic'
+const NO_STORE = { 'Cache-Control': 'private, no-store, no-cache, must-revalidate' }
+
+export async function POST(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  try {
+    const principal = await getCurrentPrincipal()
+    const { id } = await context.params
+    const share = await replaceAdminEventShareService(principal, id)
+    return NextResponse.json({ share }, { status: 201, headers: NO_STORE })
+  } catch (err) {
+    if (err instanceof AuthenticationRequiredError) return NextResponse.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE })
+    if (err instanceof AuthorizationError) return NextResponse.json({ error: 'Forbidden.' }, { status: 403, headers: NO_STORE })
+    if (err instanceof ClientError) return NextResponse.json({ error: err.message }, { status: err.statusCode, headers: NO_STORE })
+    return NextResponse.json({ error: 'Unable to replace event link.' }, { status: 500, headers: NO_STORE })
+  }
+}

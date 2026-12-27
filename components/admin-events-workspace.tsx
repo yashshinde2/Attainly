@@ -2,6 +2,10 @@
 
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Share2, Image as ImageIcon } from 'lucide-react'
+import { EventShareDialog } from '@/components/shared/event-share-dialog'
+import { EventPublicityModal } from '@/components/admin/event-publicity-modal'
+import type { PublicEventRecordType } from '@/lib/public-verification/event-sharing'
 import {
   archiveEventAction,
   bulkEnterEventResultsAction,
@@ -481,6 +485,17 @@ export function AdminEventsWorkspace({
   const [selectedEventId, setSelectedEventId] = useState<string>(events[0]?.id ?? '')
   const [viewMode, setViewMode] = useState<'table' | 'calendar'>('table')
   const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [sharingEvent, setSharingEvent] = useState<{
+    eventId: string
+    eventTitle: string
+    eventStatus: string
+    recordType: PublicEventRecordType
+  } | null>(null)
+  const [publicityEvent, setPublicityEvent] = useState<{
+    eventId: string
+    eventTitle: string
+    eventStatus: string
+  } | null>(null)
 
   const coordinators = useMemo(
     () => users.filter((u) => u.isActive && u.role.key !== 'STUDENT'),
@@ -919,6 +934,62 @@ export function AdminEventsWorkspace({
                             className="rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary"
                           >
                             Manage
+                          </button>
+                          <button
+                            type="button"
+                            disabled={evt.status === 'DRAFT'}
+                            title={
+                              evt.status === 'DRAFT'
+                                ? 'Publish this event internally before sharing publicly.'
+                                : evt.status === 'COMPLETED'
+                                  ? 'Share event highlights'
+                                  : 'Share event announcement'
+                            }
+                            onClick={() => {
+                              if (evt.status === 'DRAFT') return
+                              setSharingEvent({
+                                eventId: evt.id,
+                                eventTitle: evt.title,
+                                eventStatus: evt.status,
+                                recordType:
+                                  evt.status === 'COMPLETED'
+                                    ? 'ADMIN_EVENT_HIGHLIGHTS'
+                                    : 'ADMIN_EVENT_ANNOUNCEMENT',
+                              })
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ${
+                              evt.status === 'DRAFT'
+                                ? 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                                : 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            <Share2 size={12} aria-hidden="true" />
+                            Share
+                          </button>
+                          <button
+                            type="button"
+                            disabled={evt.status === 'DRAFT'}
+                            title={
+                              evt.status === 'DRAFT'
+                                ? 'Publish event internally before managing publicity.'
+                                : 'Manage event poster, photos, winners and external registration'
+                            }
+                            onClick={() => {
+                              if (evt.status === 'DRAFT') return
+                              setPublicityEvent({
+                                eventId: evt.id,
+                                eventTitle: evt.title,
+                                eventStatus: evt.status,
+                              })
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ${
+                              evt.status === 'DRAFT'
+                                ? 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                                : 'border border-border bg-background text-foreground hover:bg-muted'
+                            }`}
+                          >
+                            <ImageIcon size={12} aria-hidden="true" />
+                            Publicity
                           </button>
                           <ArchiveEventButton eventId={evt.id} />
                         </div>
@@ -1669,6 +1740,23 @@ export function AdminEventsWorkspace({
             </div>
           </section>
         </div>
+      )}
+      {sharingEvent && (
+        <EventShareDialog
+          eventId={sharingEvent.eventId}
+          eventTitle={sharingEvent.eventTitle}
+          eventStatus={sharingEvent.eventStatus}
+          recordType={sharingEvent.recordType}
+          onClose={() => setSharingEvent(null)}
+        />
+      )}
+      {publicityEvent && (
+        <EventPublicityModal
+          eventId={publicityEvent.eventId}
+          eventTitle={publicityEvent.eventTitle}
+          eventStatus={publicityEvent.eventStatus}
+          onClose={() => setPublicityEvent(null)}
+        />
       )}
     </div>
   )
