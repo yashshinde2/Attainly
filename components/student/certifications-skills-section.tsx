@@ -284,11 +284,19 @@ export function StudentCertificationsSkillsSection({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setSharingCert(cert)}
+                      disabled={cert.verificationStatus !== 'VERIFIED'}
+                      title={
+                        cert.verificationStatus !== 'VERIFIED'
+                          ? 'Only verified certifications can be shared publicly.'
+                          : 'Share verified credential'
+                      }
+                      onClick={() => {
+                        if (cert.verificationStatus === 'VERIFIED') setSharingCert(cert)
+                      }}
                       className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
                         cert.verificationStatus === 'VERIFIED'
-                          ? 'bg-teal-500/10 text-teal-800 hover:bg-teal-500/20 dark:text-teal-300'
-                          : 'border border-border text-muted-foreground hover:bg-muted'
+                          ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                          : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
                       }`}
                     >
                       <Share2 size={12} aria-hidden="true" /> Share

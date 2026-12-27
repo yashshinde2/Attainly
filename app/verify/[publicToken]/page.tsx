@@ -13,11 +13,17 @@ import {
 } from 'lucide-react'
 import { resolvePublicVerificationByTokenService } from '@/lib/server/public-verification/service'
 import { buildPublicVerificationUrl, resolveTrustedPublicOrigin } from '@/lib/server/public-verification/origin'
+import { AttainlyLogo } from '@/components/shared/attainly-logo'
 import { VerificationQrCode } from '@/components/shared/verification-qr'
 import type { PublicVerificationResolutionState } from '@/lib/public-verification/contracts'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
+
+function cleanInstitutionName(name: string | null | undefined): string | null {
+  if (!name) return null
+  return name.replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').trim()
+}
 
 export async function generateMetadata({
   params,
@@ -29,6 +35,7 @@ export async function generateMetadata({
 
   if (result.state !== 'VALID') {
     return {
+      metadataBase: new URL(resolveTrustedPublicOrigin()),
       title: 'Credential Verification — Attainly',
       description: 'Official institutional credential verification status.',
       robots: { index: false, follow: false, nocache: true },
@@ -36,7 +43,8 @@ export async function generateMetadata({
   }
 
   const canonicalUrl = buildPublicVerificationUrl(publicToken)
-  const ogDescription = `${result.authorityLabel}${result.institutionName ? ` · ${result.institutionName}` : ''}`
+  const inst = cleanInstitutionName(result.institutionName)
+  const ogDescription = `${result.authorityLabel}${inst ? ` · ${inst}` : ''}`
   return {
     metadataBase: new URL(resolveTrustedPublicOrigin()),
     title: `${result.title} — Verified Credential | Attainly`,
@@ -61,43 +69,42 @@ const INVALID_COPY: Record<
     badge: 'Invalid Link',
     title: 'Verification link not found',
     message:
-      'This verification link does not match an active credential. It may have been mistyped or the underlying record may have been removed.',
+      'This link does not match an active credential. It may be mistyped or the underlying record may have been removed.',
   },
   REVOKED: {
     badge: 'Revoked',
     title: 'This verification link has been revoked',
     message:
-      'The record owner or institution permanently revoked this verification link. It can no longer be used to confirm credential status.',
+      'The record owner or institution permanently revoked this verification link.',
   },
   DISABLED: {
-    badge: 'Sharing Disabled',
+    badge: 'Paused',
     title: 'Public sharing is currently disabled',
     message:
-      'The record owner has temporarily turned off public access to this credential verification link.',
+      'The record owner has temporarily turned off public access to this verification link.',
   },
   EXPIRED: {
     badge: 'Expired',
     title: 'This verification link has expired',
     message:
-      'The validity window for this shared link has ended. Request an updated verification link from the credential holder.',
+      'The validity window for this shared link has ended. Request a fresh link from the credential holder.',
   },
   VERSION_CHANGED: {
-    badge: 'Re-verification Required',
+    badge: 'Updated',
     title: 'Credential record has been updated',
     message:
-      'The underlying record changed after this link was created. A fresh verification link must be issued for the updated version.',
+      'The underlying record changed after this link was issued. A fresh verification link is required.',
   },
   INELIGIBLE: {
-    badge: 'Not Currently Verified',
+    badge: 'Unavailable',
     title: 'Credential is not currently verified',
     message:
-      'The underlying record is no longer in an approved, institution-verified state and cannot be displayed as verified.',
+      'The underlying record is no longer in an approved, institution-verified state.',
   },
   ACCOUNT_INACTIVE: {
     badge: 'Unavailable',
     title: 'Verification unavailable',
-    message:
-      'This credential verification page is currently unavailable because the associated account is inactive.',
+    message: 'This verification page is unavailable because the associated account is inactive.',
   },
 }
 
@@ -130,14 +137,11 @@ export default async function PublicVerificationPage({
       <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         <div className="mx-auto flex min-h-screen max-w-2xl flex-col justify-between px-4 py-10 sm:px-6">
           <header className="flex items-center justify-between border-b border-slate-200 pb-5 dark:border-slate-800">
-            <Link href="/" className="flex items-center gap-2.5 text-slate-900 dark:text-slate-50">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 text-sm font-extrabold text-white dark:bg-teal-500 dark:text-slate-950">
-                A
-              </span>
-              <span className="text-base font-bold tracking-tight">Attainly Verification</span>
+            <Link href="/" aria-label="Attainly home">
+              <AttainlyLogo size="sm" />
             </Link>
             <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-              Public Registry
+              Public Verification
             </span>
           </header>
 
@@ -149,67 +153,62 @@ export default async function PublicVerificationPage({
               {copy.badge}
             </span>
             <h1 className="mt-4 text-2xl font-bold tracking-tight">{copy.title}</h1>
-            <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            <p className="mx-auto mt-3 max-w-md text-[15px] leading-relaxed text-slate-600 dark:text-slate-300">
               {copy.message}
             </p>
             {'verificationRef' in data && data.verificationRef && (
-              <p className="mt-6 text-xs font-mono text-slate-500 dark:text-slate-400">
-                Ref: {data.verificationRef}
+              <p className="mt-6 font-mono text-xs text-slate-500 dark:text-slate-400">
+                {data.verificationRef}
               </p>
             )}
           </main>
 
           <footer className="border-t border-slate-200 pt-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            Verified through Attainly &middot; Institutional Academic Credential Verification
+            Verified via Attainly
           </footer>
         </div>
       </div>
     )
   }
 
+  const instName = cleanInstitutionName(data.institutionName)
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 print:bg-white dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen bg-[#f6f7fb] text-slate-900 print:bg-white dark:bg-slate-950 dark:text-slate-100">
       <div className="mx-auto flex min-h-screen max-w-3xl flex-col justify-between px-4 py-8 sm:px-6 sm:py-12">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-5 print:border-slate-300 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 text-sm font-extrabold text-white dark:bg-teal-500 dark:text-slate-950">
-              A
-            </span>
-            <div>
-              <p className="text-sm font-bold leading-tight tracking-tight">Attainly</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Credential Verification
-              </p>
-            </div>
-          </div>
-          {data.institutionName && (
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-              <Building2 size={14} className="text-slate-400" aria-hidden="true" />
-              <span>{data.institutionName}</span>
+          <AttainlyLogo size="md" />
+          {instName && (
+            <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-700 dark:text-slate-300">
+              <Building2 size={14} className="text-[#132249] dark:text-slate-400" aria-hidden="true" />
+              <span>{instName}</span>
             </div>
           )}
         </header>
 
         <main className="my-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm print:border-slate-300 print:shadow-none dark:border-slate-800 dark:bg-slate-900">
-          {/* Status Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-100 bg-emerald-50/80 px-6 py-4 dark:border-emerald-900/40 dark:bg-emerald-950/30 sm:px-8">
+          {/* Brand Top Stripe */}
+          <div className="h-1.5 w-full bg-[#ff5b33]" aria-hidden="true" />
+
+          {/* Status Banner — green reserved strictly for verified state */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800 sm:px-8">
             <div className="flex items-center gap-2.5">
               <CheckCircle2
                 size={20}
-                className="shrink-0 text-emerald-700 dark:text-emerald-400"
+                className="shrink-0 text-emerald-600 dark:text-emerald-400"
                 aria-hidden="true"
               />
               <div>
-                <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+                <p className="text-[14px] font-semibold text-emerald-800 dark:text-emerald-300">
                   {data.authorityLabel}
                 </p>
-                <p className="text-xs text-emerald-800/80 dark:text-emerald-300/80">
+                <p className="text-[13px] text-slate-500 dark:text-slate-400">
                   {data.recordTypeLabel}
                   {data.categoryLabel ? ` · ${data.categoryLabel}` : ''}
                 </p>
               </div>
             </div>
-            <span className="rounded-full border border-emerald-200 bg-white px-3 py-1 font-mono text-[11px] font-semibold text-emerald-900 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300">
+            <span className="rounded-lg bg-slate-100 px-3 py-1 font-mono text-[12px] font-semibold text-[#132249] dark:bg-slate-800 dark:text-slate-200">
               {data.verificationRef}
             </span>
           </div>
@@ -218,17 +217,17 @@ export default async function PublicVerificationPage({
           <div className="space-y-6 px-6 py-8 sm:px-8">
             <div>
               {data.statusBadge && (
-                <span className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                  <Award size={13} aria-hidden="true" />
+                <span className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#132249]/8 px-3 py-1 text-[13px] font-semibold text-[#132249] dark:bg-slate-800 dark:text-slate-100">
+                  <Award size={14} aria-hidden="true" />
                   {data.statusBadge}
                 </span>
               )}
-              <h1 className="text-2xl font-bold leading-snug tracking-tight text-slate-900 dark:text-slate-50 sm:text-3xl">
+              <h1 className="text-2xl font-bold leading-tight tracking-tight text-[#132249] dark:text-slate-50 sm:text-3xl">
                 {data.title}
               </h1>
               {data.recipientName && (
-                <p className="mt-3 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-                  <UserCheck size={16} className="text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                <p className="mt-3 flex items-center gap-2 text-[15px] text-slate-700 dark:text-slate-300">
+                  <UserCheck size={16} className="text-[#ff5b33]" aria-hidden="true" />
                   <span>
                     Awarded to{' '}
                     <strong className="font-semibold text-slate-900 dark:text-slate-50">
@@ -245,18 +244,8 @@ export default async function PublicVerificationPage({
                 <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Issuing Organization
                 </dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-                  {data.issuingOrganization || data.institutionName || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  {data.authorityKind === 'ISSUED_BY_INSTITUTION'
-                    ? 'Origin & Verification'
-                    : 'Verification Status'}
-                </dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-                  {data.authorityLabel}
+                <dd className="mt-1 text-[15px] font-medium text-slate-900 dark:text-slate-100">
+                  {data.issuingOrganization || instName || '—'}
                 </dd>
               </div>
               <div>
@@ -264,42 +253,51 @@ export default async function PublicVerificationPage({
                   <Calendar size={12} aria-hidden="true" />
                   Award / Issue Date
                 </dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+                <dd className="mt-1 text-[15px] font-medium text-slate-900 dark:text-slate-100">
                   {formatReadableDate(data.awardedAt)}
                 </dd>
               </div>
               <div>
                 <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <ShieldCheck size={12} aria-hidden="true" />
-                  Institution Verified On
+                  Verified On
                 </dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+                <dd className="mt-1 text-[15px] font-medium text-slate-900 dark:text-slate-100">
                   {formatReadableDate(data.verifiedAt)}
                 </dd>
               </div>
+              {instName && (
+                <div>
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Verifying Institution
+                  </dt>
+                  <dd className="mt-1 text-[15px] font-medium text-slate-900 dark:text-slate-100">
+                    {instName}
+                  </dd>
+                </div>
+              )}
             </dl>
 
             {data.description && (
               <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <h2 className="text-[12px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Approved Summary
                 </h2>
-                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-slate-700 dark:text-slate-300">
                   {data.description}
                 </p>
               </div>
             )}
 
-            {/* Authenticity Notice + Local QR Code */}
-            <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            {/* Concise Authenticity Notice + Local QR Code */}
+            <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="max-w-md text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">
                 <p className="font-semibold text-slate-800 dark:text-slate-200">
                   About this verification
                 </p>
                 <p className="mt-1">{data.authorityExplanation}</p>
-                <p className="mt-2">
-                  Personal contact details, enrollment numbers, internal review comments, and private
-                  evidence documents are intentionally excluded from this public page.
+                <p className="mt-2 text-slate-500">
+                  Private contact details, enrollment numbers, and evidence files are excluded.
                 </p>
               </div>
               <div className="shrink-0">
@@ -311,7 +309,7 @@ export default async function PublicVerificationPage({
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-5 text-xs text-slate-500 print:border-slate-300 dark:border-slate-800 dark:text-slate-400">
           <span>Verified via Attainly</span>
-          <span className="font-mono">Reference: {data.verificationRef}</span>
+          <span>Public Institutional Credential Registry</span>
         </footer>
       </div>
     </div>

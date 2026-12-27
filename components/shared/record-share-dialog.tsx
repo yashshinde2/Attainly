@@ -4,12 +4,11 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Award,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
-  Eye,
   RefreshCw,
   Share2,
-  ShieldAlert,
   ShieldCheck,
   ShieldOff,
   X,
@@ -103,6 +102,23 @@ export function RecordShareDialog({
     }
   }, [recordType, recordId])
 
+  useEffect(() => {
+    if (!share || !preview) return
+    setCaptionText(
+      generateShareCaption({
+        recordType: preview.recordType,
+        title: preview.title,
+        issuingOrganization: preview.issuingOrganization,
+        categoryLabel: preview.categoryLabel,
+        statusBadge: preview.statusBadge,
+        institutionName: preview.institutionName,
+        showInstitutionName,
+        publicUrl: share.publicUrl,
+        style: captionStyle,
+      }),
+    )
+  }, [share, preview, captionStyle, showInstitutionName])
+
   async function enableSharing() {
     if (busyRef.current || !consentAccepted) return
     busyRef.current = true
@@ -125,7 +141,7 @@ export function RecordShareDialog({
       const json = (await res.json()) as { share?: OwnerShareRecordDTO; error?: string }
       if (!res.ok || !json.share) throw new Error(json.error || 'Unable to enable public sharing.')
       setShare(json.share)
-      setNotice('Public verification link created.')
+      setNotice('Verification link ready.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to enable public sharing.')
     } finally {
@@ -162,7 +178,7 @@ export function RecordShareDialog({
           ? 'Public sharing disabled.'
           : patch.status === 'ACTIVE'
             ? 'Public sharing re-enabled.'
-            : 'Visibility preferences updated.',
+            : 'Privacy preferences updated.',
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to update settings.')
@@ -190,6 +206,7 @@ export function RecordShareDialog({
       const json = (await res.json()) as { share?: OwnerShareRecordDTO; error?: string }
       if (!res.ok || !json.share) throw new Error(json.error || 'Unable to revoke link.')
       setShare(null)
+      setShowQr(false)
       setConsentAccepted(false)
       setNotice('Verification link permanently revoked.')
     } catch (e) {
@@ -202,7 +219,7 @@ export function RecordShareDialog({
 
   async function replaceLink() {
     if (!share || busyRef.current) return
-    if (!window.confirm('Generate a replacement link? The current link will be permanently revoked.')) {
+    if (!window.confirm('Replace this link? The current URL will be permanently revoked.')) {
       return
     }
     busyRef.current = true
@@ -216,7 +233,7 @@ export function RecordShareDialog({
       const json = (await res.json()) as { share?: OwnerShareRecordDTO; error?: string }
       if (!res.ok || !json.share) throw new Error(json.error || 'Unable to replace link.')
       setShare(json.share)
-      setNotice('Replacement verification link created. Previous link revoked.')
+      setNotice('New verification link created. Previous link revoked.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to replace link.')
     } finally {
@@ -232,26 +249,9 @@ export function RecordShareDialog({
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      setError('Unable to copy automatically. Please select and copy the link manually.')
+      setError('Clipboard access denied. Please copy the link manually below.')
     }
   }
-
-  useEffect(() => {
-    if (!share || !preview) return
-    setCaptionText(
-      generateShareCaption({
-        recordType: preview.recordType,
-        title: preview.title,
-        issuingOrganization: preview.issuingOrganization,
-        categoryLabel: preview.categoryLabel,
-        statusBadge: preview.statusBadge,
-        institutionName: preview.institutionName,
-        showInstitutionName,
-        publicUrl: share.publicUrl,
-        style: captionStyle,
-      }),
-    )
-  }, [share, preview, captionStyle, showInstitutionName])
 
   async function copyCaption() {
     if (!captionText.trim()) return
@@ -260,7 +260,7 @@ export function RecordShareDialog({
       setCaptionCopied(true)
       window.setTimeout(() => setCaptionCopied(false), 2000)
     } catch {
-      setError('Unable to copy caption automatically. Please select and copy the text manually.')
+      setError('Clipboard access denied. Please select and copy the caption manually.')
     }
   }
 
@@ -268,10 +268,10 @@ export function RecordShareDialog({
     if (!share) return
     const win = window.open(buildLinkedInShareUrl(share.publicUrl), '_blank', 'noopener,noreferrer')
     if (!win) {
-      setError('Popup was blocked by your browser. Copy the link below or allow popups for Attainly.')
+      setError('Popup was blocked by your browser. Copy your link from Manage sharing or allow popups for Attainly.')
       return
     }
-    setNotice('LinkedIn opened in a new tab. Paste your caption there to complete your post.')
+    setNotice('LinkedIn opened in a new tab. Paste your caption there to post.')
   }
 
   const linkedInProfileUrl =
@@ -290,320 +290,371 @@ export function RecordShareDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-dialog-title"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-background p-5 shadow-2xl sm:p-6">
-        <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+      <div className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-background shadow-2xl sm:max-w-[580px] sm:rounded-2xl">
+        {/* Sticky Header */}
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
           <div className="min-w-0">
-            <h2 id="share-dialog-title" className="text-base font-semibold text-foreground">
-              Share Verified Credential
+            <h2 id="share-dialog-title" className="text-[20px] font-bold tracking-tight text-foreground">
+              {share ? 'Share credential' : 'Enable public sharing'}
             </h2>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">{recordTitle}</p>
+            <p className="mt-0.5 truncate text-[14px] text-muted-foreground">{recordTitle}</p>
           </div>
           <button
             type="button"
             disabled={acting}
             onClick={onClose}
             aria-label="Close sharing dialog"
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted disabled:opacity-40"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted disabled:opacity-40"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
-        </div>
+        </header>
 
-        <div className="mt-4 space-y-4">
+        {/* Single Scrollable Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
           {error && (
-            <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[14px] text-destructive">
               {error}
             </p>
           )}
           {notice && !error && (
-            <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+            <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-[14px] text-emerald-800 dark:text-emerald-200">
               {notice}
             </p>
           )}
 
           {loading ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">Loading verification preview…</p>
+            <p className="py-10 text-center text-[14px] text-muted-foreground">Loading credential preview…</p>
           ) : !preview?.eligible ? (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200">
-              <div className="flex items-center gap-2 font-semibold">
-                <ShieldAlert size={16} aria-hidden="true" />
-                <span>Not eligible for public sharing ({verificationStatus})</span>
-              </div>
-              <p className="mt-1.5 leading-relaxed">
-                {preview?.ineligibilityReason ||
-                  'Only institution-verified records can be shared publicly with a verification link.'}
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* Public Information Preview */}
-              <div className="rounded-xl border border-border bg-muted/20 p-3.5 text-xs space-y-2">
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Eye size={14} aria-hidden="true" />
-                  <span>What visitors will see</span>
-                </div>
-                <dl className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                  <div>
-                    <dt className="text-muted-foreground">Status</dt>
-                    <dd className="font-medium text-foreground">{preview.authorityLabel}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Issuer</dt>
-                    <dd className="font-medium text-foreground">{preview.issuingOrganization || '—'}</dd>
-                  </div>
-                  {showRecipientName && (
-                    <div>
-                      <dt className="text-muted-foreground">Recipient</dt>
-                      <dd className="font-medium text-foreground">{preview.recipientName}</dd>
-                    </div>
-                  )}
-                  {showInstitutionName && (
-                    <div>
-                      <dt className="text-muted-foreground">Institution</dt>
-                      <dd className="font-medium text-foreground">{preview.institutionName}</dd>
-                    </div>
-                  )}
-                </dl>
-                {showDescription && preview.description && (
-                  <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">
-                    {preview.description}
-                  </p>
-                )}
-                <p className="text-[11px] text-muted-foreground">
-                  PRN, email, phone, address, private documents, and reviewer notes are never shared.
+            <p className="py-6 text-[14px] leading-relaxed text-muted-foreground">
+              {preview?.ineligibilityReason ||
+                `This record is currently ${verificationStatus}. Institutional verification is required before public sharing.`}
+            </p>
+          ) : !share ? (
+            /* STATE A: FIRST-TIME SHARING */
+            <div className="space-y-5">
+              <div className="space-y-1.5 border-l-4 border-[#ff5b33] pl-4">
+                <p className="text-[13px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  {preview.authorityLabel}
+                </p>
+                <p className="text-[17px] font-semibold leading-snug text-foreground">{preview.title}</p>
+                <p className="text-[14px] text-muted-foreground">
+                  {[
+                    preview.issuingOrganization,
+                    showRecipientName ? preview.recipientName : null,
+                    showInstitutionName ? preview.institutionName : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               </div>
 
-              {/* Visibility Controls */}
-              <fieldset className="space-y-2 rounded-xl border border-border p-3.5 text-xs">
-                <legend className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Public Field Controls
+              <fieldset className="space-y-2.5">
+                <legend className="mb-2 text-[13px] font-semibold text-foreground">
+                  Choose what appears publicly
                 </legend>
-                <label className="flex items-center gap-2">
+                <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-[15px]">
                   <input
                     type="checkbox"
                     checked={showRecipientName}
-                    disabled={acting}
-                    onChange={(e) => {
-                      const next = e.target.checked
-                      setShowRecipientName(next)
-                      if (share) void updateSettings({ showRecipientName: next })
-                    }}
+                    onChange={(e) => setShowRecipientName(e.target.checked)}
+                    className="h-4 w-4 accent-[#132249]"
                   />
                   <span>Show my full name</span>
                 </label>
-                <label className="flex items-center gap-2">
+                <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-[15px]">
                   <input
                     type="checkbox"
                     checked={showDescription}
-                    disabled={acting}
-                    onChange={(e) => {
-                      const next = e.target.checked
-                      setShowDescription(next)
-                      if (share) void updateSettings({ showDescription: next })
-                    }}
+                    onChange={(e) => setShowDescription(e.target.checked)}
+                    className="h-4 w-4 accent-[#132249]"
                   />
-                  <span>Show approved summary / description</span>
+                  <span>Show approved summary</span>
                 </label>
-                <label className="flex items-center gap-2">
+                <label className="flex min-h-[36px] cursor-pointer items-center gap-3 text-[15px]">
                   <input
                     type="checkbox"
                     checked={showInstitutionName}
-                    disabled={acting}
-                    onChange={(e) => {
-                      const next = e.target.checked
-                      setShowInstitutionName(next)
-                      if (share) void updateSettings({ showInstitutionName: next })
-                    }}
+                    onChange={(e) => setShowInstitutionName(e.target.checked)}
+                    className="h-4 w-4 accent-[#132249]"
                   />
                   <span>Show institution name</span>
                 </label>
               </fieldset>
 
-              {!share ? (
-                <div className="space-y-3">
-                  <label className="flex items-start gap-2 rounded-xl border border-border bg-muted/15 p-3 text-xs leading-relaxed">
-                    <input
-                      type="checkbox"
-                      checked={consentAccepted}
-                      onChange={(e) => setConsentAccepted(e.target.checked)}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      I consent to making the previewed credential information accessible through a
-                      public verification link. I understand that third-party platforms may cache or
-                      copy shared content even after revocation.
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    disabled={!consentAccepted || acting}
-                    onClick={() => void enableSharing()}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                  >
-                    <ShieldCheck size={15} aria-hidden="true" />
-                    {acting ? 'Creating Link…' : 'Create Verification Link'}
-                  </button>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                PRN, email, phone, address, private documents, and reviewer comments are never shared.
+              </p>
+
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-muted/40 p-3.5 text-[14px] leading-relaxed">
+                <input
+                  type="checkbox"
+                  checked={consentAccepted}
+                  onChange={(e) => setConsentAccepted(e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 accent-[#132249]"
+                />
+                <span>
+                  I consent to sharing these details via a public verification link. Third-party
+                  platforms may cache shared content even after revocation.
+                </span>
+              </label>
+            </div>
+          ) : (
+            /* STATE B: ALREADY ENABLED SHARING */
+            <div className="space-y-5">
+              {/* Compact Summary Line */}
+              <div className="flex items-start justify-between gap-3 border-l-4 border-[#ff5b33] pl-3.5">
+                <div className="min-w-0">
+                  <p className="truncate text-[17px] font-semibold text-foreground">{preview.title}</p>
+                  <p className="mt-0.5 text-[13px] text-muted-foreground">
+                    {[preview.issuingOrganization, share.verificationRef].filter(Boolean).join(' · ')}
+                  </p>
                 </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="font-mono text-muted-foreground">{share.verificationRef}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-semibold ${
-                          share.status === 'ACTIVE'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
-                        {share.status === 'ACTIVE' ? 'Public' : 'Disabled'}
-                      </span>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                    share.status === 'ACTIVE'
+                      ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  {share.status === 'ACTIVE' ? 'Public' : 'Paused'}
+                </span>
+              </div>
+
+              {/* Caption Editor (Primary Focus) */}
+              {share.status === 'ACTIVE' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="linkedin-caption-editor" className="text-[14px] font-semibold text-foreground">
+                      Suggested caption
+                    </label>
+                    <div className="flex gap-1.5">
+                      {(['professional', 'short', 'celebratory'] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setCaptionStyle(st)}
+                          className={`min-h-[30px] rounded-full px-3 text-[13px] font-medium transition ${
+                            captionStyle === st
+                              ? 'bg-[#132249] text-white dark:bg-slate-100 dark:text-slate-950'
+                              : 'bg-muted/60 text-muted-foreground hover:bg-muted'
+                          }`}
+                        >
+                          {st === 'short' ? 'Short' : st[0].toUpperCase() + st.slice(1)}
+                        </button>
+                      ))}
                     </div>
+                  </div>
+                  <textarea
+                    id="linkedin-caption-editor"
+                    rows={4}
+                    value={captionText}
+                    onChange={(e) => setCaptionText(e.target.value)}
+                    aria-label="Editable LinkedIn caption"
+                    className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-[15px] leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#132249]"
+                  />
+                  <p className="text-[13px] text-muted-foreground">
+                    Copy your caption first, then paste it into LinkedIn after opening.
+                  </p>
+                </div>
+              )}
+
+              {/* Compact Expandable Manage Sharing Section */}
+              <details className="group border-t border-border pt-3">
+                <summary className="flex min-h-[40px] cursor-pointer list-none items-center justify-between text-[14px] font-semibold text-foreground [&::-webkit-details-marker]:hidden">
+                  <span>Manage sharing</span>
+                  <ChevronDown size={16} className="text-muted-foreground transition group-open:rotate-180" />
+                </summary>
+
+                <div className="mt-3 space-y-4 pb-1">
+                  {/* Verification Link Row */}
+                  <div className="space-y-2">
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
                         readOnly
                         value={share.publicUrl}
                         aria-label="Public verification URL"
-                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-[11px]"
+                        className="w-full rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-[12px]"
                       />
                       <button
                         type="button"
                         onClick={() => void copyUrl()}
-                        className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground"
+                        className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] font-medium hover:bg-muted"
                       >
-                        {copied ? <Check size={13} /> : <Copy size={13} />}
-                        {copied ? 'Copied' : 'Copy'}
+                        {copied ? <Check size={14} /> : <Copy size={14} />}
+                        {copied ? 'Copied' : 'Copy link'}
                       </button>
                     </div>
-                    <a
-                      href={share.publicUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                    >
-                      Open verification page <ExternalLink size={12} />
-                    </a>
+                    <div className="flex flex-wrap gap-3 text-[13px]">
+                      <a
+                        href={share.publicUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-[#132249] hover:underline dark:text-slate-200"
+                      >
+                        Open public page <ExternalLink size={13} />
+                      </a>
+                      {share.status === 'ACTIVE' && (
+                        <button
+                          type="button"
+                          onClick={() => setShowQr((v) => !v)}
+                          className="font-medium text-[#132249] hover:underline dark:text-slate-200"
+                        >
+                          {showQr ? 'Hide QR code' : 'QR code (PNG / SVG)'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {/* LinkedIn Primary & Add-to-Profile Actions */}
-                  {share.status === 'ACTIVE' && (
-                    <div className="space-y-3 rounded-xl border border-border bg-muted/15 p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          Suggested Caption
-                        </span>
-                        <div className="flex gap-1">
-                          {(['professional', 'short', 'celebratory'] as const).map((st) => (
-                            <button
-                              key={st}
-                              type="button"
-                              onClick={() => setCaptionStyle(st)}
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
-                                captionStyle === st
-                                  ? 'bg-primary text-primary-foreground'
-                                  : 'border border-border bg-background text-muted-foreground hover:bg-muted'
-                              }`}
-                            >
-                              {st === 'short' ? 'Short' : st[0].toUpperCase() + st.slice(1)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <textarea
-                        rows={4}
-                        value={captionText}
-                        onChange={(e) => setCaptionText(e.target.value)}
-                        aria-label="Editable LinkedIn caption"
-                        className="w-full rounded-lg border border-border bg-background p-2.5 text-xs leading-relaxed"
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={openLinkedInShare}
-                          className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0A66C2] px-3.5 text-xs font-semibold text-white hover:opacity-95"
-                        >
-                          <Share2 size={13} aria-hidden="true" /> Share on LinkedIn
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void copyCaption()}
-                          className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
-                        >
-                          {captionCopied ? <Check size={13} /> : <Copy size={13} />}
-                          {captionCopied ? 'Copied' : 'Copy Caption'}
-                        </button>
-                      </div>
-                      {linkedInProfileUrl && (
-                        <a
-                          href={linkedInProfileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#0A66C2]/40 bg-[#0A66C2]/5 px-3 text-xs font-semibold text-[#0A66C2] hover:bg-[#0A66C2]/10"
-                        >
-                          <Award size={13} aria-hidden="true" /> Add to LinkedIn Profile
-                        </a>
-                      )}
-                      <p className="text-[11px] text-muted-foreground">
-                        LinkedIn does not prefill post captions automatically. Copy your caption above, then paste it on LinkedIn.
-                      </p>
+                  {showQr && share.status === 'ACTIVE' && (
+                    <div className="flex justify-center rounded-xl bg-muted/30 py-4">
+                      <VerificationQrCode url={share.publicUrl} refCode={share.verificationRef} size={140} showDownloads />
                     </div>
                   )}
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowQr((v) => !v)}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
-                    >
-                      {showQr ? 'Hide QR Code' : 'Show QR Code'}
-                    </button>
+                  {/* Privacy toggles */}
+                  <fieldset className="space-y-2 border-t border-border pt-3 text-[14px]">
+                    <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Privacy settings</legend>
+                    <label className="flex min-h-[32px] cursor-pointer items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={showRecipientName}
+                        disabled={acting}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                          setShowRecipientName(next)
+                          void updateSettings({ showRecipientName: next })
+                        }}
+                        className="h-4 w-4 accent-[#132249]"
+                      />
+                      <span>Show my full name</span>
+                    </label>
+                    <label className="flex min-h-[32px] cursor-pointer items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={showDescription}
+                        disabled={acting}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                          setShowDescription(next)
+                          void updateSettings({ showDescription: next })
+                        }}
+                        className="h-4 w-4 accent-[#132249]"
+                      />
+                      <span>Show approved summary</span>
+                    </label>
+                    <label className="flex min-h-[32px] cursor-pointer items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={showInstitutionName}
+                        disabled={acting}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                          setShowInstitutionName(next)
+                          void updateSettings({ showInstitutionName: next })
+                        }}
+                        className="h-4 w-4 accent-[#132249]"
+                      />
+                      <span>Show institution name</span>
+                    </label>
+                  </fieldset>
+
+                  {/* Lifecycle & Destructive Controls */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
                     <button
                       type="button"
                       disabled={acting}
                       onClick={() =>
-                        void updateSettings({
-                          status: share.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE',
-                        })
+                        void updateSettings({ status: share.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' })
                       }
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-50"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border px-3 text-[13px] font-medium hover:bg-muted disabled:opacity-50"
                     >
-                      {share.status === 'ACTIVE' ? 'Disable Sharing' : 'Re-enable Sharing'}
+                      {share.status === 'ACTIVE' ? 'Disable sharing' : 'Re-enable sharing'}
                     </button>
                     <button
                       type="button"
                       disabled={acting}
                       onClick={() => void replaceLink()}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-50"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border px-3 text-[13px] font-medium hover:bg-muted disabled:opacity-50"
                     >
-                      <RefreshCw size={12} /> Replace Link
+                      <RefreshCw size={13} /> Replace link
                     </button>
                     <button
                       type="button"
                       disabled={acting}
                       onClick={() => void revokeLink()}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-destructive/30 px-3 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-destructive/30 px-3 text-[13px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
                     >
-                      <ShieldOff size={12} /> Revoke Link
+                      <ShieldOff size={13} /> Revoke link
                     </button>
                   </div>
-
-                  {showQr && share.status === 'ACTIVE' && (
-                    <div className="flex justify-center rounded-xl border border-border bg-muted/15 p-4">
-                      <VerificationQrCode url={share.publicUrl} refCode={share.verificationRef} size={156} showDownloads />
-                    </div>
-                  )}
                 </div>
-              )}
-            </>
+              </details>
+            </div>
           )}
         </div>
+
+        {/* Sticky Primary Action Footer */}
+        {!loading && preview?.eligible && (
+          <footer className="shrink-0 space-y-2 border-t border-border bg-background px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+            {!share ? (
+              <button
+                type="button"
+                disabled={!consentAccepted || acting}
+                onClick={() => void enableSharing()}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#132249] px-4 text-[15px] font-semibold text-white hover:opacity-95 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-950"
+              >
+                <ShieldCheck size={16} aria-hidden="true" />
+                {acting ? 'Creating link…' : 'Create verification link'}
+              </button>
+            ) : share.status === 'ACTIVE' ? (
+              <>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={openLinkedInShare}
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0A66C2] px-4 text-[15px] font-semibold text-white hover:opacity-95"
+                  >
+                    <Share2 size={15} aria-hidden="true" /> Share on LinkedIn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void copyCaption()}
+                    className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 text-[14px] font-semibold hover:bg-muted"
+                  >
+                    {captionCopied ? <Check size={15} /> : <Copy size={15} />}
+                    {captionCopied ? 'Copied' : 'Copy Caption'}
+                  </button>
+                </div>
+                {linkedInProfileUrl && (
+                  <a
+                    href={linkedInProfileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#0A66C2]/35 bg-[#0A66C2]/5 px-4 text-[14px] font-semibold text-[#0A66C2] hover:bg-[#0A66C2]/10"
+                  >
+                    <Award size={15} aria-hidden="true" /> Add to LinkedIn Profile
+                  </a>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={acting}
+                onClick={() => void updateSettings({ status: 'ACTIVE' })}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#132249] px-4 text-[15px] font-semibold text-white hover:opacity-95 disabled:opacity-50"
+              >
+                Re-enable sharing
+              </button>
+            )}
+          </footer>
+        )}
       </div>
     </div>
   )
