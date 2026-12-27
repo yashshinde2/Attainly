@@ -39,7 +39,10 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl)
   }
 
-  const token = await getToken({ req: request, secret })
+  const secureCookie =
+    process.env.NODE_ENV === 'production' &&
+    (process.env.NEXTAUTH_URL?.startsWith('https://') ?? true)
+  const token = await getToken({ req: request, secret, secureCookie })
   const timeoutCheck = evaluateSessionTimeouts(token, Date.now())
   if (!token?.sub || typeof token.roleKey !== 'string' || !timeoutCheck.valid) {
     const loginUrl = new URL('/login', request.url)
