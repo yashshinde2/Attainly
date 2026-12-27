@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useActionState, useRef, useState } from 'react'
-import { Edit3, Plus, Search, X } from 'lucide-react'
+import { Edit3, Plus, Search, Share2, X } from 'lucide-react'
 import { mapConfigToLegacyCategory } from '@/lib/classification'
 import {
   ACHIEVEMENT_DISCOVERY_GROUPS,
@@ -46,6 +46,7 @@ import {
   type HydratedAchievementDraft,
 } from './achievement-evidence-wizard'
 import { AchievementEvidenceManagerModal } from './achievement-evidence-manager-modal'
+import { RecordShareDialog } from '@/components/shared/record-share-dialog'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
@@ -98,6 +99,7 @@ export function StudentAchievementsSection({
   const [editState, editAction, editPending] = useActionState(updateStudentAchievement, initialState)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [managingEvidenceId, setManagingEvidenceId] = useState<string | null>(null)
+  const [sharingItem, setSharingItem] = useState<Achievement | null>(null)
 
   const defaultCatCode =
     activeCategoryCode && categories.some((c) => c.code === activeCategoryCode)
@@ -602,6 +604,25 @@ export function StudentAchievementsSection({
                     )}
                     <button
                       type="button"
+                      disabled={item.verificationStatus !== 'VERIFIED'}
+                      title={
+                        item.verificationStatus !== 'VERIFIED'
+                          ? 'Only verified achievements can be shared publicly.'
+                          : 'Share verified credential'
+                      }
+                      onClick={() => {
+                        if (item.verificationStatus === 'VERIFIED') setSharingItem(item)
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                        item.verificationStatus === 'VERIFIED'
+                          ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                          : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                      }`}
+                    >
+                      <Share2 size={12} aria-hidden="true" /> Share
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setEditingId(item.id)}
                       title={item.verificationStatus === 'VERIFIED' ? 'Editing a verified achievement sends it back for reverification.' : undefined}
                       className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10"
@@ -657,6 +678,15 @@ export function StudentAchievementsSection({
         <AchievementEvidenceManagerModal
           achievementId={managingEvidenceId}
           onClose={() => setManagingEvidenceId(null)}
+        />
+      )}
+      {sharingItem && (
+        <RecordShareDialog
+          recordType="STUDENT_ACHIEVEMENT"
+          recordId={sharingItem.id}
+          recordTitle={sharingItem.title}
+          verificationStatus={sharingItem.verificationStatus}
+          onClose={() => setSharingItem(null)}
         />
       )}
     </div>

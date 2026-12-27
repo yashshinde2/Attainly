@@ -152,6 +152,7 @@ model Institution {
   githubContributionCaches GitHubContributionCache[]
   achievementEvidences     AchievementEvidence[]
   achievementDrafts        AchievementDraft[]
+  publicVerifications      PublicVerification[]
   achievementEvidenceLogs  AchievementEvidenceAuditLog[]
   lifecycleBatches       LifecycleTransitionBatch[]
   studentLifecycleEvents StudentLifecycleEvent[]
@@ -224,6 +225,7 @@ model User {
   receivedAccessGrants AccessGrant[] @relation("AccessGrantRecipient")
   grantedAccessGrants  AccessGrant[] @relation("AccessGrantGrantor")
   revokedAccessGrants  AccessGrant[] @relation("AccessGrantRevoker")
+  publicVerifications  PublicVerification[] @relation("PublicVerificationOwner")
 
   @@id([institutionId, id])
   @@unique([institutionId, email])
@@ -1817,4 +1819,34 @@ model AchievementEvidenceAuditLog {
 
   @@id([institutionId, id])
   @@index([institutionId, achievementId, createdAt], map: "AchievementEvidenceAuditLog_achievement_idx")
+}
+
+
+model PublicVerification {
+  id                  String      @default(cuid())
+  institutionId       String      @map("institution_id")
+  ownerUserId         String
+  recordType          String
+  recordId            String
+  sourceVersion       Int         @default(1)
+  publicToken         String      @unique
+  verificationRef     String      @unique
+  status              String      @default("ACTIVE")
+  showRecipientName   Boolean     @default(true)
+  showDescription     Boolean     @default(true)
+  showInstitutionName Boolean     @default(true)
+  consentScope        String      @default("PUBLIC_CREDENTIAL_SUMMARY")
+  consentedAt         DateTime    @default(now())
+  revokedAt           DateTime?
+  revokedByUserId     String?
+  revocationReason    String?
+  expiresAt           DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  institution         Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  owner               User        @relation("PublicVerificationOwner", fields: [institutionId, ownerUserId], references: [institutionId, id], onDelete: Cascade)
+
+  @@id([institutionId, id])
+  @@index([institutionId, ownerUserId, recordType, recordId])
+  @@index([institutionId, recordType, recordId, status])
 }

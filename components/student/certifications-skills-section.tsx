@@ -1,7 +1,7 @@
 'use client'
 
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Clock, Edit3, ExternalLink, Plus } from 'lucide-react'
+import { AlertTriangle, Clock, Edit3, ExternalLink, Plus, Share2 } from 'lucide-react'
 import {
   addStudentCertification,
   addStudentSkill,
@@ -12,6 +12,7 @@ import {
   type StudentActionState,
 } from '@/app/actions/student'
 import type { StudentCertification, StudentSkill } from '@/generated/prisma/client'
+import { RecordShareDialog } from '@/components/shared/record-share-dialog'
 import {
   ACCREDITATION_CRITERIA,
   ActionMessage,
@@ -54,6 +55,7 @@ export function StudentCertificationsSkillsSection({
   const [certEditState, certEditAction, certEditPending] = useActionState(updateStudentCertification, initialState)
   const [certDelState, certDelAction] = useActionState(deleteStudentCertification, initialState)
   const [editingCertId, setEditingCertId] = useState<string | null>(null)
+  const [sharingCert, setSharingCert] = useState<StudentCertification | null>(null)
 
   const [skillAddState, skillAddAction, skillAddPending] = useActionState(addStudentSkill, initialState)
   const [skillEditState, skillEditAction, skillEditPending] = useActionState(updateStudentSkill, initialState)
@@ -279,7 +281,26 @@ export function StudentCertificationsSkillsSection({
                     </div>
                     <ReviewerFeedbackBanner status={cert.verificationStatus} rejectionReason={cert.rejectionReason} />
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={cert.verificationStatus !== 'VERIFIED'}
+                      title={
+                        cert.verificationStatus !== 'VERIFIED'
+                          ? 'Only verified certifications can be shared publicly.'
+                          : 'Share verified credential'
+                      }
+                      onClick={() => {
+                        if (cert.verificationStatus === 'VERIFIED') setSharingCert(cert)
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                        cert.verificationStatus === 'VERIFIED'
+                          ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                          : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                      }`}
+                    >
+                      <Share2 size={12} aria-hidden="true" /> Share
+                    </button>
                     <button
                       type="button"
                       onClick={() => setEditingCertId(cert.id)}
@@ -366,6 +387,15 @@ export function StudentCertificationsSkillsSection({
           )}
         </div>
       </section>
+      {sharingCert && (
+        <RecordShareDialog
+          recordType="STUDENT_CERTIFICATION"
+          recordId={sharingCert.id}
+          recordTitle={sharingCert.name}
+          verificationStatus={sharingCert.verificationStatus}
+          onClose={() => setSharingCert(null)}
+        />
+      )}
     </div>
   )
 }

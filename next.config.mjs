@@ -25,6 +25,7 @@ const withPWA = withPWAInit({
         urlPattern: ({ request, url }) =>
           request.mode === 'navigate' && (
             url.pathname === '/' ||
+            url.pathname.startsWith('/verify') ||
             url.pathname.startsWith('/responsibilities') ||
             url.pathname.startsWith('/maintenance') ||
             url.pathname.startsWith('/admin') ||
@@ -38,7 +39,7 @@ const withPWA = withPWAInit({
       },
       {
         urlPattern: ({ url }) => url.pathname.startsWith('/api') ||
-          /^\/(?:admin|student|faculty|responsibilities|login|change-password|maintenance)(?:\/|$)/.test(url.pathname) ||
+          /^\/(?:verify|admin|student|faculty|responsibilities|login|change-password|maintenance)(?:\/|$)/.test(url.pathname) ||
           url.pathname === '/',
         handler: 'NetworkOnly',
       },
@@ -65,7 +66,17 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
-  headers: async () => [{
+  headers: async () => [
+    {
+      source: '/verify/:path*',
+      headers: [
+        { key: 'Cache-Control', value: 'private, no-store, no-cache, must-revalidate, max-age=0' },
+        { key: 'Pragma', value: 'no-cache' },
+        { key: 'Expires', value: '0' },
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' },
+      ],
+    },
+    {
     source: '/:path*',
     headers: [
       {
