@@ -186,10 +186,12 @@ export function MultiDocumentUploadField(props: {
 export function ConfirmDeleteForm({
   id,
   action,
+  onDelete,
   itemLabel = 'record',
 }: {
   id: string
-  action: (formData: FormData) => void | Promise<void>
+  action?: (formData: FormData) => void | Promise<void>
+  onDelete?: (formData: FormData) => Promise<{ status: string; message?: string }>
   itemLabel?: string
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -227,7 +229,16 @@ export function ConfirmDeleteForm({
         const fd = new FormData(e.currentTarget)
         startTransition(async () => {
           try {
-            await action(fd)
+            if (onDelete) {
+              const res = await onDelete(fd)
+              if (res?.status === 'error') {
+                setDeleteError(res.message || 'Unable to delete record.')
+                setConfirming(false)
+                return
+              }
+            } else if (action) {
+              await action(fd)
+            }
             setConfirming(false)
           } catch (err) {
             setDeleteError(err instanceof Error ? err.message : 'Unable to delete record.')

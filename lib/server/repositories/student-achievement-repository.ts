@@ -76,19 +76,15 @@ export class PrismaStudentAchievementRepository implements StudentAchievementRep
   }
 
   async deleteByUser(input: { institutionId: string; userId: string; id: string }): Promise<void> {
-    const profile = await prisma.studentProfile.findUnique({
-      where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
-      select: { id: true },
+    const deleted = await prisma.achievement.deleteMany({
+      where: {
+        institutionId: input.institutionId,
+        id: input.id,
+        studentProfile: { userId: input.userId },
+      },
     })
-    if (!profile) throw new Error('Student profile not found.')
-
-    const existing = await prisma.achievement.findFirst({
-      where: { id: input.id, institutionId: input.institutionId, studentProfileId: profile.id },
-    })
-    if (!existing) throw new Error('Achievement not found.')
-
-    await prisma.achievement.delete({
-      where: { institutionId_id: { institutionId: input.institutionId, id: input.id } },
-    })
+    if (deleted.count !== 1) {
+      throw new ClientError('Achievement not found or already deleted.', 404)
+    }
   }
 }

@@ -386,13 +386,18 @@ export function AchievementEvidenceWizard({
     setPhotos((prev) => prev.map((p) => ({ ...p, isCover: p.documentId === documentId })))
   }
 
-  async function saveDraft(): Promise<{ id: string; version: number } | null> {
+  async function saveDraft(options: { refresh?: boolean } = {}): Promise<{ id: string; version: number } | null> {
+    if (saving) return null
+    const shouldRefresh = options.refresh !== false
     setSaving(true)
     setError(null)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 30_000)
     try {
       const res = await fetch('/api/achievements/drafts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           ...(draftId ? { draftId, expectedVersion: draftVersion } : {}),
           title: title.trim(),
@@ -426,13 +431,22 @@ export function AchievementEvidenceWizard({
       setLastSavedAt(json.draft.lastSavedAt)
       setSaveState('saved')
       setNotice('Draft saved.')
-      router.refresh()
+      if (shouldRefresh) {
+        router.refresh()
+      }
       return { id: json.draft.id, version: json.draft.version }
     } catch (e) {
       setSaveState('error')
-      setError(e instanceof Error ? e.message : 'Unable to save draft.')
+      const msg =
+        e instanceof Error && e.name === 'AbortError'
+          ? 'Save request timed out. Your entries are preserved — please retry.'
+          : e instanceof Error
+            ? e.message
+            : 'Unable to save draft.'
+      setError(msg)
       return null
     } finally {
+      clearTimeout(timer)
       setSaving(false)
     }
   }
@@ -446,12 +460,15 @@ export function AchievementEvidenceWizard({
     if (!certDoc) { setError('A valid primary certificate is required before submitting.'); setStep(1); return }
 
     setSubmitting(true)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 30_000)
     try {
-      const saved = await saveDraft()
+      const saved = await saveDraft({ refresh: false })
       if (!saved) return
       const res = await fetch(`/api/achievements/drafts/${saved.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({ expectedVersion: saved.version }),
       })
       const json = (await res.json()) as { error?: string; achievementId?: string }
@@ -465,8 +482,15 @@ export function AchievementEvidenceWizard({
       router.refresh()
       onClose()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Submission failed.')
+      const msg =
+        e instanceof Error && e.name === 'AbortError'
+          ? 'Submission timed out. Please reload Achievements before retrying to avoid duplicates.'
+          : e instanceof Error
+            ? e.message
+            : 'Submission failed.'
+      setError(msg)
     } finally {
+      clearTimeout(timer)
       setSubmitting(false)
     }
   }

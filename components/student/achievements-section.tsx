@@ -588,7 +588,17 @@ export function StudentAchievementsSection({
                     >
                       <Edit3 size={12} /> Edit
                     </button>
-                    <ConfirmDeleteForm id={item.id} action={delAction} itemLabel={item.title} />
+                    <ConfirmDeleteForm
+                      id={item.id}
+                      onDelete={async (fd) => {
+                        const res = await deleteStudentAchievement(initialState, fd)
+                        if (res.status === 'success') {
+                          router.refresh()
+                        }
+                        return res
+                      }}
+                      itemLabel={item.title}
+                    />
                   </div>
                 </div>
               </div>
