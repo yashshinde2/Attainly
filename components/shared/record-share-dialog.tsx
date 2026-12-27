@@ -276,6 +276,13 @@ export function RecordShareDialog({
     setNotice('LinkedIn opened in a new tab. Paste your caption there to post.')
   }
 
+  const hiddenInstInEditedCaption = Boolean(
+    share &&
+      !showInstitutionName &&
+      captionEditedRef.current &&
+      preview?.institutionName &&
+      captionText.toLowerCase().includes(cleanCaptionText(preview.institutionName).toLowerCase()),
+  )
   const isCertification =
     preview?.recordType === 'STUDENT_CERTIFICATION' ||
     preview?.recordType === 'FACULTY_CERTIFICATION'
@@ -475,6 +482,11 @@ export function RecordShareDialog({
                   <p className="text-[13px] text-muted-foreground">
                     Copy your caption first, then paste it into LinkedIn after opening.
                   </p>
+                  {hiddenInstInEditedCaption && (
+                    <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-900 dark:text-amber-200">
+                      Your manually edited caption still mentions your institution name, which is currently hidden on the public page. Review or click a caption style to regenerate.
+                    </p>
+                  )}
                 </div>
               )}
 
