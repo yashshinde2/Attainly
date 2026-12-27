@@ -197,9 +197,9 @@ export async function updateInstitutionSharingPolicyService(
     defaultLinkExpirationDays: nextDefault,
     maxLinkExpirationDays: nextMax,
     futureControls: {
-      approvedEventPhotos: false,
-      winnerNameDisclosure: false,
-      externalRegistrationUrls: false,
+      approvedEventPhotos: patch.futureControls?.approvedEventPhotos ?? current.futureControls.approvedEventPhotos,
+      winnerNameDisclosure: patch.futureControls?.winnerNameDisclosure ?? current.futureControls.winnerNameDisclosure,
+      externalRegistrationUrls: patch.futureControls?.externalRegistrationUrls ?? current.futureControls.externalRegistrationUrls,
     },
     updatedAt: new Date().toISOString(),
     updatedByUserId: principal.userId,

@@ -9,13 +9,16 @@ import { isValidPublicTokenFormat } from '@/lib/public-verification/contracts'
 import { computeEffectiveExpirationDate } from '@/lib/public-verification/policy'
 import { evaluateInstitutionSharingPolicy, getActivePublicityGrants } from './policy-service'
 import {
+  isSafeHttpsExternalUrl,
   PUBLIC_EVENT_RECORD_TYPES,
   type AdminEventShareDTO,
   type AdminEventSharePreviewDTO,
   type EventRegistrationState,
+  type PublicEventMediaItem,
   type PublicEventProjection,
   type PublicEventRecordType,
   type PublicEventStats,
+  type PublicEventWinnerItem,
 } from '@/lib/public-verification/event-sharing'
 
 const eventRecordTypeSchema = z.enum(PUBLIC_EVENT_RECORD_TYPES)
@@ -467,6 +470,7 @@ export async function resolvePublicEventByTokenService(
     endsAtIso: '',
     registrationDeadlineIso: null,
     registrationState: 'CLOSED',
+    externalRegistrationUrl: null,
     venue: null,
     description: null,
     completionSummary: null,
@@ -474,12 +478,15 @@ export async function resolvePublicEventByTokenService(
     institutionName: null,
     eligibilitySummary: '',
     stats: null,
+    poster: null,
+    photos: [],
+    winners: [],
   })
   if (share.status === 'REVOKED') return baseUnavailable('REVOKED')
   if (share.status === 'DISABLED') return baseUnavailable('DISABLED')
   if (share.expiresAt && share.expiresAt.getTime() <= Date.now()) return baseUnavailable('EXPIRED')
 
-  const { evaluation } = await evaluateInstitutionSharingPolicy(
+  const { policy, evaluation } = await evaluateInstitutionSharingPolicy(
     share.institutionId,
     share.recordType,
   )
@@ -503,14 +510,86 @@ export async function resolvePublicEventByTokenService(
       registrationDeadline: true,
       capacity: true,
       eligibilityRoles: true,
+      externalRegistrationUrl: true,
+      externalRegistrationApproved: true,
       department: { select: { name: true } },
       institution: { select: { name: true } },
     },
   })
   if (!event || event.status === 'DRAFT') return baseUnavailable('UNAVAILABLE')
 
-  const stats = await loadEventStats(share.institutionId, event.id)
-  const registrationState = computeRegistrationState(event, stats.registrations)
+  const [stats, mediaRows, winnerRows] = await Promise.all([
+    loadEventStats(share.institutionId, event.id),
+    policy.futureControls.approvedEventPhotos
+      ? prisma.eventPublicMedia.findMany({
+          where: {
+            institutionId: share.institutionId,
+            eventId: event.id,
+            approvalStatus: 'APPROVED',
+          },
+          orderBy: [{ isCover: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+          select: { id: true, kind: true, mediaUrl: true, isCover: true, caption: true, altText: true },
+        })
+      : Promise.resolve([]),
+    policy.futureControls.winnerNameDisclosure
+      ? prisma.eventParticipation.findMany({
+          where: {
+            institutionId: share.institutionId,
+            eventId: event.id,
+            position: { not: null },
+            publicRecognitionApproved: true,
+          },
+          orderBy: { position: 'asc' },
+          select: {
+            position: true,
+            teamName: true,
+            publicDisplayName: true,
+            user: { select: { firstName: true, lastName: true } },
+          },
+        })
+      : Promise.resolve([]),
+  ])
+
+  const baseRegState = computeRegistrationState(event, stats.registrations)
+  const validExtReg =
+    policy.futureControls.externalRegistrationUrls &&
+    event.externalRegistrationApproved &&
+    isSafeHttpsExternalUrl(event.externalRegistrationUrl)
+      ? event.externalRegistrationUrl
+      : null
+  const registrationState: EventRegistrationState =
+    baseRegState === 'INSTITUTION_LOGIN_REQUIRED' && validExtReg
+      ? 'EXTERNAL_REGISTRATION'
+      : baseRegState
+
+  const posterRow = mediaRows.find((m) => m.kind === 'POSTER') || mediaRows.find((m) => m.isCover) || null
+  const poster: PublicEventMediaItem | null = posterRow
+    ? {
+        id: posterRow.id,
+        kind: posterRow.kind as 'POSTER' | 'PHOTO',
+        mediaUrl: posterRow.mediaUrl,
+        isCover: posterRow.isCover,
+        caption: posterRow.caption,
+        altText: posterRow.altText,
+      }
+    : null
+  const photos: PublicEventMediaItem[] = mediaRows
+    .filter((m) => m.kind === 'PHOTO')
+    .map((m) => ({
+      id: m.id,
+      kind: 'PHOTO',
+      mediaUrl: m.mediaUrl,
+      isCover: m.isCover,
+      caption: m.caption,
+      altText: m.altText,
+    }))
+  const winners: PublicEventWinnerItem[] = winnerRows.map((w) => ({
+    displayName: cleanText(w.publicDisplayName) || `${w.user.firstName} ${w.user.lastName}`.trim(),
+    position: w.position || 'Recognized',
+    teamName: cleanText(w.teamName),
+    departmentName: cleanText(event.department.name),
+  }))
+
   const eligibilitySummary =
     event.eligibilityRoles.length > 0
       ? `Open to authorized ${event.eligibilityRoles.map((r) => formatCategory(r)).join(', ')} members.`
@@ -529,6 +608,7 @@ export async function resolvePublicEventByTokenService(
     endsAtIso: event.endsAt.toISOString(),
     registrationDeadlineIso: event.registrationDeadline ? event.registrationDeadline.toISOString() : null,
     registrationState,
+    externalRegistrationUrl: baseRegState === 'INSTITUTION_LOGIN_REQUIRED' ? validExtReg : null,
     venue: event.mode === 'ONLINE' ? 'Online (access details provided after login)' : cleanText(event.venue),
     description: share.showDescription ? cleanText(event.description) : null,
     completionSummary: share.showDescription ? cleanText(event.completionSummary) : null,
@@ -539,5 +619,8 @@ export async function resolvePublicEventByTokenService(
         : null,
     eligibilitySummary,
     stats: share.showRecipientName ? stats : null,
+    poster,
+    photos,
+    winners,
   }
 }

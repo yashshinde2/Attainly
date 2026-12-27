@@ -340,15 +340,47 @@ export function PublicSharingSettingsPanel() {
             </div>
           </div>
 
-          {/* Locked Future Controls (Sprint 8.5B) */}
-          <div className="rounded-xl border border-dashed border-border bg-muted/20 p-4">
+          {/* Sprint 8.5B Publicity Controls (default OFF for privacy) */}
+          <div className="rounded-xl border border-border bg-muted/20 p-4">
             <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <Lock size={12} /> Coming in Sprint 8.5B (locked disabled)
+              <Lock size={12} /> Event Publicity &amp; Recognition Controls
             </p>
-            <div className="mt-2 grid gap-2 text-xs text-muted-foreground sm:grid-cols-3">
-              <span>• Approved event photographs (consent workflow pending)</span>
-              <span>• Winner name disclosure (privacy approval pending)</span>
-              <span>• External registration URLs (domain review pending)</span>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              {[
+                {
+                  key: 'approvedEventPhotos' as const,
+                  label: 'Approved event photographs',
+                  desc: 'Allow individually approved posters and photos on public event pages.',
+                },
+                {
+                  key: 'winnerNameDisclosure' as const,
+                  label: 'Winner name disclosure',
+                  desc: 'Allow consented winner names and teams (default aggregate counts only).',
+                },
+                {
+                  key: 'externalRegistrationUrls' as const,
+                  label: 'External registration URLs',
+                  desc: 'Allow approved HTTPS external registration links on upcoming events.',
+                },
+              ].map((ctrl) => (
+                <label key={ctrl.key} className="flex cursor-pointer items-start justify-between gap-2.5 rounded-lg border border-border bg-background p-3 text-xs">
+                  <span>
+                    <span className="block font-semibold text-foreground">{ctrl.label}</span>
+                    <span className="mt-0.5 block text-muted-foreground">{ctrl.desc}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={policy.futureControls[ctrl.key]}
+                    disabled={saving}
+                    onChange={(e) =>
+                      void savePolicy({
+                        futureControls: { [ctrl.key]: e.target.checked },
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#132249]"
+                  />
+                </label>
+              ))}
             </div>
           </div>
 
@@ -439,7 +471,7 @@ export function PublicSharingSettingsPanel() {
                     records.map((r) => (
                       <tr key={r.id}>
                         <td className="px-3 py-2.5 font-mono font-medium">{r.verificationRef}</td>
-                        <td className="px-3 py-2.5">{r.recordType.replace(/_/g, ' ')}</td>
+                        <td className="px-3 py-2.5">{r.recordType.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}</td>
                         <td className="px-3 py-2.5">{r.ownerName}</td>
                         <td className="px-3 py-2.5 font-mono text-muted-foreground">{r.tokenMasked}</td>
                         <td className="px-3 py-2.5">

@@ -21,11 +21,11 @@ export interface PublicSharingPolicy {
   showInstitutionLogo: boolean
   defaultLinkExpirationDays: number | null
   maxLinkExpirationDays: number | null
-  // Future sensitive workflows — explicitly locked disabled until Sprint 8.5B approval flows exist.
+  // Sprint 8.5B publicity governance flags — default strictly FALSE until institution opts in.
   futureControls: {
-    approvedEventPhotos: false
-    winnerNameDisclosure: false
-    externalRegistrationUrls: false
+    approvedEventPhotos: boolean
+    winnerNameDisclosure: boolean
+    externalRegistrationUrls: boolean
   }
   updatedAt: string | null
   updatedByUserId: string | null
@@ -76,6 +76,13 @@ export const publicSharingPolicyPatchSchema = z.object({
   showInstitutionLogo: z.boolean().optional(),
   defaultLinkExpirationDays: z.number().int().min(1).max(3650).nullable().optional(),
   maxLinkExpirationDays: z.number().int().min(1).max(3650).nullable().optional(),
+  futureControls: z
+    .object({
+      approvedEventPhotos: z.boolean().optional(),
+      winnerNameDisclosure: z.boolean().optional(),
+      externalRegistrationUrls: z.boolean().optional(),
+    })
+    .optional(),
 })
 
 export type PublicSharingPolicyPatch = z.infer<typeof publicSharingPolicyPatchSchema>
@@ -142,9 +149,18 @@ export function normalizePublicSharingPolicy(raw: unknown): PublicSharingPolicy 
     defaultLinkExpirationDays: maxDays && defaultDays ? Math.min(defaultDays, maxDays) : defaultDays,
     maxLinkExpirationDays: maxDays,
     futureControls: {
-      approvedEventPhotos: false,
-      winnerNameDisclosure: false,
-      externalRegistrationUrls: false,
+      approvedEventPhotos:
+        typeof obj.futureControls === 'object' && obj.futureControls !== null
+          ? (obj.futureControls as Record<string, unknown>).approvedEventPhotos === true
+          : false,
+      winnerNameDisclosure:
+        typeof obj.futureControls === 'object' && obj.futureControls !== null
+          ? (obj.futureControls as Record<string, unknown>).winnerNameDisclosure === true
+          : false,
+      externalRegistrationUrls:
+        typeof obj.futureControls === 'object' && obj.futureControls !== null
+          ? (obj.futureControls as Record<string, unknown>).externalRegistrationUrls === true
+          : false,
     },
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : null,
     updatedByUserId: typeof obj.updatedByUserId === 'string' ? obj.updatedByUserId : null,

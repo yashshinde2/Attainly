@@ -14,6 +14,7 @@ import { resolvePublicEventByTokenService } from '@/lib/server/public-verificati
 import { resolveTrustedPublicOrigin } from '@/lib/server/public-verification/origin'
 import { AttainlyLogo } from '@/components/shared/attainly-logo'
 import { VerificationQrCode } from '@/components/shared/verification-qr'
+import { PublicEventGallery } from '@/components/shared/public-event-gallery'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -157,6 +158,17 @@ export default async function PublicEventPage({
           </div>
 
           <div className="space-y-6 px-6 py-8 sm:px-8">
+            {data.poster && (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-800">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={data.poster.mediaUrl}
+                  alt={data.poster.altText || `${data.title} poster`}
+                  className="max-h-[420px] w-full object-cover"
+                />
+              </div>
+            )}
+
             <div>
               <h1 className="text-2xl font-bold leading-tight tracking-tight text-[#132249] dark:text-slate-50 sm:text-3xl">
                 {data.title}
@@ -241,26 +253,62 @@ export default async function PublicEventPage({
               </div>
             )}
 
+            {/* Approved Winner Recognition (only when authorized & non-empty) */}
+            {data.winners.length > 0 && (
+              <section aria-label="Approved winner recognition" className="space-y-3">
+                <h2 className="text-[12px] font-semibold uppercase tracking-wider text-slate-500">
+                  Winner Recognition
+                </h2>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {data.winners.map((w, idx) => (
+                    <div key={`${w.displayName}-${idx}`} className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5 dark:border-amber-900/40 dark:bg-amber-950/20">
+                      <p className="text-[12px] font-semibold text-amber-800 dark:text-amber-300">{w.position}</p>
+                      <p className="mt-0.5 text-[15px] font-bold text-[#132249] dark:text-slate-100">{w.displayName}</p>
+                      {(w.teamName || w.departmentName) && (
+                        <p className="mt-0.5 text-[12px] text-slate-600 dark:text-slate-400">
+                          {[w.teamName, w.departmentName].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Approved Event Photograph Gallery (only when authorized & non-empty) */}
+            {data.photos.length > 0 && <PublicEventGallery photos={data.photos} />}
+
             {/* Registration CTA (Upcoming only) */}
             {!isHighlights && !isCancelled && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4 dark:bg-slate-950/60">
                 <p className="text-[14px] text-slate-700 dark:text-slate-300">
-                  {data.registrationState === 'INSTITUTION_LOGIN_REQUIRED'
-                    ? 'Sign in with your institutional account to register.'
-                    : data.registrationState === 'DEADLINE_PASSED'
-                      ? 'Registration deadline has passed.'
-                      : data.registrationState === 'CAPACITY_REACHED'
-                        ? 'This event has reached full capacity.'
-                        : 'Registration is currently closed.'}
+                  {data.registrationState === 'EXTERNAL_REGISTRATION'
+                    ? 'Registration is hosted on an approved external HTTPS portal.'
+                    : data.registrationState === 'INSTITUTION_LOGIN_REQUIRED'
+                      ? 'Sign in with your institutional account to register.'
+                      : data.registrationState === 'DEADLINE_PASSED'
+                        ? 'Registration deadline has passed.'
+                        : data.registrationState === 'CAPACITY_REACHED'
+                          ? 'This event has reached full capacity.'
+                          : 'Registration is currently closed.'}
                 </p>
-                {data.registrationState === 'INSTITUTION_LOGIN_REQUIRED' && (
+                {data.registrationState === 'EXTERNAL_REGISTRATION' && data.externalRegistrationUrl ? (
+                  <a
+                    href={data.externalRegistrationUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[42px] items-center rounded-xl bg-[#132249] px-5 text-[14px] font-semibold text-white hover:opacity-95"
+                  >
+                    Register (External Site)
+                  </a>
+                ) : data.registrationState === 'INSTITUTION_LOGIN_REQUIRED' ? (
                   <Link
                     href="/login"
                     className="inline-flex min-h-[42px] items-center rounded-xl bg-[#132249] px-5 text-[14px] font-semibold text-white hover:opacity-95"
                   >
                     Sign in to Register
                   </Link>
-                )}
+                ) : null}
               </div>
             )}
 
