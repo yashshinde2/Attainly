@@ -229,7 +229,7 @@ export default async function PublicVerificationPage({
                 <p className="mt-3 flex items-center gap-2 text-[15px] text-slate-700 dark:text-slate-300">
                   <UserCheck size={16} className="text-[#ff5b33]" aria-hidden="true" />
                   <span>
-                    Awarded to{' '}
+                    {data.recipientVerb || 'Awarded to'}{' '}
                     <strong className="font-semibold text-slate-900 dark:text-slate-50">
                       {data.recipientName}
                     </strong>
@@ -273,6 +273,31 @@ export default async function PublicVerificationPage({
                   </dt>
                   <dd className="mt-1 text-[15px] font-medium text-slate-900 dark:text-slate-100">
                     {instName}
+                  </dd>
+                </div>
+              )}
+              {data.referenceNumber && (
+                <div>
+                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {data.recordType === 'FACULTY_PATENT'
+                      ? 'Patent Number'
+                      : data.recordType === 'FACULTY_RESEARCH_PAPER'
+                        ? 'DOI'
+                        : 'Reference Number'}
+                  </dt>
+                  <dd className="mt-1 break-all text-[14px] font-medium text-slate-900 dark:text-slate-100">
+                    {data.externalUrl ? (
+                      <a
+                        href={data.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#132249] underline hover:opacity-80 dark:text-slate-200"
+                      >
+                        {data.referenceNumber}
+                      </a>
+                    ) : (
+                      data.referenceNumber
+                    )}
                   </dd>
                 </div>
               )}

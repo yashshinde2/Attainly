@@ -1,21 +1,21 @@
 export const SUPPORTED_PUBLIC_VERIFICATION_RECORD_TYPES = [
   'STUDENT_ACHIEVEMENT',
   'STUDENT_CERTIFICATION',
+  'FACULTY_RESEARCH_PAPER',
+  'FACULTY_PATENT',
+  'FACULTY_FDP',
+  'FACULTY_CERTIFICATION',
+  'FACULTY_CONTRIBUTION',
 ] as const
 
 export type PublicVerificationRecordType =
   (typeof SUPPORTED_PUBLIC_VERIFICATION_RECORD_TYPES)[number]
 
 /**
- * Extensible registry for future Sprint 8.2+ faculty and institutional records.
- * Only types in SUPPORTED_PUBLIC_VERIFICATION_RECORD_TYPES are enabled for sharing now.
+ * Extensible registry for future Sprint 8.4+ institutional admin records.
+ * FacultyConsultancy is intentionally excluded (no dedicated public-disclosure consent flag).
  */
 export const FUTURE_PUBLIC_VERIFICATION_RECORD_TYPES = [
-  'FACULTY_CERTIFICATION',
-  'FACULTY_FDP',
-  'FACULTY_PUBLICATION',
-  'FACULTY_PATENT',
-  'FACULTY_AWARD',
   'ADMIN_EVENT',
   'ADMIN_ANNOUNCEMENT',
 ] as const
@@ -52,6 +52,9 @@ export interface PublicCredentialProjection {
   awardedAt: string | null
   verifiedAt: string | null
   recipientName: string | null
+  recipientVerb?: string | null
+  externalUrl?: string | null
+  referenceNumber?: string | null
   description: string | null
   institutionName: string | null
   consentedAt: string
@@ -100,6 +103,9 @@ export interface SharePreviewDTO {
   expiresAt?: string | null
   issuerCredentialId?: string | null
   recipientName: string | null
+  recipientVerb?: string | null
+  externalUrl?: string | null
+  referenceNumber?: string | null
   description: string | null
   institutionName: string | null
 }

@@ -13,7 +13,7 @@ import {
   ShieldOff,
   X,
 } from 'lucide-react'
-import { generateShareCaption, type CaptionStyle } from '@/lib/public-verification/captions'
+import { cleanCaptionText, generateShareCaption, type CaptionStyle } from '@/lib/public-verification/captions'
 import {
   buildLinkedInAddCertificationUrl,
   buildLinkedInShareUrl,
@@ -51,6 +51,7 @@ export function RecordShareDialog({
   const [captionCopied, setCaptionCopied] = useState(false)
   const [captionStyle, setCaptionStyle] = useState<CaptionStyle>('professional')
   const [captionText, setCaptionText] = useState('')
+  const captionEditedRef = useRef(false)
   const [showQr, setShowQr] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -104,6 +105,7 @@ export function RecordShareDialog({
 
   useEffect(() => {
     if (!share || !preview) return
+    if (captionEditedRef.current) return
     setCaptionText(
       generateShareCaption({
         recordType: preview.recordType,
@@ -274,10 +276,11 @@ export function RecordShareDialog({
     setNotice('LinkedIn opened in a new tab. Paste your caption there to post.')
   }
 
+  const isCertification =
+    preview?.recordType === 'STUDENT_CERTIFICATION' ||
+    preview?.recordType === 'FACULTY_CERTIFICATION'
   const linkedInProfileUrl =
-    share &&
-    share.status === 'ACTIVE' &&
-    preview?.recordType === 'STUDENT_CERTIFICATION'
+    share && share.status === 'ACTIVE' && isCertification
       ? buildLinkedInAddCertificationUrl({
           name: preview.title,
           organizationName: preview.issuingOrganization,
@@ -342,16 +345,21 @@ export function RecordShareDialog({
                 <p className="text-[13px] font-semibold text-emerald-700 dark:text-emerald-400">
                   {preview.authorityLabel}
                 </p>
-                <p className="text-[17px] font-semibold leading-snug text-foreground">{preview.title}</p>
+                <p className="text-[17px] font-semibold leading-snug break-words text-foreground">{cleanCaptionText(preview.title)}</p>
                 <p className="text-[14px] text-muted-foreground">
                   {[
-                    preview.issuingOrganization,
-                    showRecipientName ? preview.recipientName : null,
-                    showInstitutionName ? preview.institutionName : null,
+                    cleanCaptionText(preview.issuingOrganization),
+                    showRecipientName ? cleanCaptionText(preview.recipientName) : null,
+                    showInstitutionName ? cleanCaptionText(preview.institutionName) : null,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
+                {showDescription && preview.description && (
+                  <p className="pt-1 text-[13px] leading-relaxed text-muted-foreground">
+                    {cleanCaptionText(preview.description)}
+                  </p>
+                )}
               </div>
 
               <fieldset className="space-y-2.5">
@@ -410,9 +418,9 @@ export function RecordShareDialog({
               {/* Compact Summary Line */}
               <div className="flex items-start justify-between gap-3 border-l-4 border-[#ff5b33] pl-3.5">
                 <div className="min-w-0">
-                  <p className="truncate text-[17px] font-semibold text-foreground">{preview.title}</p>
+                  <p className="text-[17px] font-semibold leading-snug break-words text-foreground">{cleanCaptionText(preview.title)}</p>
                   <p className="mt-0.5 text-[13px] text-muted-foreground">
-                    {[preview.issuingOrganization, share.verificationRef].filter(Boolean).join(' · ')}
+                    {[cleanCaptionText(preview.issuingOrganization), share.verificationRef].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <span
@@ -438,7 +446,10 @@ export function RecordShareDialog({
                         <button
                           key={st}
                           type="button"
-                          onClick={() => setCaptionStyle(st)}
+                          onClick={() => {
+                            captionEditedRef.current = false
+                            setCaptionStyle(st)
+                          }}
                           className={`min-h-[30px] rounded-full px-3 text-[13px] font-medium transition ${
                             captionStyle === st
                               ? 'bg-[#132249] text-white dark:bg-slate-100 dark:text-slate-950'
@@ -454,7 +465,10 @@ export function RecordShareDialog({
                     id="linkedin-caption-editor"
                     rows={4}
                     value={captionText}
-                    onChange={(e) => setCaptionText(e.target.value)}
+                    onChange={(e) => {
+                      captionEditedRef.current = true
+                      setCaptionText(e.target.value)
+                    }}
                     aria-label="Editable LinkedIn caption"
                     className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-[15px] leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#132249]"
                   />

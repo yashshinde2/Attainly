@@ -1,7 +1,9 @@
 'use client'
 
 import { useActionState, useState } from 'react'
-import { Edit3, Plus } from 'lucide-react'
+import { Edit3, Plus, Share2 } from 'lucide-react'
+import { RecordShareDialog } from '@/components/shared/record-share-dialog'
+import type { PublicVerificationRecordType } from '@/lib/public-verification/contracts'
 import {
   addFacultyCertification,
   addFacultyFdpAction,
@@ -48,6 +50,12 @@ export function FacultyDevelopmentSection({
   const [certEditState, certEditAction, certEditPending] = useActionState(updateFacultyCertification, initialState)
   const [certDelState, certDelAction] = useActionState(deleteFacultyCertification, initialState)
   const [editingCertId, setEditingCertId] = useState<string | null>(null)
+  const [sharing, setSharing] = useState<{
+    recordType: PublicVerificationRecordType
+    recordId: string
+    recordTitle: string
+    verificationStatus: string
+  } | null>(null)
   const [selectedProgramType, setSelectedProgramType] = useState<string>('FDP')
 
   return (
@@ -173,7 +181,24 @@ export function FacultyDevelopmentSection({
                   </div>
                   <ReviewerFeedbackBanner status={f.verificationStatus} rejectionReason={f.rejectionReason} />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={f.verificationStatus !== 'VERIFIED'}
+                    title={f.verificationStatus !== 'VERIFIED' ? 'Only verified FDPs can be shared publicly.' : 'Share verified FDP'}
+                    onClick={() => {
+                      if (f.verificationStatus === 'VERIFIED') {
+                        setSharing({ recordType: 'FACULTY_FDP', recordId: f.id, recordTitle: f.title, verificationStatus: f.verificationStatus })
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                      f.verificationStatus === 'VERIFIED'
+                        ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                        : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                    }`}
+                  >
+                    <Share2 size={12} aria-hidden="true" /> Share
+                  </button>
                   <button type="button" onClick={() => setEditingFdpId(f.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
                     <Edit3 size={12} /> Edit
                   </button>
@@ -259,7 +284,24 @@ export function FacultyDevelopmentSection({
                   </div>
                   <ReviewerFeedbackBanner status={c.verificationStatus} rejectionReason={c.rejectionReason} />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={c.verificationStatus !== 'VERIFIED'}
+                    title={c.verificationStatus !== 'VERIFIED' ? 'Only verified certifications can be shared publicly.' : 'Share verified certification'}
+                    onClick={() => {
+                      if (c.verificationStatus === 'VERIFIED') {
+                        setSharing({ recordType: 'FACULTY_CERTIFICATION', recordId: c.id, recordTitle: c.name, verificationStatus: c.verificationStatus })
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                      c.verificationStatus === 'VERIFIED'
+                        ? 'bg-[#132249]/10 text-[#132249] hover:bg-[#132249]/15 dark:bg-slate-800 dark:text-slate-100'
+                        : 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                    }`}
+                  >
+                    <Share2 size={12} aria-hidden="true" /> Share
+                  </button>
                   <button type="button" onClick={() => setEditingCertId(c.id)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10">
                     <Edit3 size={12} /> Edit
                   </button>
@@ -270,6 +312,15 @@ export function FacultyDevelopmentSection({
           )}
         </div>
       </section>
+      {sharing && (
+        <RecordShareDialog
+          recordType={sharing.recordType}
+          recordId={sharing.recordId}
+          recordTitle={sharing.recordTitle}
+          verificationStatus={sharing.verificationStatus}
+          onClose={() => setSharing(null)}
+        />
+      )}
     </div>
   )
 }

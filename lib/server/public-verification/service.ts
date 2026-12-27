@@ -63,8 +63,21 @@ interface AuthoritativeRecordData {
   expiresAt?: Date | null
   issuerCredentialId?: string | null
   recipientName: string
+  recipientVerb: string
+  externalUrl?: string | null
+  referenceNumber?: string | null
   description: string | null
   institutionName: string
+  extraIneligibilityReason?: string | null
+}
+
+function normalizeDoiUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const doi = trimmed.replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')
+  if (!/^10\.\d{4,9}\/[^\s]+$/.test(doi)) return null
+  return `https://doi.org/${doi}`
 }
 
 function generatePublicToken(): string {
@@ -197,6 +210,7 @@ async function loadAuthoritativeRecord(params: {
         awardedAt: ach.awardedAt,
         verifiedAt: ach.verifiedAt,
         recipientName: `${ach.studentProfile.user.firstName} ${ach.studentProfile.user.lastName}`.trim(),
+        recipientVerb: 'Awarded to',
         description: truncateDescription(ach.description),
         institutionName: ach.institution.name,
       }
@@ -254,8 +268,284 @@ async function loadAuthoritativeRecord(params: {
         expiresAt: cert.expiresAt,
         issuerCredentialId: cert.credentialId ?? null,
         recipientName: `${cert.studentProfile.user.firstName} ${cert.studentProfile.user.lastName}`.trim(),
+        recipientVerb: 'Completed by',
         description: truncateDescription(skillsSummary),
         institutionName: cert.institution.name,
+      }
+    }
+
+    case 'FACULTY_RESEARCH_PAPER': {
+      const paper = await prisma.facultyResearchPaper.findFirst({
+        where: {
+          institutionId: params.institutionId,
+          id: params.recordId,
+          ...(params.expectedOwnerUserId
+            ? { facultyProfile: { userId: params.expectedOwnerUserId } }
+            : {}),
+        },
+        select: {
+          title: true,
+          publication: true,
+          doi: true,
+          publishedAt: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          version: true,
+          institution: { select: { name: true } },
+          facultyProfile: {
+            select: {
+              userId: true,
+              user: { select: { firstName: true, lastName: true, isActive: true } },
+            },
+          },
+        },
+      })
+      if (!paper) return null
+      return {
+        ownerUserId: paper.facultyProfile.userId,
+        ownerActive: paper.facultyProfile.user.isActive,
+        sourceVersion: paper.version,
+        verificationStatus: paper.verificationStatus,
+        recordTypeLabel: 'Research Publication',
+        authorityKind: 'EXTERNALLY_ISSUED_VERIFIED',
+        authorityLabel: 'Published Externally · Verified by Institution',
+        authorityExplanation:
+          'This publication record was reviewed and verified by an authorized institutional reviewer. Verify indexing or journal status directly with the publisher.',
+        title: paper.title,
+        issuingOrganization: paper.publication ?? null,
+        categoryLabel: 'Research Publication',
+        statusBadge: 'Verified Publication',
+        awardedAt: paper.publishedAt,
+        verifiedAt: paper.verifiedAt,
+        recipientName: `${paper.facultyProfile.user.firstName} ${paper.facultyProfile.user.lastName}`.trim(),
+        recipientVerb: 'Authored by',
+        externalUrl: normalizeDoiUrl(paper.doi),
+        referenceNumber: paper.doi?.trim() || null,
+        description: null,
+        institutionName: paper.institution.name,
+      }
+    }
+
+    case 'FACULTY_PATENT': {
+      const patent = await prisma.facultyPatent.findFirst({
+        where: {
+          institutionId: params.institutionId,
+          id: params.recordId,
+          ...(params.expectedOwnerUserId
+            ? { facultyProfile: { userId: params.expectedOwnerUserId } }
+            : {}),
+        },
+        select: {
+          title: true,
+          patentNumber: true,
+          status: true,
+          filedAt: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          version: true,
+          institution: { select: { name: true } },
+          facultyProfile: {
+            select: {
+              userId: true,
+              user: { select: { firstName: true, lastName: true, isActive: true } },
+            },
+          },
+        },
+      })
+      if (!patent) return null
+      const normStatus = (patent.status ?? '').trim().toUpperCase()
+      const isGranted = normStatus === 'GRANTED'
+      const isPublished = normStatus === 'PUBLISHED'
+      const discloseable = isGranted || isPublished
+      return {
+        ownerUserId: patent.facultyProfile.userId,
+        ownerActive: patent.facultyProfile.user.isActive,
+        sourceVersion: patent.version,
+        verificationStatus: patent.verificationStatus,
+        recordTypeLabel: isGranted ? 'Granted Patent' : isPublished ? 'Published Patent' : 'Patent Application',
+        authorityKind: 'EXTERNALLY_ISSUED_VERIFIED',
+        authorityLabel: isGranted
+          ? 'Granted Patent · Verified by Institution'
+          : isPublished
+            ? 'Published Patent · Verified by Institution'
+            : 'Unpublished Patent Application',
+        authorityExplanation:
+          'Only published or granted patents may be shared publicly. Unpublished applications and confidential technical details remain private.',
+        title: patent.title,
+        issuingOrganization: null,
+        categoryLabel: 'Patent',
+        statusBadge: isGranted ? 'Granted' : isPublished ? 'Published' : 'Filed (Private)',
+        awardedAt: patent.filedAt,
+        verifiedAt: patent.verifiedAt,
+        recipientName: `${patent.facultyProfile.user.firstName} ${patent.facultyProfile.user.lastName}`.trim(),
+        recipientVerb: 'Invented by',
+        referenceNumber: discloseable ? patent.patentNumber?.trim() || null : null,
+        description: null,
+        institutionName: patent.institution.name,
+        extraIneligibilityReason: discloseable
+          ? null
+          : 'Unpublished patent applications (Filed) remain private by default and cannot be shared publicly.',
+      }
+    }
+
+    case 'FACULTY_FDP': {
+      const fdp = await prisma.facultyDevelopmentProgram.findFirst({
+        where: {
+          institutionId: params.institutionId,
+          id: params.recordId,
+          ...(params.expectedOwnerUserId
+            ? { facultyProfile: { userId: params.expectedOwnerUserId } }
+            : {}),
+        },
+        select: {
+          programType: true,
+          title: true,
+          organizer: true,
+          mode: true,
+          durationDays: true,
+          startDate: true,
+          endDate: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          version: true,
+          institution: { select: { name: true } },
+          facultyProfile: {
+            select: {
+              userId: true,
+              user: { select: { firstName: true, lastName: true, isActive: true } },
+            },
+          },
+        },
+      })
+      if (!fdp) return null
+      const summaryParts = [
+        fdp.durationDays ? `${fdp.durationDays} day${fdp.durationDays === 1 ? '' : 's'}` : null,
+        fdp.mode ? formatCategoryLabel(fdp.mode) : null,
+      ].filter(Boolean)
+      return {
+        ownerUserId: fdp.facultyProfile.userId,
+        ownerActive: fdp.facultyProfile.user.isActive,
+        sourceVersion: fdp.version,
+        verificationStatus: fdp.verificationStatus,
+        recordTypeLabel: formatCategoryLabel(fdp.programType) || 'Faculty Development Programme',
+        authorityKind: 'EXTERNALLY_ISSUED_VERIFIED',
+        authorityLabel: 'Completed · Verified by Institution',
+        authorityExplanation:
+          'This Faculty Development Programme completion record was reviewed and verified by an authorized institutional reviewer.',
+        title: fdp.title,
+        issuingOrganization: fdp.organizer,
+        categoryLabel: formatCategoryLabel(fdp.programType) || 'FDP',
+        statusBadge: summaryParts.length > 0 ? summaryParts.join(' · ') : 'Completed',
+        awardedAt: fdp.endDate ?? fdp.startDate,
+        verifiedAt: fdp.verifiedAt,
+        recipientName: `${fdp.facultyProfile.user.firstName} ${fdp.facultyProfile.user.lastName}`.trim(),
+        recipientVerb: 'Completed by',
+        description: null,
+        institutionName: fdp.institution.name,
+      }
+    }
+
+    case 'FACULTY_CERTIFICATION': {
+      const cert = await prisma.facultyCertification.findFirst({
+        where: {
+          institutionId: params.institutionId,
+          id: params.recordId,
+          ...(params.expectedOwnerUserId
+            ? { facultyProfile: { userId: params.expectedOwnerUserId } }
+            : {}),
+        },
+        select: {
+          name: true,
+          issuer: true,
+          issuedAt: true,
+          expiresAt: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          version: true,
+          institution: { select: { name: true } },
+          facultyProfile: {
+            select: {
+              userId: true,
+              user: { select: { firstName: true, lastName: true, isActive: true } },
+            },
+          },
+        },
+      })
+      if (!cert) return null
+      return {
+        ownerUserId: cert.facultyProfile.userId,
+        ownerActive: cert.facultyProfile.user.isActive,
+        sourceVersion: cert.version,
+        verificationStatus: cert.verificationStatus,
+        recordTypeLabel: 'Faculty Certification',
+        authorityKind: 'EXTERNALLY_ISSUED_VERIFIED',
+        authorityLabel: 'Issued Externally · Verified by Institution',
+        authorityExplanation:
+          'This professional certification was issued by the external organization listed above and verified by an authorized institutional reviewer.',
+        title: cert.name,
+        issuingOrganization: cert.issuer ?? null,
+        categoryLabel: 'Certification',
+        statusBadge: 'Verified Certification',
+        awardedAt: cert.issuedAt,
+        verifiedAt: cert.verifiedAt,
+        expiresAt: cert.expiresAt,
+        recipientName: `${cert.facultyProfile.user.firstName} ${cert.facultyProfile.user.lastName}`.trim(),
+        recipientVerb: 'Completed by',
+        description: null,
+        institutionName: cert.institution.name,
+      }
+    }
+
+    case 'FACULTY_CONTRIBUTION': {
+      const contrib = await prisma.facultyContribution.findFirst({
+        where: {
+          institutionId: params.institutionId,
+          id: params.recordId,
+          ...(params.expectedOwnerUserId
+            ? { facultyProfile: { userId: params.expectedOwnerUserId } }
+            : {}),
+        },
+        select: {
+          contributionType: true,
+          title: true,
+          organizationOrBody: true,
+          role: true,
+          startDate: true,
+          endDate: true,
+          description: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          version: true,
+          institution: { select: { name: true } },
+          facultyProfile: {
+            select: {
+              userId: true,
+              user: { select: { firstName: true, lastName: true, isActive: true } },
+            },
+          },
+        },
+      })
+      if (!contrib) return null
+      return {
+        ownerUserId: contrib.facultyProfile.userId,
+        ownerActive: contrib.facultyProfile.user.isActive,
+        sourceVersion: contrib.version,
+        verificationStatus: contrib.verificationStatus,
+        recordTypeLabel: 'Academic Contribution',
+        authorityKind: 'VERIFIED_BY_INSTITUTION',
+        authorityLabel: 'Verified by Institution',
+        authorityExplanation:
+          'This academic or institutional service contribution was reviewed and verified by an authorized institutional reviewer.',
+        title: contrib.title,
+        issuingOrganization: contrib.organizationOrBody ?? null,
+        categoryLabel: formatCategoryLabel(contrib.contributionType),
+        statusBadge: contrib.role || formatCategoryLabel(contrib.contributionType),
+        awardedAt: contrib.endDate ?? contrib.startDate,
+        verifiedAt: contrib.verifiedAt,
+        recipientName: `${contrib.facultyProfile.user.firstName} ${contrib.facultyProfile.user.lastName}`.trim(),
+        recipientVerb: 'Contributed by',
+        description: truncateDescription(contrib.description),
+        institutionName: contrib.institution.name,
       }
     }
   }
@@ -272,15 +562,26 @@ function getEligibilityReason(record: AuthoritativeRecordData): string | null {
   if (record.verificationStatus !== 'VERIFIED') {
     return 'Only institution-verified records are eligible for public verification links.'
   }
+  if (record.extraIneligibilityReason) {
+    return record.extraIneligibilityReason
+  }
   return null
 }
 
-function requiredReadPermission(recordType: PublicVerificationRecordType): string {
-  switch (recordType) {
-    case 'STUDENT_ACHIEVEMENT':
-      return 'achievement:read_own'
-    case 'STUDENT_CERTIFICATION':
-      return 'achievement:read_own'
+function assertReadPermissionForType(
+  principal: AuthenticatedPrincipal,
+  recordType: PublicVerificationRecordType,
+): void {
+  if (recordType === 'STUDENT_ACHIEVEMENT' || recordType === 'STUDENT_CERTIFICATION') {
+    requirePermission(principal, 'achievement:read_own')
+    return
+  }
+  const hasAny =
+    principal.permissions.includes('faculty_profile:read_own') ||
+    principal.permissions.includes('faculty_research:read_own') ||
+    principal.permissions.includes('faculty_fdp:read_own')
+  if (!hasAny) {
+    requirePermission(principal, 'faculty_profile:read_own')
   }
 }
 
@@ -289,7 +590,7 @@ export async function previewPublicVerificationService(
   rawInput: unknown,
 ): Promise<SharePreviewDTO> {
   const data = previewShareSchema.parse(rawInput)
-  requirePermission(principal, requiredReadPermission(data.recordType))
+  assertReadPermissionForType(principal, data.recordType)
 
   const record = await loadAuthoritativeRecord({
     institutionId: principal.institutionId,
@@ -321,6 +622,9 @@ export async function previewPublicVerificationService(
     expiresAt: toIsoDate(record.expiresAt ?? null),
     issuerCredentialId: record.issuerCredentialId ?? null,
     recipientName: record.recipientName,
+    recipientVerb: record.recipientVerb,
+    externalUrl: record.externalUrl ?? null,
+    referenceNumber: record.referenceNumber ?? null,
     description: record.description,
     institutionName: record.institutionName,
   }
@@ -352,7 +656,7 @@ export async function enablePublicVerificationService(
   rawInput: unknown,
 ): Promise<OwnerShareRecordDTO> {
   const data = enableShareSchema.parse(rawInput)
-  requirePermission(principal, requiredReadPermission(data.recordType))
+  assertReadPermissionForType(principal, data.recordType)
 
   const record = await loadAuthoritativeRecord({
     institutionId: principal.institutionId,
@@ -656,7 +960,7 @@ export async function resolvePublicVerificationByTokenService(
   })
   if (!record) return baseInvalid('NOT_FOUND')
   if (!record.ownerActive) return baseInvalid('ACCOUNT_INACTIVE', record.recordTypeLabel)
-  if (record.verificationStatus !== 'VERIFIED') {
+  if (record.verificationStatus !== 'VERIFIED' || record.extraIneligibilityReason) {
     return baseInvalid('INELIGIBLE', record.recordTypeLabel)
   }
   if (record.sourceVersion !== share.sourceVersion) {
@@ -678,6 +982,9 @@ export async function resolvePublicVerificationByTokenService(
     awardedAt: toIsoDate(record.awardedAt),
     verifiedAt: toIsoDate(record.verifiedAt),
     recipientName: share.showRecipientName ? record.recipientName : null,
+    recipientVerb: record.recipientVerb,
+    externalUrl: record.externalUrl ?? null,
+    referenceNumber: record.referenceNumber ?? null,
     description: share.showDescription ? record.description : null,
     institutionName: share.showInstitutionName ? record.institutionName : null,
     consentedAt: share.consentedAt.toISOString(),
