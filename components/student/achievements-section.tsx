@@ -118,9 +118,15 @@ export function StudentAchievementsSection({
   const [draftActionError, setDraftActionError] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState(activeQuery)
   const [draftTitle, setDraftTitle] = useState('')
+  const [wizardBusy, setWizardBusy] = useState(false)
+  const [wizardDirty, setWizardDirty] = useState(false)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const addFormRef = useRef<HTMLFormElement>(null)
-  const isAddFormDirty = showAddForm && draftTitle.trim().length > 0 && addState.status !== 'success'
+  const isAddFormDirty =
+    showAddForm &&
+    (achievementEvidenceEnabled
+      ? wizardDirty
+      : draftTitle.trim().length > 0 && addState.status !== 'success')
   useUnsavedChangesGuard(isAddFormDirty)
   const formRule = getAchievementFormRule(selectedCatCode)
 
@@ -152,14 +158,16 @@ export function StudentAchievementsSection({
           <button
             type="button"
             aria-expanded={showAddForm}
+            disabled={showAddForm && achievementEvidenceEnabled && wizardBusy}
             onClick={() => {
+              if (showAddForm && achievementEvidenceEnabled && wizardBusy) return
               if (showAddForm && isAddFormDirty) {
                 setConfirmDiscardOpen(true)
                 return
               }
               setShowAddForm((v) => !v)
             }}
-            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-4 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white"
+            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--ink)] px-4 text-[15px] font-semibold text-[var(--surface)] transition hover:bg-[#394edb] hover:text-white disabled:opacity-50"
           >
             {showAddForm ? <X size={16} /> : <Plus size={16} />}
             {showAddForm ? 'Close Form' : 'Log Achievement'}
@@ -174,6 +182,8 @@ export function StudentAchievementsSection({
           setConfirmDiscardOpen(false)
           setDraftTitle('')
           setSelectedSubcategory('')
+          setWizardDirty(false)
+          setResumedDraft(null)
           setShowAddForm(false)
         }}
       />
@@ -257,7 +267,19 @@ export function StudentAchievementsSection({
           categories={categories}
           initialDrafts={initialDrafts}
           initialHydratedDraft={resumedDraft}
+          onBusyChange={setWizardBusy}
+          onDirtyChange={setWizardDirty}
+          onRequestClose={() => {
+            if (wizardBusy) return
+            if (wizardDirty) {
+              setConfirmDiscardOpen(true)
+              return
+            }
+            setResumedDraft(null)
+            setShowAddForm(false)
+          }}
           onClose={() => {
+            setWizardDirty(false)
             setResumedDraft(null)
             setShowAddForm(false)
           }}

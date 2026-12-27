@@ -29,6 +29,11 @@ export const draftEventPhotoSchema = z.object({
 
 export const saveAchievementDraftSchema = z.object({
   draftId: z.string().trim().min(1).max(120).optional(),
+  clientDraftId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{12,64}$/, 'Invalid client draft identifier.')
+    .optional(),
   expectedVersion: z.number().int().positive().optional(),
   targetAchievementId: z.string().trim().min(1).max(120).nullable().optional(),
   title: z.string().trim().max(180).default(''),
@@ -843,31 +848,76 @@ export async function saveAchievementDraftService(
     })
   }
 
-  return prisma.achievementDraft.create({
-    data: {
-      institutionId: principal.institutionId,
-      studentProfileId: profile.id,
-      targetAchievementId: data.targetAchievementId ?? null,
-      title: data.title,
-      category: data.category,
-      categoryCode: data.categoryCode ?? null,
-      subcategory: data.subcategory ?? null,
-      status: data.status,
-      participationLevel: data.participationLevel ?? null,
-      teamType: data.teamType ?? null,
-      teamName: data.teamName ?? null,
-      result: data.result ?? null,
-      organizer: data.organizer ?? null,
-      role: data.role ?? null,
-      description: data.description ?? null,
-      awardedAt: data.awardedAt ?? null,
-      primaryCertificateDocumentId: data.primaryCertificateDocumentId ?? null,
-      eventPhotosJson: data.eventPhotos as unknown as object,
-      supportingDocsJson: data.supportingDocumentIds as unknown as object,
-      workflowState: 'DRAFT',
-      lastSavedAt: now,
-    },
-  })
+  const createData = {
+    ...(data.clientDraftId ? { id: data.clientDraftId } : {}),
+    institutionId: principal.institutionId,
+    studentProfileId: profile.id,
+    targetAchievementId: data.targetAchievementId ?? null,
+    title: data.title,
+    category: data.category,
+    categoryCode: data.categoryCode ?? null,
+    subcategory: data.subcategory ?? null,
+    status: data.status,
+    participationLevel: data.participationLevel ?? null,
+    teamType: data.teamType ?? null,
+    teamName: data.teamName ?? null,
+    result: data.result ?? null,
+    organizer: data.organizer ?? null,
+    role: data.role ?? null,
+    description: data.description ?? null,
+    awardedAt: data.awardedAt ?? null,
+    primaryCertificateDocumentId: data.primaryCertificateDocumentId ?? null,
+    eventPhotosJson: data.eventPhotos as unknown as object,
+    supportingDocsJson: data.supportingDocumentIds as unknown as object,
+    workflowState: 'DRAFT',
+    lastSavedAt: now,
+  }
+
+  if (data.clientDraftId) {
+    // Idempotent create: prevent duplicate drafts on timeout-after-commit or repeated clicks
+    const existing = await prisma.achievementDraft.findUnique({
+      where: {
+        institutionId_id: {
+          institutionId: principal.institutionId,
+          id: data.clientDraftId,
+        },
+      },
+    })
+    if (existing) {
+      if (existing.studentProfileId !== profile.id) {
+        throw new ClientError('Draft identifier conflicts with another record.', 409)
+      }
+      if (existing.workflowState !== 'DRAFT') {
+        throw new ClientError(
+          'This achievement draft has already been submitted or discarded. Reload Achievements to continue.',
+          409,
+        )
+      }
+      return existing
+    }
+    try {
+      return await prisma.achievementDraft.create({ data: createData })
+    } catch (err) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : ''
+      if (code === 'P2002') {
+        const raced = await prisma.achievementDraft.findUnique({
+          where: {
+            institutionId_id: {
+              institutionId: principal.institutionId,
+              id: data.clientDraftId,
+            },
+          },
+        })
+        if (raced && raced.studentProfileId === profile.id && raced.workflowState === 'DRAFT') {
+          return raced
+        }
+        throw new ClientError('Draft identifier conflicts with an existing record.', 409)
+      }
+      throw err
+    }
+  }
+
+  return prisma.achievementDraft.create({ data: createData })
 }
 
 export async function getOwnAchievementDraftByIdService(

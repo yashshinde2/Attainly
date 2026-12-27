@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -130,17 +130,7 @@ async function uploadDocumentFile(file: File): Promise<{ doc: OwnedDocItem; reus
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 45_000)
   let res: Response
-  try {
-    res = await fetch('/api/documents', { method: 'POST', body: fd, signal: controller.signal })
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Upload timed out. Please check your connection and try again.')
-    }
-    throw err
-  } finally {
-    clearTimeout(timer)
-  }
-  const json = (await res.json()) as {
+  let json: {
     error?: string
     duplicateDetected?: boolean
     existingDocument?: {
@@ -156,6 +146,25 @@ async function uploadDocumentFile(file: File): Promise<{ doc: OwnedDocItem; reus
     mimeType?: string
     sizeBytes?: number
     scanStatus?: string
+  }
+  try {
+    res = await fetch('/api/documents', { method: 'POST', body: fd, signal: controller.signal })
+    // Keep the 45-second timeout active until response-body parsing completes
+    json = (await res.json()) as typeof json
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Upload timed out while waiting for the server response. Please check your connection and try again.')
+    }
+    if (err instanceof SyntaxError) {
+      throw new Error('Upload response was incomplete or invalid. Please check your uploaded documents before retrying.')
+    }
+    throw new Error(
+      err instanceof Error && err.message
+        ? `Upload failed: ${err.message}. Please check your connection and try again.`
+        : 'Upload failed due to a network error. Please check your connection and try again.',
+    )
+  } finally {
+    clearTimeout(timer)
   }
   if (!res.ok) {
     throw new Error(json.error || 'Upload failed.')
@@ -194,13 +203,25 @@ export function AchievementEvidenceWizard({
   initialDrafts = [],
   initialHydratedDraft = null,
   onClose,
+  onRequestClose,
+  onBusyChange,
+  onDirtyChange,
 }: {
   categories: AchievementCategoryConfig[]
   initialDrafts?: AchievementDraftSummary[]
   initialHydratedDraft?: HydratedAchievementDraft | null
   onClose: () => void
+  onRequestClose?: () => void
+  onBusyChange?: (busy: boolean) => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const router = useRouter()
+  const clientDraftIdRef = useRef<string>(
+    initialHydratedDraft?.id ??
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `draft_${crypto.randomUUID().replace(/-/g, '')}`
+        : `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`),
+  )
   const [step, setStep] = useState<1 | 2 | 3 | 4>(
     initialHydratedDraft?.primaryCertificate ? 2 : 1,
   )
@@ -287,6 +308,29 @@ export function AchievementEvidenceWizard({
     initialHydratedDraft ? `Resumed draft: ${initialHydratedDraft.title || 'Untitled draft'}` : null,
   )
   const isBusy = uploadingCert || uploadingPhoto || saving || submitting
+  const isDirty =
+    saveState !== 'saved' &&
+    Boolean(
+      title.trim() ||
+        organizer.trim() ||
+        awardedAt ||
+        certDoc ||
+        photos.length > 0 ||
+        description.trim() ||
+        result.trim() ||
+        teamName.trim() ||
+        subcategory.trim(),
+    )
+
+  useEffect(() => {
+    onBusyChange?.(isBusy)
+    return () => onBusyChange?.(false)
+  }, [isBusy, onBusyChange])
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+    return () => onDirtyChange?.(false)
+  }, [isDirty, onDirtyChange])
 
   async function handleCertFile(file: File | undefined) {
     if (!file || operationLockRef.current) return
@@ -423,7 +467,9 @@ export function AchievementEvidenceWizard({
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          ...(draftId ? { draftId, expectedVersion: draftVersion } : {}),
+          ...(draftId
+            ? { draftId, expectedVersion: draftVersion }
+            : { clientDraftId: clientDraftIdRef.current }),
           title: title.trim(),
           category: mapConfigToLegacyCategory(categoryCode),
           categoryCode,
@@ -546,7 +592,17 @@ export function AchievementEvidenceWizard({
                   : 'Not saved yet — stored securely on server'}
           </p>
         </div>
-        <button type="button" disabled={isBusy} onClick={onClose} aria-label="Close achievement wizard" className="rounded-lg p-1.5 hover:bg-muted disabled:opacity-40">
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => {
+            if (isBusy) return
+            if (onRequestClose) onRequestClose()
+            else onClose()
+          }}
+          aria-label="Close achievement wizard"
+          className="rounded-lg p-1.5 hover:bg-muted disabled:opacity-40"
+        >
           <X size={16} />
         </button>
       </div>
@@ -559,8 +615,9 @@ export function AchievementEvidenceWizard({
             <button
               key={lbl}
               type="button"
+              disabled={isBusy}
               onClick={() => setStep(s)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+              className={`rounded-full px-3 py-1 text-xs font-medium transition disabled:opacity-50 ${
                 step === s
                   ? 'bg-primary text-primary-foreground'
                   : 'border border-border bg-background text-muted-foreground hover:bg-muted'
@@ -603,7 +660,7 @@ export function AchievementEvidenceWizard({
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
                 className="sr-only"
-                disabled={uploadingCert}
+                disabled={isBusy}
                 onChange={(e) => {
                   const f = e.target.files?.[0]
                   e.target.value = ''
@@ -613,8 +670,9 @@ export function AchievementEvidenceWizard({
             </label>
             <button
               type="button"
+              disabled={isBusy}
               onClick={() => void openExistingDocs()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-50"
             >
               <FileText size={13} /> Choose Existing Document
             </button>
@@ -983,7 +1041,7 @@ export function AchievementEvidenceWizard({
       {/* Footer Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
         <div className="flex gap-2">
-          <button type="button" disabled={step === 1} onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs disabled:opacity-40">
+          <button type="button" disabled={step === 1 || isBusy} onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs disabled:opacity-40">
             <ArrowLeft size={13} /> Back
           </button>
           <button type="button" disabled={isBusy} onClick={() => void saveDraft()} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-50">
@@ -991,7 +1049,7 @@ export function AchievementEvidenceWizard({
           </button>
         </div>
         {step < 4 ? (
-          <button type="button" onClick={() => setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4)} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground">
+          <button type="button" disabled={isBusy} onClick={() => setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4)} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-50">
             Next <ArrowRight size={13} />
           </button>
         ) : (
