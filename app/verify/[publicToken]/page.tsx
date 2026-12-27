@@ -12,7 +12,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { resolvePublicVerificationByTokenService } from '@/lib/server/public-verification/service'
-import { buildPublicVerificationUrl } from '@/lib/server/public-verification/origin'
+import { buildPublicVerificationUrl, resolveTrustedPublicOrigin } from '@/lib/server/public-verification/origin'
 import { VerificationQrCode } from '@/components/shared/verification-qr'
 import type { PublicVerificationResolutionState } from '@/lib/public-verification/contracts'
 
@@ -38,6 +38,7 @@ export async function generateMetadata({
   const canonicalUrl = buildPublicVerificationUrl(publicToken)
   const ogDescription = `${result.authorityLabel}${result.institutionName ? ` · ${result.institutionName}` : ''}`
   return {
+    metadataBase: new URL(resolveTrustedPublicOrigin()),
     title: `${result.title} — Verified Credential | Attainly`,
     description: ogDescription,
     alternates: { canonical: canonicalUrl },

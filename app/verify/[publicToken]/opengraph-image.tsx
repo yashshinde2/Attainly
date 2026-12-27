@@ -126,8 +126,9 @@ export default async function OpenGraphImage({
             {data.title.length > 72 ? `${data.title.slice(0, 69)}…` : data.title}
           </div>
           {data.recipientName && (
-            <div style={{ fontSize: '28px', color: '#334155' }}>
-              Awarded to <strong style={{ color: '#0f172a' }}>{data.recipientName}</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '28px', color: '#334155' }}>
+              <span>Awarded to</span>
+              <strong style={{ color: '#0f172a' }}>{data.recipientName}</strong>
             </div>
           )}
         </div>
