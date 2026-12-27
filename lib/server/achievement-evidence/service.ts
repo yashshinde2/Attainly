@@ -553,12 +553,18 @@ export async function addAchievementEventPhoto(input: {
       select: { id: true, displayOrder: true, isCover: true },
     })
 
-    // Increment parent achievement version so stale reviewer decisions are rejected
-    await tx.achievement.update({
-      where: { institutionId_id: { institutionId: input.principal.institutionId, id: ach.id } },
+    // Increment parent achievement version atomically so stale reviewer decisions cannot slip past
+    const bumped = await tx.achievement.updateMany({
+      where: {
+        institutionId: input.principal.institutionId,
+        id: ach.id,
+        version: input.expectedVersion,
+      },
       data: { version: { increment: 1 } },
-      select: { id: true },
     })
+    if (bumped.count !== 1) {
+      throw new ClientError('This achievement was modified or reviewed in another session. Refresh and try again.', 409)
+    }
 
     await tx.achievementEvidenceAuditLog.create({
       data: {
@@ -629,12 +635,18 @@ export async function removeAchievementEventPhoto(input: {
       select: { id: true },
     })
 
-    // Increment parent achievement version so stale reviewer decisions are rejected
-    await tx.achievement.update({
-      where: { institutionId_id: { institutionId: input.principal.institutionId, id: input.achievementId } },
+    // Increment parent achievement version atomically so stale reviewer decisions cannot slip past
+    const bumped = await tx.achievement.updateMany({
+      where: {
+        institutionId: input.principal.institutionId,
+        id: input.achievementId,
+        version: input.expectedVersion,
+      },
       data: { version: { increment: 1 } },
-      select: { id: true },
     })
+    if (bumped.count !== 1) {
+      throw new ClientError('This achievement was modified or reviewed in another session. Refresh and try again.', 409)
+    }
 
     await tx.achievementEvidenceAuditLog.create({
       data: {

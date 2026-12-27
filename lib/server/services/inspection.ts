@@ -253,36 +253,57 @@ async function writeInspectionZip(
     }
     const [existingPapers, existingCerts, existingInterns, existingEvents] = await Promise.all([
       paperIds.size > 0
-        ? prisma.studentResearchPaper.findMany({ where: { institutionId, id: { in: [...paperIds] } }, select: { id: true } })
+        ? prisma.studentResearchPaper.findMany({
+            where: { institutionId, id: { in: [...paperIds] } },
+            select: { id: true, studentProfile: { select: { userId: true, departmentId: true } } },
+          })
         : Promise.resolve([]),
       certIds.size > 0
-        ? prisma.studentCertification.findMany({ where: { institutionId, id: { in: [...certIds] } }, select: { id: true } })
+        ? prisma.studentCertification.findMany({
+            where: { institutionId, id: { in: [...certIds] } },
+            select: { id: true, studentProfile: { select: { userId: true, departmentId: true } } },
+          })
         : Promise.resolve([]),
       internIds.size > 0
-        ? prisma.studentInternship.findMany({ where: { institutionId, id: { in: [...internIds] } }, select: { id: true } })
+        ? prisma.studentInternship.findMany({
+            where: { institutionId, id: { in: [...internIds] } },
+            select: { id: true, studentProfile: { select: { userId: true, departmentId: true } } },
+          })
         : Promise.resolve([]),
       eventIds.size > 0
-        ? prisma.event.findMany({ where: { institutionId, id: { in: [...eventIds] } }, select: { id: true } })
+        ? prisma.event.findMany({
+            where: { institutionId, id: { in: [...eventIds] } },
+            select: { id: true, departmentId: true },
+          })
         : Promise.resolve([]),
     ])
-    const validPaperIds = new Set(existingPapers.map((r) => r.id))
-    const validCertIds = new Set(existingCerts.map((r) => r.id))
-    const validInternIds = new Set(existingInterns.map((r) => r.id))
-    const validEventIds = new Set(existingEvents.map((r) => r.id))
+    const validPaperById = new Map(existingPapers.map((r) => [r.id, r.studentProfile]))
+    const validCertById = new Map(existingCerts.map((r) => [r.id, r.studentProfile]))
+    const validInternById = new Map(existingInterns.map((r) => [r.id, r.studentProfile]))
+    const validEventById = new Map(existingEvents.map((r) => [r.id, r.departmentId]))
+
+    const inEffectiveDept = (deptId: string | null | undefined): boolean => {
+      if (effectiveDeptIds === null) return true
+      return Boolean(deptId && effectiveDeptIds.includes(deptId))
+    }
 
     const hasVerifiedIndependentEntity = (docMeta: (typeof candidateDocsRaw)[number] | undefined): boolean => {
       if (!docMeta?.entityType || !docMeta.entityId) return false
       if (docMeta.entityType === 'RESEARCH_PAPER' || docMeta.entityType === 'STUDENT_RESEARCH_PAPER') {
-        return validPaperIds.has(docMeta.entityId)
+        const sp = validPaperById.get(docMeta.entityId)
+        return Boolean(sp && sp.userId === docMeta.ownerUserId && inEffectiveDept(sp.departmentId))
       }
       if (docMeta.entityType === 'CERTIFICATION' || docMeta.entityType === 'STUDENT_CERTIFICATION') {
-        return validCertIds.has(docMeta.entityId)
+        const sp = validCertById.get(docMeta.entityId)
+        return Boolean(sp && sp.userId === docMeta.ownerUserId && inEffectiveDept(sp.departmentId))
       }
       if (docMeta.entityType === 'INTERNSHIP' || docMeta.entityType === 'STUDENT_INTERNSHIP') {
-        return validInternIds.has(docMeta.entityId)
+        const sp = validInternById.get(docMeta.entityId)
+        return Boolean(sp && sp.userId === docMeta.ownerUserId && inEffectiveDept(sp.departmentId))
       }
       if (docMeta.entityType === 'EVENT' || docMeta.entityType === 'EVENT_DOCUMENT') {
-        return validEventIds.has(docMeta.entityId)
+        if (!validEventById.has(docMeta.entityId)) return false
+        return inEffectiveDept(validEventById.get(docMeta.entityId))
       }
       return false
     }
