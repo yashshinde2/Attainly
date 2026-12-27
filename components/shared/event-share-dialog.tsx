@@ -277,6 +277,13 @@ export function EventShareDialog({
                     </div>
                   </div>
                   <textarea id="event-caption" rows={4} value={captionText} onChange={(e) => { captionEditedRef.current = true; setCaptionText(e.target.value) }} className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-[15px]" />
+                  {captionEditedRef.current &&
+                    ((!showInstitutionName && preview.institutionName && captionText.toLowerCase().includes(preview.institutionName.trim().toLowerCase())) ||
+                      (!showStats && recordType === 'ADMIN_EVENT_HIGHLIGHTS' && /\b(confirmed attendance|participant|team)\b/i.test(captionText))) && (
+                      <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-900 dark:text-amber-200">
+                        Your manually edited caption may still contain details that are now hidden on the public event page. Review it or click a caption style to regenerate.
+                      </p>
+                    )}
                 </div>
               )}
               <details className="border-t border-border pt-3">

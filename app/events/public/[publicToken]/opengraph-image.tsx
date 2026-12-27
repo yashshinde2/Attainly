@@ -78,7 +78,7 @@ export default async function EventOpenGraphImage({
             </span>
             <span style={{ fontSize: '24px', color: '#475569' }}>
               {isHighlights && data.stats && data.stats.confirmedAttendance > 0
-                ? `${data.stats.confirmedAttendance} Confirmed Attendees · ${dateLabel}`
+                ? `${data.stats.confirmedAttendance} Confirmed Attendee${data.stats.confirmedAttendance === 1 ? '' : 's'} · ${dateLabel}`
                 : [dateLabel, data.venue].filter(Boolean).join(' · ')}
             </span>
           </div>

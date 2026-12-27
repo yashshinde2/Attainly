@@ -65,6 +65,12 @@ describe('Sprint 8.4 — Admin Event Announcements, Highlights & Public Event Pa
       roleId: 'role_admin',
       permissions: ['event:manage', 'institution:manage'],
     }
+    const pFacultyEventCreator: AuthenticatedPrincipal = {
+      userId: adminA.id,
+      institutionId: instA,
+      roleId: 'role_faculty',
+      permissions: ['event:create', 'event:enter_results'],
+    }
 
     const eventIds: string[] = []
     try {
@@ -128,9 +134,18 @@ describe('Sprint 8.4 — Admin Event Announcements, Highlights & Public Event Pa
         }),
       )
 
-      // 2. Cross-institution isolation
+      // 2. Cross-institution isolation & event:create-only denial
       await assert.rejects(() =>
         getAdminEventShareStateService(pAdminB, pubEvt.id, 'ADMIN_EVENT_ANNOUNCEMENT'),
+      )
+      await assert.rejects(
+        () =>
+          enableAdminEventShareService(pFacultyEventCreator, {
+            eventId: pubEvt.id,
+            recordType: 'ADMIN_EVENT_ANNOUNCEMENT',
+            consentAccepted: true,
+          }),
+        /institution administrator/i,
       )
 
       // 3. Capacity reached check on published event + zero doc path leak

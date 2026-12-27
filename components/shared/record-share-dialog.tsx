@@ -283,6 +283,13 @@ export function RecordShareDialog({
       preview?.institutionName &&
       captionText.toLowerCase().includes(cleanCaptionText(preview.institutionName).toLowerCase()),
   )
+  const hiddenNameInEditedCaption = Boolean(
+    share &&
+      !showRecipientName &&
+      captionEditedRef.current &&
+      preview?.recipientName &&
+      captionText.toLowerCase().includes(cleanCaptionText(preview.recipientName).toLowerCase()),
+  )
   const isCertification =
     preview?.recordType === 'STUDENT_CERTIFICATION' ||
     preview?.recordType === 'FACULTY_CERTIFICATION'
@@ -482,9 +489,15 @@ export function RecordShareDialog({
                   <p className="text-[13px] text-muted-foreground">
                     Copy your caption first, then paste it into LinkedIn after opening.
                   </p>
-                  {hiddenInstInEditedCaption && (
+                  {(hiddenInstInEditedCaption || hiddenNameInEditedCaption) && (
                     <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-900 dark:text-amber-200">
-                      Your manually edited caption still mentions your institution name, which is currently hidden on the public page. Review or click a caption style to regenerate.
+                      Your manually edited caption still mentions{' '}
+                      {hiddenInstInEditedCaption && hiddenNameInEditedCaption
+                        ? 'your name and institution name'
+                        : hiddenNameInEditedCaption
+                          ? 'your name'
+                          : 'your institution name'}
+                      , which {hiddenInstInEditedCaption && hiddenNameInEditedCaption ? 'are' : 'is'} currently hidden on the public page. Review or click a caption style to regenerate.
                     </p>
                   )}
                 </div>

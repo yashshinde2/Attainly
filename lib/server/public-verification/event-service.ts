@@ -62,13 +62,21 @@ function formatCategory(raw: string | null | undefined): string {
     .replace(/\b\w/g, (ch) => ch.toUpperCase())
 }
 
+/**
+ * External event publicity requires institutional administration authority
+ * (`institution:manage`) or an explicit future `event:manage` permission.
+ * `event:create` alone is granted to Faculty and Department Coordinators for
+ * internal event creation and MUST NOT grant unrestricted external publicity.
+ */
 function assertEventSharePermission(principal: AuthenticatedPrincipal): void {
   const allowed =
-    principal.permissions.includes('event:manage') ||
-    principal.permissions.includes('event:create') ||
-    principal.permissions.includes('institution:manage')
+    principal.permissions.includes('institution:manage') ||
+    principal.permissions.includes('event:manage')
   if (!allowed) {
-    throw new ClientError('You do not have permission to publish public event links.', 403)
+    throw new ClientError(
+      'External public event sharing requires institution administrator permission.',
+      403,
+    )
   }
 }
 
