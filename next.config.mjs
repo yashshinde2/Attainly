@@ -3,6 +3,7 @@ import withPWAInit, { runtimeCaching as defaultRuntimeCaching } from '@ducanh291
 const withPWA = withPWAInit({
   dest: 'public',
   register: false,
+  cacheStartUrl: false,
   reloadOnOnline: false,
   disable: process.env.NODE_ENV !== 'production',
   fallbacks: { document: '/offline.html' },
@@ -12,20 +13,33 @@ const withPWA = withPWAInit({
     clientsClaim: true,
     cleanupOutdatedCaches: true,
     runtimeCaching: [
+      // Never give the App Router HTML in place of a Flight response.
+      // Keep this matcher self-contained for Workbox serialization.
       {
-        urlPattern: ({ url }) =>
-          url.pathname === '/' ||
-          url.pathname.startsWith('/maintenance') ||
-          url.pathname.startsWith('/admin') ||
-          url.pathname.startsWith('/student') ||
-          url.pathname.startsWith('/faculty') ||
-          url.pathname.startsWith('/change-password') ||
-          url.pathname.startsWith('/login'),
+        urlPattern: ({ request, url }) =>
+          url.origin === self.location.origin &&
+          (request.headers.has('RSC') || url.searchParams.has('_rsc')),
+        handler: 'NetworkOnly',
+      },
+      {
+        urlPattern: ({ request, url }) =>
+          request.mode === 'navigate' && (
+            url.pathname === '/' ||
+            url.pathname.startsWith('/responsibilities') ||
+            url.pathname.startsWith('/maintenance') ||
+            url.pathname.startsWith('/admin') ||
+            url.pathname.startsWith('/student') ||
+            url.pathname.startsWith('/faculty') ||
+            url.pathname.startsWith('/change-password') ||
+            url.pathname.startsWith('/login')
+          ),
         handler: 'NetworkOnly',
         options: { precacheFallback: { fallbackURL: '/offline.html' } },
       },
       {
-        urlPattern: ({ url }) => url.pathname.startsWith('/api'),
+        urlPattern: ({ url }) => url.pathname.startsWith('/api') ||
+          /^\/(?:admin|student|faculty|responsibilities|login|change-password|maintenance)(?:\/|$)/.test(url.pathname) ||
+          url.pathname === '/',
         handler: 'NetworkOnly',
       },
       ...defaultRuntimeCaching,

@@ -128,11 +128,21 @@ test('Phase 13A.6: PwaInstallProvider exposes Install Now when prompt ready and 
   assert.match(manifestSrc, /maskable/)
 })
 
-test('Phase 13A.6 / 13C.9: PortalShell closes menus on navigation and prefetches only on intent', () => {
+test('Phase 13A.6 / 13C.9: PortalShell closes menus on navigation and avoids speculative private route requests', () => {
   const appShellSrc = readFileSync(join(ROOT, 'components/app-shell.tsx'), 'utf8')
   const portalShellSrc = readFileSync(join(ROOT, 'components/shared/portal-shell.tsx'), 'utf8')
   assert.ok(appShellSrc.includes('<PortalShell'))
   assert.match(portalShellSrc, /useEffect\(\(\)\s*=>\s*\{\s*setOpenMenu\(null\)\s*\},\s*\[pathname\]\)/)
   assert.ok(portalShellSrc.includes('prefetch={false}'))
-  assert.ok(portalShellSrc.includes('onMouseEnter={() => router.prefetch(sub.href)}'))
+  assert.doesNotMatch(portalShellSrc, /router\.prefetch\(/)
+  assert.ok(portalShellSrc.includes('Open page directly'))
+})
+
+test('Portal navigation is present in server HTML and does not depend on an open React menu', () => {
+  const shell = readFileSync(join(ROOT, 'components/shared/portal-shell.tsx'), 'utf8')
+  assert.match(shell, /<details[^>]*data-portal-menu/)
+  assert.match(shell, /<summary/)
+  assert.ok(shell.includes("mobileMenu('People'"))
+  assert.ok(shell.includes('destinations(item.menuItems)'))
+  assert.doesNotMatch(shell, /openMenu === item\.id &&/)
 })

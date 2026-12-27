@@ -21,7 +21,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react'
 import { SessionGuard } from '@/components/shared/session-guard'
 import { performCentralizedLogout } from '@/lib/client-logout'
 import { InstallPrompt } from '@/components/install-prompt'
@@ -109,6 +109,36 @@ export function PortalShell({
   const pathname = usePathname()
   const router = useRouter()
   const meta = PORTAL_META[portal]
+  // Menu links unmount as soon as they are clicked. Track the transition
+  // in the persistent shell so the destination remains recoverable.
+  const [pending, startNavigation] = useTransition()
+  const [destination, setDestination] = useState('')
+  const [slow, setSlow] = useState(false)
+
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(() => setSlow(true), 5000)
+    return () => window.clearTimeout(timer)
+  }, [pending, destination])
+
+  function navigate(href: string) {
+    setSlow(false)
+    setDestination(href)
+    startNavigation(() => router.push(href))
+  }
+
+  // Next invokes onNavigate only for ordinary same-origin transitions.
+  // Leave downloads, external URLs and modified clicks to the browser.
+  function portalLink(href: string) {
+    return {
+      href,
+      onNavigate(event: { preventDefault(): void }) {
+        if (!href.startsWith('/') || href.startsWith('//')) return
+        event.preventDefault()
+        navigate(href)
+      },
+    }
+  }
 
   const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [isMobileViewport, setIsMobileViewport] = useState(false)
@@ -178,9 +208,9 @@ export function PortalShell({
     const q = globalSearch.trim()
     if (!q) return
     setOpenMenu(null)
-    if (portal === 'admin') router.push(`/admin/students?q=${encodeURIComponent(q)}`)
-    else if (portal === 'student') router.push(`/student/documents?q=${encodeURIComponent(q)}`)
-    else router.push(`/faculty/documents?q=${encodeURIComponent(q)}`)
+    if (portal === 'admin') navigate(`/admin/students?q=${encodeURIComponent(q)}`)
+    else if (portal === 'student') navigate(`/student/documents?q=${encodeURIComponent(q)}`)
+    else navigate(`/faculty/documents?q=${encodeURIComponent(q)}`)
   }
 
   const initials =
@@ -299,23 +329,68 @@ export function PortalShell({
     userEmail.toLowerCase().endsWith('.attainly.demo') ||
     institutionName.includes('(Synthetic Demo)')
 
-  const activeSheetItems =
-    openMenu === 'mobile-more'
-      ? allItems.map((i) => ({ label: i.label, href: i.href }))
-      : openMenu === 'add'
-        ? createItems.map((c) => ({ label: c.label, href: c.href, hint: c.hint }))
-        : openMenu === 'portfolio' && portal === 'faculty' && permittedHrefs.has('/faculty/events')
-          ? [
-              ...(topItems.find((t) => t.id === openMenu)?.menuItems ?? []),
-              ...pickPermitted(['/faculty/events']),
-            ]
-          : topItems.find((t) => t.id === openMenu)?.menuItems ?? []
+  const activeSheetItems = createItems
+  const portfolio = topItems.find((item) => item.id === 'portfolio')?.menuItems ?? []
+
+  // Native disclosures and server-rendered anchors remain usable before
+  // hydration. Enhance them with outside-click and keyboard dismissal.
+  useEffect(() => {
+    function dismiss(event: Event) {
+      for (const menu of document.querySelectorAll<HTMLDetailsElement>('details[data-portal-menu][open]')) {
+        if (!menu.contains(event.target as Node)) menu.open = false
+      }
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [])
+
+  function destinations(items: Array<{ label: string; href: string }>) {
+    return items.map((item) => (
+      <Link
+        key={item.href}
+        {...portalLink(item.href)}
+        prefetch={false}
+        aria-current={pathname === item.href ? 'page' : undefined}
+        onClick={(event) => {
+          const menu = event.currentTarget.closest('details')
+          if (menu) menu.open = false
+        }}
+        className={`flex min-h-[44px] items-center rounded-xl px-3 py-2 text-[15px] font-medium transition ${
+          pathname === item.href || (item.href !== `/${portal}` && pathname.startsWith(item.href + '/'))
+            ? 'bg-[var(--pale)] font-semibold text-[var(--focus)]'
+            : 'text-foreground hover:bg-[var(--canvas)]'
+        }`}
+      >
+        {item.label}
+      </Link>
+    ))
+  }
+
+  function mobileMenu(label: string, icon: ReactNode, items: Array<{ label: string; href: string }>) {
+    return (
+      <details data-portal-menu="" name="portal-nav" className="flex-1">
+        <summary className="flex min-h-[54px] cursor-pointer list-none flex-col items-center justify-center gap-1 text-xs font-semibold text-[var(--subtle)] [&::-webkit-details-marker]:hidden">
+          {icon}<span>{label}</span>
+        </summary>
+        <div className="absolute inset-x-0 bottom-full max-h-[75dvh] overflow-y-auto rounded-t-2xl border border-[var(--stroke)] bg-[var(--surface)] p-3 shadow-xl">
+          {destinations(items)}
+        </div>
+      </details>
+    )
+  }
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 870px)')
     const sync = () => setIsMobileViewport(mq.matches)
     sync()
     const onBreakpointChange = () => {
+      document.querySelectorAll<HTMLDetailsElement>('details[data-portal-menu][open]').forEach((menu) => {
+        menu.open = false
+      })
       setIsMobileViewport(mq.matches)
       setOpenMenu(null)
     }
@@ -335,7 +410,7 @@ export function PortalShell({
   }, [openMenu, isMobileViewport])
 
   const isMobileSheetOpen = Boolean(
-    isMobileViewport && openMenu && !['search', 'profile'].includes(openMenu) && activeSheetItems.length > 0,
+    isMobileViewport && openMenu === 'add' && activeSheetItems.length > 0,
   )
 
   useEffect(() => {
@@ -367,6 +442,11 @@ export function PortalShell({
         return
       }
       if (e.key === 'Escape') {
+        const menu = document.querySelector<HTMLDetailsElement>('details[data-portal-menu][open]')
+        if (menu) {
+          menu.open = false
+          menu.querySelector('summary')?.focus()
+        }
         setOpenMenu(null)
         return
       }
@@ -395,7 +475,7 @@ export function PortalShell({
       <header ref={headerRef} className="sticky top-0 z-40 border-b border-[var(--stroke)] bg-[var(--surface)]">
         <div className="mx-auto flex h-[64px] w-full max-w-[1360px] items-center gap-2 px-3 sm:px-4 min-[871px]:h-[76px] min-[871px]:gap-2 lg:gap-5 lg:px-6">
           <Link
-            href={`/${portal}`}
+            {...portalLink(`/${portal}`)}
             prefetch={false}
             aria-label="Attainly workspace home"
             className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
@@ -409,56 +489,29 @@ export function PortalShell({
               const active = isTopItemActive(item)
               if (item.menuItems && item.menuItems.length > 0) {
                 return (
-                  <div key={item.id} className="relative flex h-full items-center">
-                    <button
-                      type="button"
-                      aria-expanded={openMenu === item.id}
-                      aria-haspopup="menu"
-                      onClick={() => setOpenMenu((m) => (m === item.id ? null : item.id))}
-                      className={`relative flex h-full items-center gap-1 whitespace-nowrap text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] lg:text-[14px] xl:gap-1.5 xl:text-[15px] ${
+                  <details key={item.id} name="portal-nav" data-portal-menu="" className="relative h-full">
+                    <summary
+                      onClick={() => setOpenMenu(null)}
+                      className={`relative flex h-full cursor-pointer list-none [&::-webkit-details-marker]:hidden items-center gap-1 whitespace-nowrap text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] lg:text-[14px] xl:gap-1.5 xl:text-[15px] ${
                         active ? 'text-foreground' : 'text-[var(--subtle)] hover:text-foreground'
                       }`}
                     >
                       <span>{item.label}</span>
                       <ChevronDown size={15} aria-hidden="true" />
                       {active && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t bg-[#ff6036]" aria-hidden="true" />}
-                    </button>
-
-                    {openMenu === item.id && (
-                      <div
-                        role="menu"
-                        className="absolute left-0 top-[calc(100%+6px)] z-50 w-72 rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-2 shadow-xl"
-                      >
-                        {item.menuItems.map((sub) => (
-                          <Link
-                            key={sub.href}
-                            href={sub.href}
-                            prefetch={false}
-                            role="menuitem"
-                            onMouseEnter={() => router.prefetch(sub.href)}
-                            onClick={() => setOpenMenu(null)}
-                            className={`flex min-h-[44px] items-center rounded-xl px-3 py-2 text-[15px] font-medium transition ${
-                              pathname.startsWith(sub.href)
-                                ? 'bg-[var(--pale)] font-semibold text-[var(--focus)]'
-                                : 'text-foreground hover:bg-[var(--canvas)]'
-                            }`}
-                          >
-                            {sub.label}
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                    </summary>
+                    <div className={`absolute top-[calc(100%+6px)] z-50 max-h-[75dvh] w-72 overflow-y-auto rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-2 shadow-xl ${item.id === 'management' ? 'right-0' : 'left-0'}`}>
+                      {destinations(item.menuItems)}
+                    </div>
+                  </details>
                 )
               }
 
               return (
                 <Link
                   key={item.id}
-                  href={item.href ?? `/${portal}`}
+                  {...portalLink(item.href ?? `/${portal}`)}
                   prefetch={false}
-                  onMouseEnter={() => item.href && router.prefetch(item.href)}
-                  onFocus={() => item.href && router.prefetch(item.href)}
                   aria-current={active ? 'page' : undefined}
                   className={`relative flex h-full items-center whitespace-nowrap text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] lg:text-[14px] xl:text-[15px] ${
                     active ? 'text-foreground' : 'text-[var(--subtle)] hover:text-foreground'
@@ -493,7 +546,7 @@ export function PortalShell({
             </button>
 
             <Link
-              href={meta.notificationsHref}
+              {...portalLink(meta.notificationsHref)}
               prefetch={false}
               aria-label="Notifications"
               title="Notifications"
@@ -534,7 +587,7 @@ export function PortalShell({
                   <div className="mt-1 space-y-0.5">
                     {portal !== 'admin' && (
                       <Link
-                        href={`/${portal}/profile`}
+                        {...portalLink(`/${portal}/profile`)}
                         prefetch={false}
                         role="menuitem"
                         onClick={() => setOpenMenu(null)}
@@ -544,7 +597,7 @@ export function PortalShell({
                       </Link>
                     )}
                     <Link
-                      href={`/${portal}`}
+                      {...portalLink(`/${portal}`)}
                       prefetch={false}
                       role="menuitem"
                       onClick={() => setOpenMenu(null)}
@@ -553,7 +606,7 @@ export function PortalShell({
                       <Home size={16} aria-hidden="true" /> Workspace Overview
                     </Link>
                     <Link
-                      href="/"
+                      {...portalLink('/')}
                       prefetch={false}
                       role="menuitem"
                       onClick={() => setOpenMenu(null)}
@@ -599,7 +652,7 @@ export function PortalShell({
                     {createItems.map((c) => (
                       <Link
                         key={c.href}
-                        href={c.href}
+                        {...portalLink(c.href)}
                         prefetch={false}
                         role="menuitem"
                         onClick={() => setOpenMenu(null)}
@@ -645,7 +698,7 @@ export function PortalShell({
                   {searchResults.map((r) => (
                     <Link
                       key={`${r.category}-${r.id}`}
-                      href={r.href}
+                      {...portalLink(r.href)}
                       prefetch={false}
                       onClick={() => setOpenMenu(null)}
                       className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-[var(--canvas)]"
@@ -662,6 +715,13 @@ export function PortalShell({
                 </div>
               )}
             </div>
+          </div>
+        )}
+        {pending && (
+          <div role="status" className="absolute inset-x-0 top-full bg-[var(--surface)] px-4 py-2 text-center text-sm shadow">
+            {slow ? (
+              <>Taking longer than expected. <a className="font-semibold underline" href={destination}>Open page directly</a></>
+            ) : 'Opening page…'}
           </div>
         )}
       </header>
@@ -685,7 +745,7 @@ export function PortalShell({
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg font-bold text-foreground">
-                {openMenu === 'add' ? (portal === 'admin' ? 'Quick actions' : 'Add record') : 'All destinations'}
+                {portal === 'admin' ? 'Quick actions' : 'Add record'}
               </h2>
               <button
                 ref={sheetCloseRef}
@@ -701,7 +761,7 @@ export function PortalShell({
               {activeSheetItems.map((item) => (
                 <Link
                   key={item.href}
-                  href={item.href}
+                  {...portalLink(item.href)}
                   prefetch={false}
                   onClick={() => setOpenMenu(null)}
                   className={`block rounded-xl px-3.5 py-3 ${
@@ -729,19 +789,17 @@ export function PortalShell({
       >
         {portal === 'student' && (
           <>
-            <Link href="/student" prefetch={false} aria-current={pathname === '/student' ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname === '/student' ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            <Link {...portalLink('/student')} prefetch={false} aria-current={pathname === '/student' ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname === '/student' ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <Home size={19} aria-hidden="true" /><span>Home</span>
             </Link>
-            <Link href="/student/academics" prefetch={false} aria-current={pathname.startsWith('/student/academics') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/student/academics') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            <Link {...portalLink('/student/academics')} prefetch={false} aria-current={pathname.startsWith('/student/academics') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/student/academics') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <BookOpen size={19} aria-hidden="true" /><span>Academics</span>
             </Link>
             <button type="button" aria-label="Add record" onClick={() => setOpenMenu((m) => (m === 'add' ? null : 'add'))} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--ink)] text-[var(--surface)] shadow-sm">
               <Plus size={22} aria-hidden="true" />
             </button>
-            <button type="button" onClick={() => setOpenMenu((m) => (m === 'portfolio' ? null : 'portfolio'))} className="flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold text-[var(--subtle)]">
-              <Briefcase size={19} aria-hidden="true" /><span>Portfolio</span>
-            </button>
-            <Link href="/student/events" prefetch={false} aria-current={pathname.startsWith('/student/events') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/student/events') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            {mobileMenu('Portfolio', <Briefcase size={19} aria-hidden="true" />, portfolio)}
+            <Link {...portalLink('/student/events')} prefetch={false} aria-current={pathname.startsWith('/student/events') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/student/events') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <CalendarDays size={19} aria-hidden="true" /><span>Events</span>
             </Link>
           </>
@@ -749,31 +807,29 @@ export function PortalShell({
 
         {portal === 'faculty' && (
           <>
-            <Link href="/faculty" prefetch={false} aria-current={pathname === '/faculty' ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname === '/faculty' ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            <Link {...portalLink('/faculty')} prefetch={false} aria-current={pathname === '/faculty' ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname === '/faculty' ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <Home size={19} aria-hidden="true" /><span>Home</span>
             </Link>
-            <Link href="/faculty/experience" prefetch={false} aria-current={pathname.startsWith('/faculty/experience') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/faculty/experience') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            <Link {...portalLink('/faculty/experience')} prefetch={false} aria-current={pathname.startsWith('/faculty/experience') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/faculty/experience') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <BookOpen size={19} aria-hidden="true" /><span>Teaching</span>
             </Link>
             <button type="button" aria-label="Add record" onClick={() => setOpenMenu((m) => (m === 'add' ? null : 'add'))} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--ink)] text-[var(--surface)] shadow-sm">
               <Plus size={22} aria-hidden="true" />
             </button>
-            <Link href="/faculty/research" prefetch={false} aria-current={pathname.startsWith('/faculty/research') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/faculty/research') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            <Link {...portalLink('/faculty/research')} prefetch={false} aria-current={pathname.startsWith('/faculty/research') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/faculty/research') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <FlaskConical size={19} aria-hidden="true" /><span>Research</span>
             </Link>
-            <button type="button" onClick={() => setOpenMenu((m) => (m === 'portfolio' ? null : 'portfolio'))} className="flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold text-[var(--subtle)]">
-              <Briefcase size={19} aria-hidden="true" /><span>Portfolio</span>
-            </button>
+            {mobileMenu('Portfolio', <Briefcase size={19} aria-hidden="true" />, [...portfolio, ...pickPermitted(['/faculty/events'])])}
           </>
         )}
 
         {portal === 'admin' && (
           <>
-            <Link href="/admin" prefetch={false} aria-current={pathname === '/admin' ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname === '/admin' ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+            <Link {...portalLink('/admin')} prefetch={false} aria-current={pathname === '/admin' ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname === '/admin' ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
               <Home size={19} aria-hidden="true" /><span>Overview</span>
             </Link>
             {permittedHrefs.has('/admin/verifications') && (
-              <Link href="/admin/verifications" prefetch={false} aria-current={pathname.startsWith('/admin/verifications') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/admin/verifications') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+              <Link {...portalLink('/admin/verifications')} prefetch={false} aria-current={pathname.startsWith('/admin/verifications') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/admin/verifications') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
                 <CheckSquare size={19} aria-hidden="true" /><span>Verify</span>
               </Link>
             )}
@@ -781,17 +837,13 @@ export function PortalShell({
               <Plus size={22} aria-hidden="true" />
             </button>
             {permittedHrefs.has('/admin/students') ? (
-              <Link href="/admin/students" prefetch={false} aria-current={pathname.startsWith('/admin/students') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/admin/students') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
-                <UsersRound size={19} aria-hidden="true" /><span>People</span>
-              </Link>
+              mobileMenu('People', <UsersRound size={19} aria-hidden="true" />, pickPermitted(['/admin/students', '/admin/faculty', '/admin/people']))
             ) : permittedHrefs.has('/admin/reports') ? (
-              <Link href="/admin/reports" prefetch={false} aria-current={pathname.startsWith('/admin/reports') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/admin/reports') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
+              <Link {...portalLink('/admin/reports')} prefetch={false} aria-current={pathname.startsWith('/admin/reports') ? 'page' : undefined} className={`flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold ${pathname.startsWith('/admin/reports') ? 'text-[var(--focus)]' : 'text-[var(--subtle)]'}`}>
                 <BarChart3 size={19} aria-hidden="true" /><span>Reports</span>
               </Link>
             ) : null}
-            <button type="button" onClick={() => setOpenMenu((m) => (m === 'mobile-more' ? null : 'mobile-more'))} className="flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold text-[var(--subtle)]">
-              <LayoutGrid size={19} aria-hidden="true" /><span>More</span>
-            </button>
+            {mobileMenu('More', <LayoutGrid size={19} aria-hidden="true" />, allItems)}
           </>
         )}
       </nav>

@@ -12,7 +12,18 @@ describe('Sprint 7.3.1 — Draft Creation Idempotency & Isolation', () => {
     const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? process.env.DIRECT_URL ?? ''
     await assertSafeDisposablePgTargets(runtimeUrl, adminUrl)
 
+    // Draft IDs are unique within one institution. A cross-tenant pair
+    // can legally create two independent drafts with the same ID.
+    const [tenant] = await prisma.studentProfile.groupBy({
+      by: ['institutionId'],
+      having: { id: { _count: { gte: 2 } } },
+      orderBy: { institutionId: 'asc' },
+      take: 1,
+    })
+    assert.ok(tenant, 'Need two students at the same institution in the isolated DB')
     const students = await prisma.studentProfile.findMany({
+      where: { institutionId: tenant.institutionId },
+      orderBy: { id: 'asc' },
       take: 2,
       select: { id: true, userId: true, institutionId: true },
     })
