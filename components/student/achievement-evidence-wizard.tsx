@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -127,7 +127,19 @@ function isPdfMime(mime: string | undefined, filename: string): boolean {
 async function uploadDocumentFile(file: File): Promise<{ doc: OwnedDocItem; reusedDuplicate: boolean }> {
   const fd = new FormData()
   fd.append('file', file)
-  const res = await fetch('/api/documents', { method: 'POST', body: fd })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 45_000)
+  let res: Response
+  try {
+    res = await fetch('/api/documents', { method: 'POST', body: fd, signal: controller.signal })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Upload timed out. Please check your connection and try again.')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
   const json = (await res.json()) as {
     error?: string
     duplicateDetected?: boolean
@@ -266,16 +278,19 @@ export function AchievementEvidenceWizard({
     initialHydratedDraft ? 'saved' : 'idle',
   )
 
-  // Feedback
+  // Feedback & synchronous shared operation lock (prevents rapid double-click & cross-action races)
+  const operationLockRef = useRef(false)
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(
     initialHydratedDraft ? `Resumed draft: ${initialHydratedDraft.title || 'Untitled draft'}` : null,
   )
+  const isBusy = uploadingCert || uploadingPhoto || saving || submitting
 
   async function handleCertFile(file: File | undefined) {
-    if (!file) return
+    if (!file || operationLockRef.current) return
+    operationLockRef.current = true
     setUploadingCert(true)
     setError(null)
     setNotice(null)
@@ -283,6 +298,9 @@ export function AchievementEvidenceWizard({
       const { doc, reusedDuplicate } = await uploadDocumentFile(file)
       setCertDoc(doc)
       setPreviewRotation(0)
+      setPreviewZoom(1)
+      setPreviewFit('contain')
+      setPreviewImgError(false)
       setNotice(
         reusedDuplicate
           ? `Reused existing uploaded document: ${doc.originalFilename}`
@@ -291,6 +309,7 @@ export function AchievementEvidenceWizard({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to upload certificate.')
     } finally {
+      operationLockRef.current = false
       setUploadingCert(false)
     }
   }
@@ -329,7 +348,7 @@ export function AchievementEvidenceWizard({
   }
 
   async function handlePhotoFiles(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return
+    if (!fileList || fileList.length === 0 || operationLockRef.current) return
     const remaining = 5 - photos.length
     if (remaining <= 0) {
       setError('Maximum of 5 event photographs allowed per achievement.')
@@ -343,6 +362,7 @@ export function AchievementEvidenceWizard({
     } else {
       setError(null)
     }
+    operationLockRef.current = true
     setUploadingPhoto(true)
     try {
       const next: DraftPhotoItem[] = []
@@ -367,6 +387,7 @@ export function AchievementEvidenceWizard({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to upload photograph.')
     } finally {
+      operationLockRef.current = false
       setUploadingPhoto(false)
     }
   }
@@ -386,8 +407,11 @@ export function AchievementEvidenceWizard({
     setPhotos((prev) => prev.map((p) => ({ ...p, isCover: p.documentId === documentId })))
   }
 
-  async function saveDraft(options: { refresh?: boolean } = {}): Promise<{ id: string; version: number } | null> {
-    if (saving) return null
+  async function saveDraft(options: { refresh?: boolean; skipLock?: boolean } = {}): Promise<{ id: string; version: number } | null> {
+    if (!options.skipLock) {
+      if (operationLockRef.current) return null
+      operationLockRef.current = true
+    }
     const shouldRefresh = options.refresh !== false
     setSaving(true)
     setError(null)
@@ -439,7 +463,7 @@ export function AchievementEvidenceWizard({
       setSaveState('error')
       const msg =
         e instanceof Error && e.name === 'AbortError'
-          ? 'Save request timed out. Your entries are preserved — please retry.'
+          ? 'Save request timed out. Please reload Saved Drafts before saving again to avoid duplicates.'
           : e instanceof Error
             ? e.message
             : 'Unable to save draft.'
@@ -447,24 +471,28 @@ export function AchievementEvidenceWizard({
       return null
     } finally {
       clearTimeout(timer)
+      if (!options.skipLock) operationLockRef.current = false
       setSaving(false)
     }
   }
 
   async function handleSubmit() {
-    if (submitting) return
+    if (operationLockRef.current) return
     setError(null)
     if (!title.trim()) { setError('Achievement title is required.'); setStep(2); return }
     if (!organizer.trim()) { setError('Organizer is required.'); setStep(2); return }
     if (!awardedAt) { setError('Achievement date is required.'); setStep(2); return }
     if (!certDoc) { setError('A valid primary certificate is required before submitting.'); setStep(1); return }
 
+    operationLockRef.current = true
     setSubmitting(true)
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 30_000)
+    let timer: ReturnType<typeof setTimeout> | null = null
     try {
-      const saved = await saveDraft({ refresh: false })
+      const saved = await saveDraft({ refresh: false, skipLock: true })
       if (!saved) return
+      // Start submission timeout ONLY AFTER prerequisite draft save completes
+      const controller = new AbortController()
+      timer = setTimeout(() => controller.abort(), 30_000)
       const res = await fetch(`/api/achievements/drafts/${saved.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -490,7 +518,8 @@ export function AchievementEvidenceWizard({
             : 'Submission failed.'
       setError(msg)
     } finally {
-      clearTimeout(timer)
+      if (timer) clearTimeout(timer)
+      operationLockRef.current = false
       setSubmitting(false)
     }
   }
@@ -517,7 +546,7 @@ export function AchievementEvidenceWizard({
                   : 'Not saved yet — stored securely on server'}
           </p>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close achievement wizard" className="rounded-lg p-1.5 hover:bg-muted">
+        <button type="button" disabled={isBusy} onClick={onClose} aria-label="Close achievement wizard" className="rounded-lg p-1.5 hover:bg-muted disabled:opacity-40">
           <X size={16} />
         </button>
       </div>
@@ -957,7 +986,7 @@ export function AchievementEvidenceWizard({
           <button type="button" disabled={step === 1} onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs disabled:opacity-40">
             <ArrowLeft size={13} /> Back
           </button>
-          <button type="button" disabled={saving} onClick={() => void saveDraft()} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-50">
+          <button type="button" disabled={isBusy} onClick={() => void saveDraft()} className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted disabled:opacity-50">
             <Save size={13} /> {saving ? 'Saving…' : 'Save Draft'}
           </button>
         </div>
@@ -966,7 +995,7 @@ export function AchievementEvidenceWizard({
             Next <ArrowRight size={13} />
           </button>
         ) : (
-          <button type="button" disabled={submitting || !certDoc} onClick={() => void handleSubmit()} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-50">
+          <button type="button" disabled={isBusy || !certDoc} onClick={() => void handleSubmit()} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-50">
             <CheckCircle2 size={13} /> {submitting ? 'Submitting…' : 'Submit for Verification'}
           </button>
         )}

@@ -96,7 +96,6 @@ export function StudentAchievementsSection({
   const router = useRouter()
   const [addState, addAction, addPending] = useActionState(addStudentAchievement, initialState)
   const [editState, editAction, editPending] = useActionState(updateStudentAchievement, initialState)
-  const [delState, delAction] = useActionState(deleteStudentAchievement, initialState)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [managingEvidenceId, setManagingEvidenceId] = useState<string | null>(null)
 
@@ -428,7 +427,6 @@ export function StudentAchievementsSection({
             <Plus size={14} /> {addPending ? 'Submitting…' : 'Add Achievement'}
           </button>
           <ActionMessage state={addState} />
-          <ActionMessage state={delState} />
         </div>
       </form>
       )}
