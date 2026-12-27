@@ -2,6 +2,12 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { isAuthorizedCronRequest } from '@/lib/server/cron-auth'
 import { apiErrorResponse } from '@/lib/server/api-error'
 import { prisma } from '@/lib/server/db'
+import {
+  buildMaintenanceHeaders,
+  isMaintenanceModeEnabled,
+  MAINTENANCE_FULL_MESSAGE,
+  MAINTENANCE_RETRY_AFTER_SECONDS,
+} from '@/lib/maintenance-mode'
 import { runDurableRemindersForInstitution } from '@/lib/server/services/admin-action-center'
 import {
   claimNextQueuedExportJob,
@@ -16,6 +22,17 @@ const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_JOBS_PER_SWEEP = 5
 
 async function handleMaintenance(request: NextRequest) {
+  if (isMaintenanceModeEnabled()) {
+    return NextResponse.json(
+      {
+        error: MAINTENANCE_FULL_MESSAGE,
+        maintenance: true,
+        retryAfterSeconds: MAINTENANCE_RETRY_AFTER_SECONDS,
+      },
+      { status: 503, headers: buildMaintenanceHeaders() },
+    )
+  }
+
   if (!isAuthorizedCronRequest(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }

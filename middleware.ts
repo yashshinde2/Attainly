@@ -1,6 +1,14 @@
 import { getToken } from 'next-auth/jwt'
 import { NextResponse, type NextRequest } from 'next/server'
 import { clearSessionAuthCookiesOnResponse, evaluateSessionTimeouts } from '@/lib/session-policy'
+import {
+  buildMaintenanceHeaders,
+  isMaintenanceAllowedPath,
+  isMaintenanceModeEnabled,
+  MAINTENANCE_FULL_MESSAGE,
+  MAINTENANCE_RETRY_AFTER_SECONDS,
+  renderMaintenanceHtml,
+} from '@/lib/maintenance-mode'
 
 function withNoStoreHeaders(response: NextResponse): NextResponse {
   response.headers.set('Cache-Control', 'private, no-store, no-cache, must-revalidate')
@@ -26,6 +34,39 @@ const adminOnlyPaths = ['/admin/people', '/admin/settings', '/admin/departments'
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname
+
+  // Centralized maintenance mode gate (off by default unless ATTAINLY_MAINTENANCE_MODE=true)
+  if (isMaintenanceModeEnabled()) {
+    if (isMaintenanceAllowedPath(pathname)) {
+      return NextResponse.next()
+    }
+    const headers = buildMaintenanceHeaders()
+    const isApiOrAction =
+      pathname.startsWith('/api/') ||
+      pathname === '/api' ||
+      request.headers.has('next-action') ||
+      (request.headers.get('accept')?.includes('application/json') &&
+        !request.headers.get('accept')?.includes('text/html'))
+
+    if (isApiOrAction) {
+      return NextResponse.json(
+        {
+          error: MAINTENANCE_FULL_MESSAGE,
+          maintenance: true,
+          retryAfterSeconds: MAINTENANCE_RETRY_AFTER_SECONDS,
+        },
+        { status: 503, headers },
+      )
+    }
+
+    return new NextResponse(renderMaintenanceHtml(), {
+      status: 503,
+      headers: {
+        ...headers,
+        'Content-Type': 'text/html; charset=utf-8',
+      },
+    })
+  }
 
   const isChangePasswordRoute = pathname === '/change-password' || pathname.startsWith('/change-password/')
   const portal = Object.keys(allowedRolesByPortal).find((path) => pathname === path || pathname.startsWith(`${path}/`))
@@ -87,5 +128,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/student/:path*', '/faculty/:path*', '/admin/:path*', '/change-password/:path*'],
+  matcher: ['/:path*'],
 }

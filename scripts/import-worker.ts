@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { isMaintenanceModeEnabled, MAINTENANCE_FULL_MESSAGE } from '../lib/maintenance-mode'
 import { claimNextQueuedImportJob, processImportJob } from '../lib/server/services/import-center'
 
 const runOnce = process.argv.includes('--once')
@@ -7,6 +8,12 @@ const pollMs = Number(process.env.IMPORT_WORKER_POLL_MS ?? 3000)
 async function main() {
   console.log(`[import-worker] Started (mode=${runOnce ? 'once' : 'daemon'}, pollMs=${pollMs})`)
   while (true) {
+    if (isMaintenanceModeEnabled()) {
+      console.log(`[import-worker] Maintenance mode active: ${MAINTENANCE_FULL_MESSAGE}`)
+      if (runOnce) break
+      await new Promise((r) => setTimeout(r, pollMs))
+      continue
+    }
     const claimed = await claimNextQueuedImportJob()
     if (claimed) {
       console.log(`[import-worker] Processing job ${claimed.id} (type=${claimed.importType}, institution=${claimed.institutionId})`)

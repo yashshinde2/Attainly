@@ -14,6 +14,8 @@ const withPWA = withPWAInit({
     runtimeCaching: [
       {
         urlPattern: ({ url }) =>
+          url.pathname === '/' ||
+          url.pathname.startsWith('/maintenance') ||
           url.pathname.startsWith('/admin') ||
           url.pathname.startsWith('/student') ||
           url.pathname.startsWith('/faculty') ||
