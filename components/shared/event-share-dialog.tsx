@@ -17,6 +17,7 @@ import {
   type AdminEventShareDTO,
   type AdminEventSharePreviewDTO,
   type EventCaptionStyle,
+  type EventCaptionTemplate,
   type PublicEventRecordType,
 } from '@/lib/public-verification/event-sharing'
 import { buildLinkedInShareUrl } from '@/lib/public-verification/linkedin'
@@ -46,6 +47,13 @@ export function EventShareDialog({
   const [showStats, setShowStats] = useState(true)
   const [consentAccepted, setConsentAccepted] = useState(false)
   const [captionStyle, setCaptionStyle] = useState<EventCaptionStyle>('professional')
+  const [captionTemplate, setCaptionTemplate] = useState<EventCaptionTemplate>(
+    eventStatus === 'CANCELLED'
+      ? 'cancelled'
+      : recordType === 'ADMIN_EVENT_HIGHLIGHTS'
+        ? 'highlights'
+        : 'announcement',
+  )
   const [captionText, setCaptionText] = useState('')
   const [copied, setCopied] = useState(false)
   const [captionCopied, setCaptionCopied] = useState(false)
@@ -100,6 +108,7 @@ export function EventShareDialog({
     setCaptionText(
       generateEventShareCaption({
         recordType,
+        template: captionTemplate,
         title: preview.title,
         categoryLabel: preview.categoryLabel,
         eventStatus: preview.eventStatus,
@@ -115,7 +124,7 @@ export function EventShareDialog({
         style: captionStyle,
       }),
     )
-  }, [share, preview, recordType, captionStyle, showInstitutionName, showStats])
+  }, [share, preview, recordType, captionTemplate, captionStyle, showInstitutionName, showStats])
 
   async function enableSharing() {
     if (busyRef.current || !consentAccepted) return
@@ -276,7 +285,37 @@ export function EventShareDialog({
                       ))}
                     </div>
                   </div>
+                  <select
+                    aria-label="Caption template"
+                    value={captionTemplate}
+                    onChange={(e) => {
+                      captionEditedRef.current = false
+                      setCaptionTemplate(e.target.value as EventCaptionTemplate)
+                    }}
+                    className="min-h-[36px] w-full rounded-lg border border-border bg-background px-3 text-[13px]"
+                  >
+                    {preview.eventStatus === 'CANCELLED' ? (
+                      <option value="cancelled">Event Cancellation Notice</option>
+                    ) : recordType === 'ADMIN_EVENT_HIGHLIGHTS' || preview.eventStatus === 'COMPLETED' ? (
+                      <>
+                        <option value="highlights">Event Highlights</option>
+                        <option value="completed">Event Completed Summary</option>
+                        <option value="winner_announcement">Winner Announcement</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="announcement">Event Announcement</option>
+                        <option value="registrations_open">Registrations Open</option>
+                        <option value="registration_reminder">Registration Reminder</option>
+                        <option value="closing_soon">Registration Closing Soon</option>
+                        <option value="last_day">Last Day to Register</option>
+                      </>
+                    )}
+                  </select>
                   <textarea id="event-caption" rows={4} value={captionText} onChange={(e) => { captionEditedRef.current = true; setCaptionText(e.target.value) }} className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-[15px]" />
+                  <p className="text-[12px] text-muted-foreground">
+                    Copy your caption and attach approved event photos manually when posting on LinkedIn.
+                  </p>
                   {captionEditedRef.current &&
                     ((!showInstitutionName && preview.institutionName && captionText.toLowerCase().includes(preview.institutionName.trim().toLowerCase())) ||
                       (!showStats && recordType === 'ADMIN_EVENT_HIGHLIGHTS' && /\b(confirmed attendance|participant|team)\b/i.test(captionText))) && (

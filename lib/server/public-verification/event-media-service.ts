@@ -72,11 +72,38 @@ export async function listEventMediaService(
   if (!event) throw new ClientError('Event not found.', 404)
   await assertEventMediaManager(principal, event.departmentId)
 
-  const media = await prisma.eventPublicMedia.findMany({
-    where: { institutionId: principal.institutionId, eventId: event.id },
-    orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
-  })
-  return { event, media }
+  const [media, winners] = await Promise.all([
+    prisma.eventPublicMedia.findMany({
+      where: { institutionId: principal.institutionId, eventId: event.id },
+      orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+    }),
+    prisma.eventParticipation.findMany({
+      where: { institutionId: principal.institutionId, eventId: event.id, position: { not: null } },
+      orderBy: { position: 'asc' },
+      select: {
+        id: true,
+        position: true,
+        teamName: true,
+        publicRecognitionApproved: true,
+        publicDisplayName: true,
+        publicRecognitionConsentAt: true,
+        user: { select: { firstName: true, lastName: true } },
+      },
+    }),
+  ])
+  return {
+    event,
+    media,
+    winners: winners.map((w) => ({
+      id: w.id,
+      name: `${w.user.firstName} ${w.user.lastName}`.trim(),
+      position: w.position || 'Recognized',
+      teamName: w.teamName,
+      publicRecognitionApproved: w.publicRecognitionApproved,
+      publicDisplayName: w.publicDisplayName,
+      publicRecognitionConsentAt: w.publicRecognitionConsentAt ? w.publicRecognitionConsentAt.toISOString() : null,
+    })),
+  }
 }
 
 /**

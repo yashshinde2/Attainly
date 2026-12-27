@@ -2,8 +2,9 @@
 
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Share2 } from 'lucide-react'
+import { Share2, Image as ImageIcon } from 'lucide-react'
 import { EventShareDialog } from '@/components/shared/event-share-dialog'
+import { EventPublicityModal } from '@/components/admin/event-publicity-modal'
 import type { PublicEventRecordType } from '@/lib/public-verification/event-sharing'
 import {
   archiveEventAction,
@@ -490,6 +491,11 @@ export function AdminEventsWorkspace({
     eventStatus: string
     recordType: PublicEventRecordType
   } | null>(null)
+  const [publicityEvent, setPublicityEvent] = useState<{
+    eventId: string
+    eventTitle: string
+    eventStatus: string
+  } | null>(null)
 
   const coordinators = useMemo(
     () => users.filter((u) => u.isActive && u.role.key !== 'STUDENT'),
@@ -959,6 +965,31 @@ export function AdminEventsWorkspace({
                           >
                             <Share2 size={12} aria-hidden="true" />
                             Share
+                          </button>
+                          <button
+                            type="button"
+                            disabled={evt.status === 'DRAFT'}
+                            title={
+                              evt.status === 'DRAFT'
+                                ? 'Publish event internally before managing publicity.'
+                                : 'Manage event poster, photos, winners and external registration'
+                            }
+                            onClick={() => {
+                              if (evt.status === 'DRAFT') return
+                              setPublicityEvent({
+                                eventId: evt.id,
+                                eventTitle: evt.title,
+                                eventStatus: evt.status,
+                              })
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ${
+                              evt.status === 'DRAFT'
+                                ? 'cursor-not-allowed border border-border text-muted-foreground opacity-50'
+                                : 'border border-border bg-background text-foreground hover:bg-muted'
+                            }`}
+                          >
+                            <ImageIcon size={12} aria-hidden="true" />
+                            Publicity
                           </button>
                           <ArchiveEventButton eventId={evt.id} />
                         </div>
@@ -1717,6 +1748,14 @@ export function AdminEventsWorkspace({
           eventStatus={sharingEvent.eventStatus}
           recordType={sharingEvent.recordType}
           onClose={() => setSharingEvent(null)}
+        />
+      )}
+      {publicityEvent && (
+        <EventPublicityModal
+          eventId={publicityEvent.eventId}
+          eventTitle={publicityEvent.eventTitle}
+          eventStatus={publicityEvent.eventStatus}
+          onClose={() => setPublicityEvent(null)}
         />
       )}
     </div>
