@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { useState, useTransition, type ReactNode } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -189,37 +189,69 @@ export function ConfirmDeleteForm({
   itemLabel = 'record',
 }: {
   id: string
-  action: (formData: FormData) => void
+  action: (formData: FormData) => void | Promise<void>
   itemLabel?: string
 }) {
   const [confirming, setConfirming] = useState(false)
+  const [isPending, startTransition] = useTransition()
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   if (!confirming) {
     return (
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Trash2 size={12} aria-hidden="true" /> Delete
-      </button>
+      <div className="inline-flex flex-col items-end gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            setDeleteError(null)
+            setConfirming(true)
+          }}
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Trash2 size={12} aria-hidden="true" /> Delete
+        </button>
+        {deleteError && (
+          <span role="alert" className="text-[11px] text-destructive">
+            {deleteError}
+          </span>
+        )}
+      </div>
     )
   }
 
   return (
-    <form action={action} className="inline-flex items-center gap-1.5">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (isPending) return
+        setDeleteError(null)
+        const fd = new FormData(e.currentTarget)
+        startTransition(async () => {
+          try {
+            await action(fd)
+            setConfirming(false)
+          } catch (err) {
+            setDeleteError(err instanceof Error ? err.message : 'Unable to delete record.')
+            setConfirming(false)
+          }
+        })
+      }}
+      className="inline-flex items-center gap-1.5"
+    >
       <input type="hidden" name="id" value={id} />
       <button
         type="submit"
+        disabled={isPending}
         aria-label={`Confirm delete ${itemLabel}`}
-        className="rounded-lg bg-destructive px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90"
+        className="inline-flex items-center gap-1 rounded-lg bg-destructive px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
       >
-        Confirm
+        {isPending && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
+        {isPending ? 'Deleting…' : 'Confirm'}
       </button>
       <button
         type="button"
+        disabled={isPending}
         onClick={() => setConfirming(false)}
-        className="rounded-lg border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
+        className="rounded-lg border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
       >
         Cancel
       </button>

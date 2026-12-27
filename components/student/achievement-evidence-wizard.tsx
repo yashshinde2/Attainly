@@ -208,15 +208,29 @@ export function AchievementEvidenceWizard({
   // Step 2: Details
   const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
   const pathOptions = buildHierarchicalCategoryPathOptions(categoryOptions)
+  const rawInitCat = initialHydratedDraft?.categoryCode ?? categories[0]?.code ?? 'TECHNICAL'
+  const rawInitSub = initialHydratedDraft?.subcategory?.trim() ?? ''
+  const isRecognizedHackathonPair =
+    rawInitCat.toUpperCase() === 'TECHNICAL' &&
+    /^hackathons?$/i.test(rawInitSub) &&
+    categoryOptions.some((c) => c.code.toUpperCase() === 'HACKATHON')
+  const isRedundantHackathonSub =
+    rawInitCat.toUpperCase() === 'HACKATHON' && /^hackathons?$/i.test(rawInitSub)
   const [title, setTitle] = useState(initialHydratedDraft?.title ?? '')
   const [categoryCode, setCategoryCode] = useState(
-    initialHydratedDraft?.categoryCode ?? categories[0]?.code ?? 'TECHNICAL',
+    isRecognizedHackathonPair ? 'HACKATHON' : rawInitCat,
   )
-  const [subcategory, setSubcategory] = useState(initialHydratedDraft?.subcategory ?? '')
+  const [subcategory, setSubcategory] = useState(
+    isRecognizedHackathonPair || isRedundantHackathonSub ? '' : rawInitSub,
+  )
   const activeCategoryOpt = categoryOptions.find((c) => c.code === categoryCode)
   const subcategoryOptions = resolveChildSubcategoryOptions(
     activeCategoryOpt,
-    initialHydratedDraft?.categoryCode === categoryCode ? initialHydratedDraft?.subcategory : undefined,
+    !isRecognizedHackathonPair &&
+      !isRedundantHackathonSub &&
+      initialHydratedDraft?.categoryCode === categoryCode
+      ? initialHydratedDraft?.subcategory
+      : undefined,
   )
   const [organizer, setOrganizer] = useState(initialHydratedDraft?.organizer ?? '')
   const [awardedAt, setAwardedAt] = useState(initialHydratedDraft?.awardedAt ?? '')
