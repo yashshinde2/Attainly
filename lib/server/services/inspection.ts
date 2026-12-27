@@ -10,6 +10,7 @@ import { requirePermission, type AuthenticatedPrincipal } from '../authorization
 import { assertDepartmentAccess, resolveDepartmentScope } from './admin-command'
 import { sanitizeActionError } from '@/lib/server/api-error'
 import { isDocumentDownloadAllowed, resolveScanMode } from './malware-scanner'
+import { hasAchievementEvidenceSchema } from '@/lib/server/achievement-evidence/schema'
 import type { ReportEntityType } from '@/lib/reporting-registry'
 import { addStudioReportToArchive } from './report-archive'
 import { StreamingZipWriter } from '../streaming-zip'
@@ -156,7 +157,7 @@ async function writeInspectionZip(
           ? collection.departmentIds
           : null
 
-  const candidateDocs = await prisma.document.findMany({
+  const candidateDocsRaw = await prisma.document.findMany({
     where: {
       institutionId,
       ...(collection.documentIds.length ? { id: { in: collection.documentIds } } : {}),
@@ -184,8 +185,75 @@ async function writeInspectionZip(
     orderBy: { createdAt: 'desc' },
   })
 
+  // Sprint 7.2.2 Part F: Exclude archived certificates, optional event photos,
+  // and documents attached only to unsubmitted drafts from formal inspection ZIPs.
+  const excludedDocReasons = new Map<string, string>()
+  if (candidateDocsRaw.length > 0 && (await hasAchievementEvidenceSchema())) {
+    const docIds = candidateDocsRaw.map((d) => d.id)
+    const [evRows, draftRows] = await Promise.all([
+      prisma.achievementEvidence.findMany({
+        where: { institutionId, documentId: { in: docIds } },
+        select: {
+          documentId: true,
+          evidenceType: true,
+          archivedAt: true,
+        },
+      }),
+      prisma.achievementDraft.findMany({
+        where: {
+          institutionId,
+          workflowState: 'DRAFT',
+          primaryCertificateDocumentId: { in: docIds },
+        },
+        select: { primaryCertificateDocumentId: true },
+      }),
+    ])
+    const evByDoc = new Map<string, Array<{ evidenceType: string; archivedAt: Date | null }>>()
+    for (const r of evRows) {
+      const list = evByDoc.get(r.documentId) ?? []
+      list.push(r)
+      evByDoc.set(r.documentId, list)
+    }
+    const draftOnlyCertIds = new Set(
+      draftRows.map((r) => r.primaryCertificateDocumentId).filter((id): id is string => Boolean(id)),
+    )
+    for (const docId of docIds) {
+      const refs = evByDoc.get(docId)
+      if (refs && refs.length > 0) {
+        const hasActiveCertOrSupport = refs.some(
+          (r) => !r.archivedAt && r.evidenceType !== 'EVENT_PHOTO',
+        )
+        if (!hasActiveCertOrSupport) {
+          const onlyPhotos = refs.every((r) => r.evidenceType === 'EVENT_PHOTO')
+          excludedDocReasons.set(
+            docId,
+            onlyPhotos
+              ? 'Excluded: optional event photograph omitted from formal certificate export'
+              : 'Excluded: archived certificate superseded by a newer active certificate',
+          )
+        }
+      } else if (draftOnlyCertIds.has(docId)) {
+        excludedDocReasons.set(
+          docId,
+          'Excluded: document attached only to an unsubmitted achievement draft',
+        )
+      }
+    }
+  }
+
   const omittedDocuments: Array<{ id: string; originalFilename: string; reason: string }> = []
-  const foundDocIds = new Set(candidateDocs.map((d) => d.id))
+  const candidateDocs = candidateDocsRaw.filter((d) => {
+    const reason = excludedDocReasons.get(d.id)
+    if (reason) {
+      if (collection.documentIds.includes(d.id)) {
+        omittedDocuments.push({ id: d.id, originalFilename: d.originalFilename, reason })
+      }
+      return false
+    }
+    return true
+  })
+
+  const foundDocIds = new Set(candidateDocsRaw.map((d) => d.id))
   for (const reqDocId of collection.documentIds) {
     if (!foundDocIds.has(reqDocId)) {
       omittedDocuments.push({

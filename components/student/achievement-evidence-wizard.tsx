@@ -30,6 +30,7 @@ export interface OwnedDocItem {
   mimeType: string
   sizeBytes: number
   pathname: string
+  scanStatus?: string
 }
 
 export interface DraftPhotoItem {
@@ -121,6 +122,7 @@ async function uploadDocumentFile(file: File): Promise<{ doc: OwnedDocItem; reus
     originalFilename?: string
     mimeType?: string
     sizeBytes?: number
+    scanStatus?: string
   }
   if (!res.ok) {
     throw new Error(json.error || 'Upload failed.')
@@ -147,6 +149,7 @@ async function uploadDocumentFile(file: File): Promise<{ doc: OwnedDocItem; reus
         originalFilename: json.originalFilename || file.name,
         mimeType: json.mimeType || file.type,
         sizeBytes: json.sizeBytes ?? file.size,
+        scanStatus: json.scanStatus,
       },
     }
   }
@@ -554,7 +557,11 @@ export function AchievementEvidenceWizard({
 
               {/* Real visual preview */}
               <div className="overflow-hidden rounded-lg border border-border bg-muted/20 p-2 flex items-center justify-center min-h-[160px]">
-                {certIsImg ? (
+                {certDoc.scanStatus && ['INFECTED', 'QUARANTINED', 'REJECTED', 'MALICIOUS'].includes(certDoc.scanStatus.toUpperCase()) ? (
+                  <p className="text-xs text-destructive">This file was quarantined and cannot be previewed.</p>
+                ) : certDoc.scanStatus && ['PENDING', 'SCANNING'].includes(certDoc.scanStatus.toUpperCase()) ? (
+                  <p className="text-xs text-muted-foreground">Pending security scan. Inline preview is disabled until clean.</p>
+                ) : certIsImg ? (
                   <img
                     src={certUrl}
                     alt={`Preview of ${certDoc.originalFilename}`}

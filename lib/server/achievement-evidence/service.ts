@@ -464,6 +464,7 @@ export async function addAchievementEventPhoto(input: {
   documentId: string
   caption?: string | null
   isCover?: boolean
+  expectedVersion?: number
 }) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement evidence schema is not yet enabled.', 503)
@@ -490,10 +491,16 @@ export async function addAchievementEventPhoto(input: {
         id: input.achievementId,
         studentProfile: { userId: input.principal.userId },
       },
-      select: { id: true },
+      select: { id: true, version: true },
     })
     if (!ach) {
       throw new ClientError('Achievement not found.', 404)
+    }
+    if (input.expectedVersion !== undefined && ach.version !== input.expectedVersion) {
+      throw new ClientError(
+        'This achievement was modified in another session. Refresh and try again.',
+        409,
+      )
     }
 
     const activePhotos = await tx.achievementEvidence.findMany({
@@ -573,6 +580,7 @@ export async function removeAchievementEventPhoto(input: {
   principal: AuthenticatedPrincipal
   achievementId: string
   evidenceId: string
+  expectedVersion?: number
 }) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement evidence schema is not yet enabled.', 503)
@@ -585,6 +593,22 @@ export async function removeAchievementEventPhoto(input: {
   return prisma.$transaction(async (tx) => {
     const lockKey = `attainly:ach:${input.principal.institutionId}:${input.achievementId}`
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+
+    const ach = await tx.achievement.findFirst({
+      where: {
+        institutionId: input.principal.institutionId,
+        id: input.achievementId,
+        studentProfile: { userId: input.principal.userId },
+      },
+      select: { id: true, version: true },
+    })
+    if (!ach) throw new ClientError('Achievement not found.', 404)
+    if (input.expectedVersion !== undefined && ach.version !== input.expectedVersion) {
+      throw new ClientError(
+        'This achievement was modified in another session. Refresh and try again.',
+        409,
+      )
+    }
 
     const ev = await tx.achievementEvidence.findFirst({
       where: {
@@ -624,7 +648,94 @@ export async function removeAchievementEventPhoto(input: {
       },
     })
 
-    return { removed: true }
+    return { removed: true, version: ach.version + 1 }
+  })
+}
+
+export async function updateAchievementEventPhoto(input: {
+  principal: AuthenticatedPrincipal
+  achievementId: string
+  evidenceId: string
+  caption?: string | null
+  isCover?: boolean
+  displayOrder?: number
+  expectedVersion: number
+}) {
+  if (!(await hasAchievementEvidenceSchema())) {
+    throw new ClientError('Achievement evidence schema is not yet enabled.', 503)
+  }
+  const perm = input.principal.permissions.includes('achievement:edit_own')
+    ? 'achievement:edit_own'
+    : 'student_profile:edit_own'
+  requirePermission(input.principal, perm)
+
+  return prisma.$transaction(async (tx) => {
+    const lockKey = `attainly:ach:${input.principal.institutionId}:${input.achievementId}`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+
+    const ach = await tx.achievement.findFirst({
+      where: {
+        institutionId: input.principal.institutionId,
+        id: input.achievementId,
+        studentProfile: { userId: input.principal.userId },
+      },
+      select: { id: true, version: true },
+    })
+    if (!ach) throw new ClientError('Achievement not found.', 404)
+    if (ach.version !== input.expectedVersion) {
+      throw new ClientError(
+        'This achievement was modified in another session. Refresh and try again.',
+        409,
+      )
+    }
+
+    const ev = await tx.achievementEvidence.findFirst({
+      where: {
+        institutionId: input.principal.institutionId,
+        id: input.evidenceId,
+        achievementId: ach.id,
+        evidenceType: 'EVENT_PHOTO',
+        archivedAt: null,
+      },
+      select: { id: true, documentId: true },
+    })
+    if (!ev) throw new ClientError('Event photograph not found.', 404)
+
+    if (input.isCover === true) {
+      await tx.achievementEvidence.updateMany({
+        where: {
+          institutionId: input.principal.institutionId,
+          achievementId: ach.id,
+          isCover: true,
+          archivedAt: null,
+        },
+        data: { isCover: false },
+      })
+    }
+
+    const updatedEv = await tx.achievementEvidence.update({
+      where: { institutionId_id: { institutionId: input.principal.institutionId, id: ev.id } },
+      data: {
+        ...(input.caption !== undefined ? { caption: input.caption?.trim().slice(0, 240) || null } : {}),
+        ...(input.isCover !== undefined ? { isCover: input.isCover } : {}),
+        ...(input.displayOrder !== undefined ? { displayOrder: input.displayOrder } : {}),
+      },
+      select: { id: true, displayOrder: true, isCover: true, caption: true },
+    })
+
+    const bumped = await tx.achievement.updateMany({
+      where: {
+        institutionId: input.principal.institutionId,
+        id: ach.id,
+        version: input.expectedVersion,
+      },
+      data: { version: { increment: 1 } },
+    })
+    if (bumped.count !== 1) {
+      throw new ClientError('Achievement changed concurrently. Refresh and try again.', 409)
+    }
+
+    return { ...updatedEv, version: input.expectedVersion + 1 }
   })
 }
 
@@ -852,6 +963,7 @@ export async function listOwnAchievementDraftsService(principal: AuthenticatedPr
 export async function discardAchievementDraftService(
   principal: AuthenticatedPrincipal,
   draftId: string,
+  expectedVersion?: number,
 ) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement drafts are not yet enabled.', 503)
@@ -863,11 +975,12 @@ export async function discardAchievementDraftService(
       id: draftId,
       studentProfile: { userId: principal.userId },
       workflowState: 'DRAFT',
+      ...(expectedVersion !== undefined ? { version: expectedVersion } : {}),
     },
     data: { workflowState: 'DISCARDED', version: { increment: 1 } },
   })
   if (updated.count !== 1) {
-    throw new ClientError('Draft not found or already submitted.', 404)
+    throw new ClientError('Draft not found, already submitted, or modified in another session.', 409)
   }
   return { discarded: true }
 }
@@ -971,7 +1084,6 @@ export async function submitAchievementDraftService(
 
     const lockedDraft = await tx.achievementDraft.findUnique({
       where: { institutionId_id: { institutionId: principal.institutionId, id: draftId } },
-      select: { workflowState: true, submittedAchievementId: true, version: true },
     })
     if (!lockedDraft) throw new ClientError('Draft not found.', 404)
     if (lockedDraft.workflowState === 'SUBMITTED' && lockedDraft.submittedAchievementId) {
@@ -983,6 +1095,9 @@ export async function submitAchievementDraftService(
     if (expectedVersion !== undefined && lockedDraft.version !== expectedVersion) {
       throw new ClientError('Draft was modified in another session. Please review and resubmit.', 409)
     }
+    if (lockedDraft.version !== preDraft.version) {
+      throw new ClientError('Draft changed while validating submission. Please review and resubmit.', 409)
+    }
 
     const createdAch = await tx.achievement.create({
       data: {
@@ -990,19 +1105,19 @@ export async function submitAchievementDraftService(
         studentProfileId: profile.id,
         departmentId: profile.departmentId,
         courseId: profile.courseId,
-        title: preDraft.title.trim(),
+        title: lockedDraft.title.trim(),
         category: resolvedCategory,
         categoryCode: resolvedCategoryCode,
-        subcategory: preDraft.subcategory,
-        status: preDraft.status === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
-        participationLevel: preDraft.participationLevel,
-        teamType: preDraft.teamType,
-        teamName: preDraft.teamName,
-        result: preDraft.result,
-        organizer: preDraft.organizer!.trim(),
-        role: preDraft.role,
-        description: preDraft.description,
-        awardedAt: preDraft.awardedAt,
+        subcategory: lockedDraft.subcategory,
+        status: lockedDraft.status === 'WINNER' ? 'WINNER' : 'PARTICIPATION',
+        participationLevel: lockedDraft.participationLevel,
+        teamType: lockedDraft.teamType,
+        teamName: lockedDraft.teamName,
+        result: lockedDraft.result,
+        organizer: lockedDraft.organizer!.trim(),
+        role: lockedDraft.role,
+        description: lockedDraft.description,
+        awardedAt: lockedDraft.awardedAt,
         documentUrls: [certDoc.pathname],
         verificationStatus: 'PENDING',
       },

@@ -184,11 +184,14 @@ export async function updateStudentAchievement(_previous: StudentActionState, fo
     const singleFile = emptyToNull(formData.get('fileUrl'))
     if (singleFile && !docUrls.includes(singleFile)) docUrls.unshift(singleFile)
 
+    const expectedVersionRaw = parseOptionalStrictInt(emptyToNull(formData.get('expectedVersion')), 'expectedVersion')
+
     await runAuthorized('achievement:edit_own', async (principal) => {
       await updateOwnAchievement({
         principal,
         repository: achievementRepository,
         id,
+        expectedVersion: expectedVersionRaw ?? undefined,
         data: {
           title: formData.get('title'),
           category: formData.get('category'),

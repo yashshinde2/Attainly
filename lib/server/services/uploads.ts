@@ -9,6 +9,7 @@ const ALLOWED_TYPES: Record<string, string[]> = {
   'application/pdf': ['.pdf'],
   'image/jpeg': ['.jpg', '.jpeg'],
   'image/png': ['.png'],
+  'image/webp': ['.webp'],
 }
 
 export interface DocumentStorage {
@@ -36,7 +37,7 @@ export async function uploadDocument(input: {
   }
   const allowedExts = ALLOWED_TYPES[input.file.type]
   if (!allowedExts) {
-    throw new ClientError('Only PDF, JPEG, and PNG documents are accepted.')
+    throw new ClientError('Only PDF, JPEG, PNG, and WebP documents are accepted.')
   }
 
   const lowerName = input.file.name.toLowerCase()
@@ -45,12 +46,16 @@ export async function uploadDocument(input: {
   }
 
   const buffer = Buffer.from(await input.file.arrayBuffer())
-  const signature = new Uint8Array(buffer.subarray(0, 8))
+  const signature = new Uint8Array(buffer.subarray(0, 12))
   const validSignature = input.file.type === 'application/pdf'
     ? signature[0] === 0x25 && signature[1] === 0x50 && signature[2] === 0x44 && signature[3] === 0x46
     : input.file.type === 'image/png'
       ? signature[0] === 0x89 && signature[1] === 0x50 && signature[2] === 0x4e && signature[3] === 0x47
-      : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff
+      : input.file.type === 'image/webp'
+        ? signature.length >= 12 &&
+          signature[0] === 0x52 && signature[1] === 0x49 && signature[2] === 0x46 && signature[3] === 0x46 &&
+          signature[8] === 0x57 && signature[9] === 0x45 && signature[10] === 0x42 && signature[11] === 0x50
+        : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff
   if (!validSignature) throw new ClientError('File contents do not match the declared document type.')
 
   const scan = await scanDocumentBuffer(buffer, { mode: scanMode })

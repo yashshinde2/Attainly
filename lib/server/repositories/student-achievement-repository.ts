@@ -1,5 +1,6 @@
 import 'server-only'
 import { prisma } from '@/lib/server/db'
+import { ClientError } from '@/lib/server/api-error'
 import type { Achievement } from '@/generated/prisma/client'
 import type { StudentAchievementInput, StudentAchievementRepository } from '../services/student-achievements'
 
@@ -29,7 +30,13 @@ export class PrismaStudentAchievementRepository implements StudentAchievementRep
     })
   }
 
-  async updateByUser(input: { institutionId: string; userId: string; id: string; data: StudentAchievementInput }): Promise<Achievement> {
+  async updateByUser(input: {
+    institutionId: string
+    userId: string
+    id: string
+    data: StudentAchievementInput
+    expectedVersion?: number
+  }): Promise<Achievement> {
     const profile = await prisma.studentProfile.findUnique({
       where: { institutionId_userId: { institutionId: input.institutionId, userId: input.userId } },
       select: { id: true },
@@ -38,11 +45,18 @@ export class PrismaStudentAchievementRepository implements StudentAchievementRep
 
     const existing = await prisma.achievement.findFirst({
       where: { id: input.id, institutionId: input.institutionId, studentProfileId: profile.id },
+      select: { id: true, version: true },
     })
     if (!existing) throw new Error('Achievement not found.')
 
-    return prisma.achievement.update({
-      where: { institutionId_id: { institutionId: input.institutionId, id: input.id } },
+    const targetVersion = input.expectedVersion ?? existing.version
+    const updated = await prisma.achievement.updateMany({
+      where: {
+        institutionId: input.institutionId,
+        id: input.id,
+        studentProfileId: profile.id,
+        version: targetVersion,
+      },
       data: {
         ...input.data,
         verificationStatus: 'PENDING', // Reset verification on edit
@@ -51,6 +65,13 @@ export class PrismaStudentAchievementRepository implements StudentAchievementRep
         rejectionReason: null,
         version: { increment: 1 },
       },
+    })
+    if (updated.count !== 1) {
+      throw new ClientError('This achievement was modified in another session. Refresh and try again.', 409)
+    }
+
+    return prisma.achievement.findUniqueOrThrow({
+      where: { institutionId_id: { institutionId: input.institutionId, id: input.id } },
     })
   }
 

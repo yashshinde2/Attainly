@@ -15,6 +15,7 @@ import {
   detectDuplicateEvidenceWarnings,
   listAchievementEvidenceForRecord,
   removeAchievementEventPhoto,
+  updateAchievementEventPhoto,
 } from '@/lib/server/achievement-evidence/service'
 
 export const dynamic = 'force-dynamic'
@@ -31,10 +32,20 @@ const mutateEvidenceSchema = z.discriminatedUnion('action', [
     documentId: z.string().trim().min(1).max(120),
     caption: z.string().trim().max(240).nullable().optional(),
     isCover: z.boolean().optional(),
+    expectedVersion: z.number().int().positive().optional(),
   }),
   z.object({
     action: z.literal('REMOVE_PHOTO'),
     evidenceId: z.string().trim().min(1).max(120),
+    expectedVersion: z.number().int().positive().optional(),
+  }),
+  z.object({
+    action: z.literal('UPDATE_PHOTO'),
+    evidenceId: z.string().trim().min(1).max(120),
+    caption: z.string().trim().max(240).nullable().optional(),
+    isCover: z.boolean().optional(),
+    displayOrder: z.number().int().min(0).max(100).optional(),
+    expectedVersion: z.number().int().positive(),
   }),
 ])
 
@@ -218,6 +229,23 @@ export async function POST(
         documentId: body.documentId,
         caption: body.caption,
         isCover: body.isCover,
+        expectedVersion: body.expectedVersion,
+      })
+      return NextResponse.json(res, {
+        status: 200,
+        headers: { 'Cache-Control': 'private, no-store' },
+      })
+    }
+
+    if (body.action === 'UPDATE_PHOTO') {
+      const res = await updateAchievementEventPhoto({
+        principal,
+        achievementId,
+        evidenceId: body.evidenceId,
+        caption: body.caption,
+        isCover: body.isCover,
+        displayOrder: body.displayOrder,
+        expectedVersion: body.expectedVersion,
       })
       return NextResponse.json(res, {
         status: 200,
@@ -229,6 +257,7 @@ export async function POST(
       principal,
       achievementId,
       evidenceId: body.evidenceId,
+      expectedVersion: body.expectedVersion,
     })
     return NextResponse.json(res, {
       status: 200,

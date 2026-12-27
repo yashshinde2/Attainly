@@ -45,6 +45,7 @@ import {
   type AchievementDraftSummary,
   type HydratedAchievementDraft,
 } from './achievement-evidence-wizard'
+import { AchievementEvidenceManagerModal } from './achievement-evidence-manager-modal'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
@@ -91,6 +92,7 @@ export function StudentAchievementsSection({
   const [editState, editAction, editPending] = useActionState(updateStudentAchievement, initialState)
   const [delState, delAction] = useActionState(deleteStudentAchievement, initialState)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [managingEvidenceId, setManagingEvidenceId] = useState<string | null>(null)
 
   const defaultCatCode =
     activeCategoryCode && categories.some((c) => c.code === activeCategoryCode)
@@ -99,7 +101,13 @@ export function StudentAchievementsSection({
   const [selectedCatCode, setSelectedCatCode] = useState(defaultCatCode)
   const [selectedSubcategory, setSelectedSubcategory] = useState('')
   const [selectedTeamType, setSelectedTeamType] = useState('INDIVIDUAL')
-  const [showAddForm, setShowAddForm] = useState(items.length === 0 && !activeCategoryCode && activeStatus === 'ALL' && !activeQuery)
+  const [showAddForm, setShowAddForm] = useState(
+    items.length === 0 &&
+      initialDrafts.length === 0 &&
+      !activeCategoryCode &&
+      activeStatus === 'ALL' &&
+      !activeQuery,
+  )
   const [resumedDraft, setResumedDraft] = useState<HydratedAchievementDraft | null>(null)
   const [loadingDraftId, setLoadingDraftId] = useState<string | null>(null)
   const [draftActionError, setDraftActionError] = useState<string | null>(null)
@@ -488,6 +496,7 @@ export function StudentAchievementsSection({
             editingId === item.id ? (
               <form key={item.id} action={editAction} className="grid gap-3 py-4 sm:grid-cols-3">
                 <input type="hidden" name="id" value={item.id} />
+                <input type="hidden" name="expectedVersion" value={item.version} />
                 <input type="hidden" name="category" value={item.category} />
                 <input type="hidden" name="categoryCode" value={item.categoryCode ?? item.category} />
                 <input name="title" defaultValue={item.title} required className={studentFieldClass} />
@@ -550,7 +559,20 @@ export function StudentAchievementsSection({
                     )}
                     <ReviewerFeedbackBanner status={item.verificationStatus} rejectionReason={item.rejectionReason} />
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {achievementEvidenceEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => setManagingEvidenceId(item.id)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                          item.verificationStatus === 'REJECTED'
+                            ? 'bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-300'
+                            : 'border border-border text-foreground hover:bg-muted'
+                        }`}
+                      >
+                        {item.verificationStatus === 'REJECTED' ? 'Fix & Resubmit' : 'Manage Evidence'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setEditingId(item.id)}
@@ -592,6 +614,12 @@ export function StudentAchievementsSection({
             )}
           </div>
         </div>
+      )}
+      {managingEvidenceId && (
+        <AchievementEvidenceManagerModal
+          achievementId={managingEvidenceId}
+          onClose={() => setManagingEvidenceId(null)}
+        />
       )}
     </div>
   )

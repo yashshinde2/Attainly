@@ -6,6 +6,8 @@ import { PrismaDocumentRepository } from '../repositories/document-repository'
 import { buildAchievementCategoryWhere, mapConfigToLegacyCategory } from '@/lib/classification'
 import { assertValidAchievementCategorySelection } from './classifications'
 import { isAchievementEvidenceEnabled } from '@/lib/server/achievement-evidence/config'
+import { hasAchievementEvidenceSchema } from '@/lib/server/achievement-evidence/schema'
+import { ClientError } from '@/lib/server/api-error'
 import type { Achievement, AchievementCategoryConfig, Prisma } from '@/generated/prisma/client'
 
 const documentRepository = new PrismaDocumentRepository()
@@ -32,7 +34,13 @@ export type StudentAchievementInput = z.infer<typeof achievementInput>
 export interface StudentAchievementRepository<TAchievement> {
   listByUser(input: { institutionId: string; userId: string }): Promise<TAchievement[]>
   createByUser(input: { institutionId: string; userId: string; data: StudentAchievementInput }): Promise<TAchievement>
-  updateByUser(input: { institutionId: string; userId: string; id: string; data: StudentAchievementInput }): Promise<TAchievement>
+  updateByUser(input: {
+    institutionId: string
+    userId: string
+    id: string
+    data: StudentAchievementInput
+    expectedVersion?: number
+  }): Promise<TAchievement>
   deleteByUser(input: { institutionId: string; userId: string; id: string }): Promise<void>
 }
 
@@ -180,6 +188,7 @@ export async function updateOwnAchievement<TAchievement>(input: {
   repository: StudentAchievementRepository<TAchievement>
   id: string
   data: unknown
+  expectedVersion?: number
 }): Promise<TAchievement> {
   const perm = input.principal.permissions.includes('achievement:edit_own') ? 'achievement:edit_own' : 'student_profile:edit_own'
   requirePermission(input.principal, perm)
@@ -191,8 +200,43 @@ export async function updateOwnAchievement<TAchievement>(input: {
       institutionId: input.principal.institutionId,
       studentProfile: { userId: input.principal.userId },
     },
-    select: { categoryCode: true, subcategory: true },
+    select: {
+      categoryCode: true,
+      subcategory: true,
+      version: true,
+      verificationStatus: true,
+      documentUrls: true,
+    },
   })
+  if (persisted && input.expectedVersion !== undefined && persisted.version !== input.expectedVersion) {
+    throw new ClientError('This achievement was modified in another session. Refresh and try again.', 409)
+  }
+  if (persisted && isAchievementEvidenceEnabled()) {
+    const urlsChanged =
+      JSON.stringify(parsed.documentUrls) !== JSON.stringify(persisted.documentUrls)
+    if (persisted.verificationStatus === 'VERIFIED' && urlsChanged) {
+      throw new ClientError(
+        'Verified achievement certificates cannot be modified inline. Use Replace Certificate to submit an updated certificate for re-verification.',
+        409,
+      )
+    }
+    if (await hasAchievementEvidenceSchema()) {
+      const hasStructured = await prisma.achievementEvidence.count({
+        where: {
+          institutionId: input.principal.institutionId,
+          achievementId: input.id,
+          evidenceType: 'CERTIFICATE',
+          archivedAt: null,
+        },
+      })
+      if (hasStructured > 0 && urlsChanged) {
+        throw new ClientError(
+          'Use Manage Evidence to replace the structured primary certificate for this achievement.',
+          409,
+        )
+      }
+    }
+  }
   const data = await normalizeAndValidateAchievementTaxonomy(
     input.principal.institutionId,
     parsed,
@@ -204,6 +248,7 @@ export async function updateOwnAchievement<TAchievement>(input: {
     userId: input.principal.userId,
     id: input.id,
     data,
+    expectedVersion: input.expectedVersion,
   })
 }
 

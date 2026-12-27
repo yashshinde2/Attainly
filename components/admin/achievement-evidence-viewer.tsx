@@ -47,6 +47,7 @@ interface EvidenceResponse {
     originalFilename: string
     mimeType: string
     sizeBytes: number
+    scanStatus?: string
     evidenceType: 'CERTIFICATE' | 'EVENT_PHOTO' | 'SUPPORTING_DOCUMENT'
     displayOrder: number
     isCover: boolean
@@ -120,8 +121,12 @@ export function AchievementEvidenceViewerModal({
   const activePhotos = data?.evidence.filter((e) => e.evidenceType === 'EVENT_PHOTO' && !e.archivedAt) ?? []
 
   const certPath = activeCert?.pathname ?? data?.achievement.legacyDocumentUrls.find((u) => Boolean(u?.trim())) ?? null
+  const isExternalLegacy = Boolean(certPath && /^https?:\/\//i.test(certPath))
   const certUrl = certPath ? docInlineUrl(certPath) : null
   const certDlUrl = certPath ? docDownloadUrl(certPath) : null
+  const certScan = (activeCert?.scanStatus ?? 'CLEAN').toUpperCase()
+  const certQuarantined = ['INFECTED', 'QUARANTINED', 'REJECTED', 'MALICIOUS'].includes(certScan)
+  const certPendingScan = certScan === 'PENDING' || certScan === 'SCANNING'
   const certIsImage = activeCert
     ? activeCert.mimeType.toLowerCase().startsWith('image/')
     : Boolean(certPath && /\.(png|jpe?g|webp)$/i.test(certPath))
@@ -195,7 +200,29 @@ export function AchievementEvidenceViewerModal({
 
                 {certUrl ? (
                   <div className="overflow-auto rounded-xl border border-border bg-muted/20 p-3 min-h-[260px] flex items-center justify-center">
-                    {certIsImage && !imgError ? (
+                    {certQuarantined ? (
+                      <div className="text-center text-xs text-destructive space-y-1.5">
+                        <p className="font-semibold">Document Quarantined</p>
+                        <p>This certificate failed security scanning and cannot be previewed or downloaded.</p>
+                      </div>
+                    ) : certPendingScan ? (
+                      <div className="text-center text-xs text-muted-foreground space-y-2">
+                        <p className="font-semibold text-foreground">Pending Security Scan</p>
+                        <p>Inline preview is disabled until scanning completes.</p>
+                        {certDlUrl && (
+                          <a href={certDlUrl} className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-muted">
+                            <Download size={12} /> Download Original
+                          </a>
+                        )}
+                      </div>
+                    ) : isExternalLegacy ? (
+                      <div className="text-center text-xs text-muted-foreground space-y-2">
+                        <p>External legacy document link cannot be embedded inline for security reasons.</p>
+                        <a href={certUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-muted">
+                          <ExternalLink size={12} /> Open External Link
+                        </a>
+                      </div>
+                    ) : certIsImage && !imgError ? (
                       <img
                         src={certUrl}
                         alt={`Certificate for ${data.achievement.title}`}
