@@ -2,16 +2,24 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
+  Award,
   Check,
   Copy,
   ExternalLink,
   Eye,
   RefreshCw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
   X,
 } from 'lucide-react'
+import { generateShareCaption, type CaptionStyle } from '@/lib/public-verification/captions'
+import {
+  buildLinkedInAddCertificationUrl,
+  buildLinkedInShareUrl,
+} from '@/lib/public-verification/linkedin'
+import { VerificationQrCode } from '@/components/shared/verification-qr'
 import type {
   OwnerShareRecordDTO,
   PublicVerificationRecordType,
@@ -41,6 +49,10 @@ export function RecordShareDialog({
   const [showInstitutionName, setShowInstitutionName] = useState(true)
   const [consentAccepted, setConsentAccepted] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [captionCopied, setCaptionCopied] = useState(false)
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyle>('professional')
+  const [captionText, setCaptionText] = useState('')
+  const [showQr, setShowQr] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -223,6 +235,58 @@ export function RecordShareDialog({
       setError('Unable to copy automatically. Please select and copy the link manually.')
     }
   }
+
+  useEffect(() => {
+    if (!share || !preview) return
+    setCaptionText(
+      generateShareCaption({
+        recordType: preview.recordType,
+        title: preview.title,
+        issuingOrganization: preview.issuingOrganization,
+        categoryLabel: preview.categoryLabel,
+        statusBadge: preview.statusBadge,
+        institutionName: preview.institutionName,
+        showInstitutionName,
+        publicUrl: share.publicUrl,
+        style: captionStyle,
+      }),
+    )
+  }, [share, preview, captionStyle, showInstitutionName])
+
+  async function copyCaption() {
+    if (!captionText.trim()) return
+    try {
+      await navigator.clipboard.writeText(captionText)
+      setCaptionCopied(true)
+      window.setTimeout(() => setCaptionCopied(false), 2000)
+    } catch {
+      setError('Unable to copy caption automatically. Please select and copy the text manually.')
+    }
+  }
+
+  function openLinkedInShare() {
+    if (!share) return
+    const win = window.open(buildLinkedInShareUrl(share.publicUrl), '_blank', 'noopener,noreferrer')
+    if (!win) {
+      setError('Popup was blocked by your browser. Copy the link below or allow popups for Attainly.')
+      return
+    }
+    setNotice('LinkedIn opened in a new tab. Paste your caption there to complete your post.')
+  }
+
+  const linkedInProfileUrl =
+    share &&
+    share.status === 'ACTIVE' &&
+    preview?.recordType === 'STUDENT_CERTIFICATION'
+      ? buildLinkedInAddCertificationUrl({
+          name: preview.title,
+          organizationName: preview.issuingOrganization,
+          issueDateIso: preview.awardedAt,
+          expirationDateIso: preview.expiresAt,
+          issuerCredentialId: preview.issuerCredentialId,
+          publicVerificationUrl: share.publicUrl,
+        })
+      : null
 
   return (
     <div
@@ -428,7 +492,78 @@ export function RecordShareDialog({
                     </a>
                   </div>
 
+                  {/* LinkedIn Primary & Add-to-Profile Actions */}
+                  {share.status === 'ACTIVE' && (
+                    <div className="space-y-3 rounded-xl border border-border bg-muted/15 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          Suggested Caption
+                        </span>
+                        <div className="flex gap-1">
+                          {(['professional', 'short', 'celebratory'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => setCaptionStyle(st)}
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
+                                captionStyle === st
+                                  ? 'bg-primary text-primary-foreground'
+                                  : 'border border-border bg-background text-muted-foreground hover:bg-muted'
+                              }`}
+                            >
+                              {st === 'short' ? 'Short' : st[0].toUpperCase() + st.slice(1)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={captionText}
+                        onChange={(e) => setCaptionText(e.target.value)}
+                        aria-label="Editable LinkedIn caption"
+                        className="w-full rounded-lg border border-border bg-background p-2.5 text-xs leading-relaxed"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={openLinkedInShare}
+                          className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0A66C2] px-3.5 text-xs font-semibold text-white hover:opacity-95"
+                        >
+                          <Share2 size={13} aria-hidden="true" /> Share on LinkedIn
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyCaption()}
+                          className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
+                        >
+                          {captionCopied ? <Check size={13} /> : <Copy size={13} />}
+                          {captionCopied ? 'Copied' : 'Copy Caption'}
+                        </button>
+                      </div>
+                      {linkedInProfileUrl && (
+                        <a
+                          href={linkedInProfileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#0A66C2]/40 bg-[#0A66C2]/5 px-3 text-xs font-semibold text-[#0A66C2] hover:bg-[#0A66C2]/10"
+                        >
+                          <Award size={13} aria-hidden="true" /> Add to LinkedIn Profile
+                        </a>
+                      )}
+                      <p className="text-[11px] text-muted-foreground">
+                        LinkedIn does not prefill post captions automatically. Copy your caption above, then paste it on LinkedIn.
+                      </p>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQr((v) => !v)}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
+                    >
+                      {showQr ? 'Hide QR Code' : 'Show QR Code'}
+                    </button>
                     <button
                       type="button"
                       disabled={acting}
@@ -458,6 +593,12 @@ export function RecordShareDialog({
                       <ShieldOff size={12} /> Revoke Link
                     </button>
                   </div>
+
+                  {showQr && share.status === 'ACTIVE' && (
+                    <div className="flex justify-center rounded-xl border border-border bg-muted/15 p-4">
+                      <VerificationQrCode url={share.publicUrl} refCode={share.verificationRef} size={156} showDownloads />
+                    </div>
+                  )}
                 </div>
               )}
             </>

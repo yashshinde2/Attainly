@@ -97,6 +97,8 @@ export interface SharePreviewDTO {
   statusBadge: string | null
   awardedAt: string | null
   verifiedAt: string | null
+  expiresAt?: string | null
+  issuerCredentialId?: string | null
   recipientName: string | null
   description: string | null
   institutionName: string | null

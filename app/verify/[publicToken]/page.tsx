@@ -12,6 +12,8 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { resolvePublicVerificationByTokenService } from '@/lib/server/public-verification/service'
+import { buildPublicVerificationUrl } from '@/lib/server/public-verification/origin'
+import { VerificationQrCode } from '@/components/shared/verification-qr'
 import type { PublicVerificationResolutionState } from '@/lib/public-verification/contracts'
 
 export const dynamic = 'force-dynamic'
@@ -33,9 +35,19 @@ export async function generateMetadata({
     }
   }
 
+  const canonicalUrl = buildPublicVerificationUrl(publicToken)
+  const ogDescription = `${result.authorityLabel}${result.institutionName ? ` · ${result.institutionName}` : ''}`
   return {
     title: `${result.title} — Verified Credential | Attainly`,
-    description: `${result.authorityLabel}${result.institutionName ? ` · ${result.institutionName}` : ''}`,
+    description: ogDescription,
+    alternates: { canonical: canonicalUrl },
+    openGraph: {
+      type: 'website',
+      url: canonicalUrl,
+      title: `${result.title} — Verified Credential`,
+      description: ogDescription,
+      siteName: 'Attainly',
+    },
     robots: { index: false, follow: false, nocache: true },
   }
 }
@@ -107,6 +119,7 @@ export default async function PublicVerificationPage({
 }) {
   const { publicToken } = await params
   const data = await resolvePublicVerificationByTokenService(publicToken)
+  const canonicalUrl = buildPublicVerificationUrl(publicToken)
 
   if (data.state !== 'VALID') {
     const copy = INVALID_COPY[data.state]
@@ -276,16 +289,21 @@ export default async function PublicVerificationPage({
               </div>
             )}
 
-            {/* Authenticity Notice */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-              <p className="font-semibold text-slate-800 dark:text-slate-200">
-                About this verification
-              </p>
-              <p className="mt-1">{data.authorityExplanation}</p>
-              <p className="mt-2">
-                Personal contact details, enrollment numbers, internal review comments, and private
-                evidence documents are intentionally excluded from this public page.
-              </p>
+            {/* Authenticity Notice + Local QR Code */}
+            <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  About this verification
+                </p>
+                <p className="mt-1">{data.authorityExplanation}</p>
+                <p className="mt-2">
+                  Personal contact details, enrollment numbers, internal review comments, and private
+                  evidence documents are intentionally excluded from this public page.
+                </p>
+              </div>
+              <div className="shrink-0">
+                <VerificationQrCode url={canonicalUrl} refCode={data.verificationRef} size={112} showDownloads />
+              </div>
             </div>
           </div>
         </main>

@@ -60,6 +60,8 @@ interface AuthoritativeRecordData {
   statusBadge: string | null
   awardedAt: Date | null
   verifiedAt: Date | null
+  expiresAt?: Date | null
+  issuerCredentialId?: string | null
   recipientName: string
   description: string | null
   institutionName: string
@@ -212,6 +214,7 @@ async function loadAuthoritativeRecord(params: {
         select: {
           name: true,
           issuer: true,
+          credentialId: true,
           duration: true,
           skillsEarned: true,
           issuedAt: true,
@@ -248,6 +251,8 @@ async function loadAuthoritativeRecord(params: {
         statusBadge: cert.duration ? `Duration: ${cert.duration}` : null,
         awardedAt: cert.issuedAt,
         verifiedAt: cert.verifiedAt,
+        expiresAt: cert.expiresAt,
+        issuerCredentialId: cert.credentialId ?? null,
         recipientName: `${cert.studentProfile.user.firstName} ${cert.studentProfile.user.lastName}`.trim(),
         description: truncateDescription(skillsSummary),
         institutionName: cert.institution.name,
@@ -313,6 +318,8 @@ export async function previewPublicVerificationService(
     statusBadge: record.statusBadge,
     awardedAt: toIsoDate(record.awardedAt),
     verifiedAt: toIsoDate(record.verifiedAt),
+    expiresAt: toIsoDate(record.expiresAt ?? null),
+    issuerCredentialId: record.issuerCredentialId ?? null,
     recipientName: record.recipientName,
     description: record.description,
     institutionName: record.institutionName,
