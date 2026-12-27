@@ -223,9 +223,10 @@ export function StudentAchievementsSection({
                     onClick={async () => {
                       if (!window.confirm(`Discard draft "${d.title || 'Untitled Draft'}"?`)) return
                       setDraftActionError(null)
-                      const res = await fetch(`/api/achievements/drafts/${encodeURIComponent(d.id)}`, {
-                        method: 'DELETE',
-                      })
+                      const res = await fetch(
+                        `/api/achievements/drafts/${encodeURIComponent(d.id)}?expectedVersion=${encodeURIComponent(String(d.version))}`,
+                        { method: 'DELETE' },
+                      )
                       if (!res.ok) {
                         const json = (await res.json().catch(() => ({}))) as { error?: string }
                         setDraftActionError(json.error || 'Unable to discard draft.')

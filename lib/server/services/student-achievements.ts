@@ -156,9 +156,14 @@ export async function addOwnAchievement<TAchievement>(input: {
   const parsed = achievementInput.parse(input.data)
   const data = await normalizeAndValidateAchievementTaxonomy(input.principal.institutionId, parsed)
   await validateDocumentUrls(input.principal, data.documentUrls)
-  // A04: When Sprint 7.2 is enabled, server actions cannot bypass the mandatory certificate rule.
-  if (isAchievementEvidenceEnabled() && !data.documentUrls.some((u) => Boolean(u?.trim()))) {
-    throw new Error('A valid primary certificate document is required before submitting an external achievement.')
+  // Sprint 7.2.3 P02: When achievement evidence is enabled, a generic documentUrls entry
+  // cannot satisfy the structured primary certificate requirement. External achievements
+  // must be created atomically through the Achievement Evidence Wizard (draft -> submit).
+  if (isAchievementEvidenceEnabled()) {
+    throw new ClientError(
+      'External achievements must be submitted through the Achievement Evidence workflow with an explicitly designated primary certificate.',
+      422,
+    )
   }
 
   const profile = await prisma.studentProfile.findUnique({
@@ -208,6 +213,9 @@ export async function updateOwnAchievement<TAchievement>(input: {
       documentUrls: true,
     },
   })
+  if (persisted && isAchievementEvidenceEnabled() && input.expectedVersion === undefined) {
+    throw new ClientError('Achievement version is required to save edits. Refresh and try again.', 422)
+  }
   if (persisted && input.expectedVersion !== undefined && persisted.version !== input.expectedVersion) {
     throw new ClientError('This achievement was modified in another session. Refresh and try again.', 409)
   }

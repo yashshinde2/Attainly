@@ -32,12 +32,12 @@ const mutateEvidenceSchema = z.discriminatedUnion('action', [
     documentId: z.string().trim().min(1).max(120),
     caption: z.string().trim().max(240).nullable().optional(),
     isCover: z.boolean().optional(),
-    expectedVersion: z.number().int().positive().optional(),
+    expectedVersion: z.number().int().positive(),
   }),
   z.object({
     action: z.literal('REMOVE_PHOTO'),
     evidenceId: z.string().trim().min(1).max(120),
-    expectedVersion: z.number().int().positive().optional(),
+    expectedVersion: z.number().int().positive(),
   }),
   z.object({
     action: z.literal('UPDATE_PHOTO'),

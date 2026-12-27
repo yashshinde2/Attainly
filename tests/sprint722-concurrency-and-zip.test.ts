@@ -20,7 +20,7 @@ import {
   deleteInspectionCollection,
   generateInspectionZipPackage,
 } from '../lib/server/services/inspection'
-import { updateOwnAchievement } from '../lib/server/services/student-achievements'
+import { addOwnAchievement, updateOwnAchievement } from '../lib/server/services/student-achievements'
 import { resolveLocalBlobPath } from '../lib/server/repositories/blob-document-storage'
 import { PrismaStudentAchievementRepository } from '../lib/server/repositories/student-achievement-repository'
 import { setVerificationStatus } from '../lib/server/services/verification'
@@ -192,19 +192,29 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
       createdAchs.push(achId)
 
       // 4. Competing photo additions at the 5-photo limit -> never exceeds 5
-      const photoResults = await Promise.allSettled(
-        photos.map((p) =>
-          addAchievementEventPhoto({
-            principal: studentPrincipal,
-            achievementId: achId,
-            documentId: p.id,
-          }),
-        ),
+      // Note: add sequentially with current version up to 5 to verify cap, plus parallel race check
+      let vCur = (await prisma.achievement.findUniqueOrThrow({
+        where: { institutionId_id: { institutionId: stu.institutionId, id: achId } },
+        select: { version: true },
+      })).version
+      // First fire two competing adds at same version: exactly one wins, one gets 409!
+      const [pa1, pa2] = await Promise.allSettled([
+        addAchievementEventPhoto({ principal: studentPrincipal, achievementId: achId, documentId: photos[0].id, expectedVersion: vCur }),
+        addAchievementEventPhoto({ principal: studentPrincipal, achievementId: achId, documentId: photos[1].id, expectedVersion: vCur }),
+      ])
+      assert.equal([pa1, pa2].filter((x) => x.status === 'fulfilled').length, 1, 'Exactly one concurrent photo add with same expectedVersion must succeed')
+      assert.equal([pa1, pa2].filter((x) => x.status === 'rejected').length, 1, 'Competing photo add with stale expectedVersion must return 409')
+      const winnerDocId = pa1.status === 'fulfilled' ? photos[0].id : photos[1].id
+      const remainingPhotoDocs = photos.filter((p) => p.id !== winnerDocId)
+      for (let i = 0; i < 4; i++) {
+        vCur = (await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: stu.institutionId, id: achId } }, select: { version: true } })).version
+        await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: achId, documentId: remainingPhotoDocs[i].id, expectedVersion: vCur })
+      }
+      vCur = (await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: stu.institutionId, id: achId } }, select: { version: true } })).version
+      await assert.rejects(
+        () => addAchievementEventPhoto({ principal: studentPrincipal, achievementId: achId, documentId: remainingPhotoDocs[4].id, expectedVersion: vCur }),
+        /Maximum of 5 event photographs/i,
       )
-      const succeededPhotos = photoResults.filter((x) => x.status === 'fulfilled')
-      const failedPhotos = photoResults.filter((x) => x.status === 'rejected')
-      assert.equal(succeededPhotos.length, 5, 'Exactly 5 photos must succeed under concurrency')
-      assert.equal(failedPhotos.length, 1, '6th concurrent photo must be rejected')
 
       // 5. Update photo caption & cover with optimistic version check
       const achBeforePhotoUpd = await prisma.achievement.findUniqueOrThrow({
@@ -283,16 +293,63 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
       assert.equal(repl.replaced, true)
       assert.equal(repl.verificationStatus, 'PENDING')
 
-      // 8. Generate real Inspection ZIP and assert:
-      //    - Active cert B IS included with exact bytes
-      //    - Archived cert A is NOT included
-      //    - Optional event photos are NOT included
-      //    - Draft-only cert is NOT included
+      // P02: Direct addOwnAchievement with generic documentUrls must be rejected when flag is ON
+      await assert.rejects(
+        () =>
+          addOwnAchievement({
+            principal: studentPrincipal,
+            repository: achRepo,
+            data: {
+              title: `Bypass Attempt ${stamp}`,
+              category: 'TECHNICAL',
+              status: 'WINNER',
+              documentUrls: [certA.pathname],
+            },
+          }),
+        /Achievement Evidence workflow/i,
+      )
+
+      // P03: Updating existing draft without expectedVersion must be rejected
+      await assert.rejects(
+        () =>
+          saveAchievementDraftService(studentPrincipal, {
+            draftId: unsubmittedDraft.id,
+            title: 'Missing version update',
+          }),
+        /Draft version is required/i,
+      )
+
+      // P01: Draft-only photo inside eventPhotosJson + discarded draft cert must be excluded from ZIP;
+      // independent shared academic document (RESEARCH_PAPER) must be preserved.
+      const draftOnlyPhoto = await mkFileDoc('draft-photo.jpg', 'image/jpeg', Buffer.concat([jpegHeader, Buffer.from([99])]))
+      const discardedCert = await mkFileDoc('discarded-cert.pdf', 'application/pdf', Buffer.from(`%PDF-1.4\n% DISCARDED_${stamp}\n`))
+      const sharedAcademicDoc = await mkFileDoc('shared-paper.pdf', 'application/pdf', Buffer.from(`%PDF-1.4\n% SHARED_${stamp}\n`))
+      await prisma.document.update({
+        where: { institutionId_id: { institutionId: stu.institutionId, id: sharedAcademicDoc.id } },
+        data: { entityType: 'RESEARCH_PAPER' },
+      })
+      const draftWithPhoto = await saveAchievementDraftService(studentPrincipal, {
+        title: `Draft With Photo ${stamp}`,
+        category: 'TECHNICAL',
+        status: 'PARTICIPATION',
+        eventPhotos: [{ documentId: draftOnlyPhoto.id, displayOrder: 0, isCover: true, caption: 'Private draft photo' }],
+      })
+      createdDrafts.push(draftWithPhoto.id)
+      const discardedDraft = await saveAchievementDraftService(studentPrincipal, {
+        title: `Discarded Draft ${stamp}`,
+        category: 'TECHNICAL',
+        status: 'PARTICIPATION',
+        primaryCertificateDocumentId: discardedCert.id,
+      })
+      createdDrafts.push(discardedDraft.id)
+      await discardAchievementDraftService(studentPrincipal, discardedDraft.id, discardedDraft.version)
+
+      // 8. Generate real Inspection ZIP and assert P01 rules:
       const coll = await createInspectionCollection(adminPrincipal, {
         framework: 'NAAC',
-        title: `Sprint 7.2.2 ZIP ${stamp}`,
+        title: `Sprint 7.2.3 ZIP ${stamp}`,
         reportIds: ['ACHIEVEMENTS'],
-        documentIds: [certA.id, certB.id, draftCert.id, photos[0].id],
+        documentIds: [certA.id, certB.id, draftCert.id, draftOnlyPhoto.id, discardedCert.id, sharedAcademicDoc.id, photos[0].id],
         includeUnverified: true,
       })
       createdColls.push(coll.id)
@@ -303,8 +360,11 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
 
       const certBEntry = entryNames.find((n) => n.endsWith('cert-b.pdf'))
       assert.ok(certBEntry, `Active cert-b.pdf must be in ZIP. Entries: ${entryNames.join(', ')}`)
+      assert.ok(entryNames.some((n) => n.endsWith('shared-paper.pdf')), 'Independent RESEARCH_PAPER doc MUST be preserved in ZIP')
       assert.ok(!entryNames.some((n) => n.endsWith('cert-a.pdf')), 'Archived cert-a.pdf MUST be excluded from ZIP')
       assert.ok(!entryNames.some((n) => n.endsWith('draft-only.pdf')), 'Draft-only cert MUST be excluded from ZIP')
+      assert.ok(!entryNames.some((n) => n.endsWith('draft-photo.jpg')), 'Draft-only event photo MUST be excluded from ZIP')
+      assert.ok(!entryNames.some((n) => n.endsWith('discarded-cert.pdf')), 'Discarded draft cert MUST be excluded from ZIP')
       assert.ok(!entryNames.some((n) => n.endsWith('ev-photo-1.jpg')), 'Event photo MUST be excluded from ZIP')
 
       const exportedBytes = zipEntries.get(certBEntry)!
@@ -316,9 +376,12 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
         evidenceDocuments: Array<{ id: string }>
       }
       assert.ok(manifest.evidenceDocuments.some((e) => e.id === certB.id))
+      assert.ok(manifest.evidenceDocuments.some((e) => e.id === sharedAcademicDoc.id))
       assert.ok(manifest.omittedDocuments.some((o) => o.id === certA.id && /archived/i.test(o.reason)))
       assert.ok(manifest.omittedDocuments.some((o) => o.id === photos[0].id && /event photograph/i.test(o.reason)))
       assert.ok(manifest.omittedDocuments.some((o) => o.id === draftCert.id && /draft/i.test(o.reason)))
+      assert.ok(manifest.omittedDocuments.some((o) => o.id === draftOnlyPhoto.id && /draft/i.test(o.reason)))
+      assert.ok(manifest.omittedDocuments.some((o) => o.id === discardedCert.id && /discarded/i.test(o.reason)))
     } finally {
       for (const collId of createdColls) {
         await deleteInspectionCollection(adminPrincipal, collId).catch(() => {})

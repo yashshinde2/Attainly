@@ -14,7 +14,7 @@ import {
 export const dynamic = 'force-dynamic'
 
 const submitSchema = z.object({
-  expectedVersion: z.number().int().positive().optional(),
+  expectedVersion: z.number().int().positive(),
 })
 
 export async function GET(
@@ -85,13 +85,20 @@ export async function POST(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ draftId: string }> },
 ) {
   try {
     const { draftId } = await context.params
     const principal = await getCurrentPrincipal()
-    const result = await discardAchievementDraftService(principal, draftId)
+    const qpVer = request.nextUrl.searchParams.get('expectedVersion')
+    let rawVersion: unknown = qpVer !== null ? Number(qpVer) : undefined
+    if (rawVersion === undefined) {
+      const body = await request.json().catch(() => ({}))
+      rawVersion = (body as { expectedVersion?: unknown })?.expectedVersion
+    }
+    const { expectedVersion } = submitSchema.parse({ expectedVersion: rawVersion })
+    const result = await discardAchievementDraftService(principal, draftId, expectedVersion)
     return NextResponse.json(result, {
       status: 200,
       headers: { 'Cache-Control': 'private, no-store' },
@@ -105,6 +112,9 @@ export async function DELETE(
     }
     if (err instanceof ClientError) {
       return NextResponse.json({ error: err.message }, { status: err.statusCode })
+    }
+    if (err instanceof z.ZodError) {
+      return NextResponse.json({ error: 'Draft expectedVersion is required to discard.' }, { status: 422 })
     }
     return NextResponse.json({ error: 'Unable to discard achievement draft.' }, { status: 500 })
   }

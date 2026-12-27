@@ -185,12 +185,14 @@ async function writeInspectionZip(
     orderBy: { createdAt: 'desc' },
   })
 
-  // Sprint 7.2.2 Part F: Exclude archived certificates, optional event photos,
-  // and documents attached only to unsubmitted drafts from formal inspection ZIPs.
+  // Sprint 7.2.2 / 7.2.3 P01: Exclude archived certificates, optional event photos,
+  // and documents attached exclusively to DRAFT or DISCARDED drafts (including
+  // photographs inside AchievementDraft.eventPhotosJson), while preserving legitimate
+  // independent uses on other authorized academic records.
   const excludedDocReasons = new Map<string, string>()
   if (candidateDocsRaw.length > 0 && (await hasAchievementEvidenceSchema())) {
     const docIds = candidateDocsRaw.map((d) => d.id)
-    const [evRows, draftRows] = await Promise.all([
+    const [evRows, draftRefRows] = await Promise.all([
       prisma.achievementEvidence.findMany({
         where: { institutionId, documentId: { in: docIds } },
         select: {
@@ -199,14 +201,29 @@ async function writeInspectionZip(
           archivedAt: true,
         },
       }),
-      prisma.achievementDraft.findMany({
-        where: {
-          institutionId,
-          workflowState: 'DRAFT',
-          primaryCertificateDocumentId: { in: docIds },
-        },
-        select: { primaryCertificateDocumentId: true },
-      }),
+      prisma.$queryRaw<Array<{ doc_id: string; workflow_state: string }>>`
+        SELECT DISTINCT doc_id, workflow_state
+        FROM (
+          SELECT "primaryCertificateDocumentId" AS doc_id, "workflowState"::text AS workflow_state
+          FROM "AchievementDraft"
+          WHERE "institution_id" = ${institutionId}
+            AND "workflowState" IN ('DRAFT', 'DISCARDED')
+            AND "primaryCertificateDocumentId" = ANY(${docIds}::text[])
+          UNION ALL
+          SELECT elem->>'documentId' AS doc_id, "workflowState"::text AS workflow_state
+          FROM "AchievementDraft",
+               jsonb_array_elements(
+                 CASE WHEN jsonb_typeof(COALESCE("eventPhotosJson", '[]'::jsonb)) = 'array'
+                      THEN COALESCE("eventPhotosJson", '[]'::jsonb)
+                      ELSE '[]'::jsonb
+                 END
+               ) AS elem
+          WHERE "institution_id" = ${institutionId}
+            AND "workflowState" IN ('DRAFT', 'DISCARDED')
+            AND elem->>'documentId' = ANY(${docIds}::text[])
+        ) draft_refs
+        WHERE doc_id IS NOT NULL
+      `,
     ])
     const evByDoc = new Map<string, Array<{ evidenceType: string; archivedAt: Date | null }>>()
     for (const r of evRows) {
@@ -214,16 +231,25 @@ async function writeInspectionZip(
       list.push(r)
       evByDoc.set(r.documentId, list)
     }
-    const draftOnlyCertIds = new Set(
-      draftRows.map((r) => r.primaryCertificateDocumentId).filter((id): id is string => Boolean(id)),
-    )
+    const draftStateByDoc = new Map<string, Set<string>>()
+    for (const r of draftRefRows) {
+      const states = draftStateByDoc.get(r.doc_id) ?? new Set<string>()
+      states.add(r.workflow_state)
+      draftStateByDoc.set(r.doc_id, states)
+    }
+    const docById = new Map(candidateDocsRaw.map((d) => [d.id, d]))
     for (const docId of docIds) {
+      const docMeta = docById.get(docId)
+      const hasIndependentEntity =
+        Boolean(docMeta?.entityType) &&
+        docMeta?.entityType !== 'ACHIEVEMENT' &&
+        docMeta?.entityType !== 'ACHIEVEMENT_DRAFT'
       const refs = evByDoc.get(docId)
       if (refs && refs.length > 0) {
         const hasActiveCertOrSupport = refs.some(
           (r) => !r.archivedAt && r.evidenceType !== 'EVENT_PHOTO',
         )
-        if (!hasActiveCertOrSupport) {
+        if (!hasActiveCertOrSupport && !hasIndependentEntity) {
           const onlyPhotos = refs.every((r) => r.evidenceType === 'EVENT_PHOTO')
           excludedDocReasons.set(
             docId,
@@ -232,10 +258,13 @@ async function writeInspectionZip(
               : 'Excluded: archived certificate superseded by a newer active certificate',
           )
         }
-      } else if (draftOnlyCertIds.has(docId)) {
+      } else if (!hasIndependentEntity && draftStateByDoc.has(docId)) {
+        const states = draftStateByDoc.get(docId)!
         excludedDocReasons.set(
           docId,
-          'Excluded: document attached only to an unsubmitted achievement draft',
+          states.has('DRAFT')
+            ? 'Excluded: document attached only to an unsubmitted achievement draft'
+            : 'Excluded: document attached only to a discarded achievement draft',
         )
       }
     }

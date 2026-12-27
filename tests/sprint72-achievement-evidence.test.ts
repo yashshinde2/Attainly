@@ -253,6 +253,7 @@ describe('Sprint 7.2 — Smart Achievement Evidence, Drafts & Verification Queue
       await assert.rejects(
         () => saveAchievementDraftService(studentPrincipal, {
           draftId: draft1.id,
+          expectedVersion: draft1.version,
           title: draft1.title,
           primaryCertificateDocumentId: quarantinedDoc.id,
         }),
@@ -261,6 +262,7 @@ describe('Sprint 7.2 — Smart Achievement Evidence, Drafts & Verification Queue
       await assert.rejects(
         () => saveAchievementDraftService(studentPrincipal, {
           draftId: draft1.id,
+          expectedVersion: draft1.version,
           title: draft1.title,
           primaryCertificateDocumentId: svgDoc.id,
         }),
@@ -269,6 +271,7 @@ describe('Sprint 7.2 — Smart Achievement Evidence, Drafts & Verification Queue
       await assert.rejects(
         () => saveAchievementDraftService(studentPrincipal, {
           draftId: draft1.id,
+          expectedVersion: draft1.version,
           title: draft1.title,
           primaryCertificateDocumentId: otherStudentDoc.id,
         }),
@@ -296,7 +299,7 @@ describe('Sprint 7.2 — Smart Achievement Evidence, Drafts & Verification Queue
       createdAchIds.push(sub1.achievementId)
 
       // 6. Idempotent resubmission returns same achievementId (zero duplicates!)
-      const sub2 = await submitAchievementDraftService(studentPrincipal, draft1.id)
+      const sub2 = await submitAchievementDraftService(studentPrincipal, draft1.id, draftUpdated.version)
       assert.equal(sub2.alreadySubmitted, true)
       assert.equal(sub2.achievementId, sub1.achievementId)
 
@@ -332,20 +335,27 @@ describe('Sprint 7.2 — Smart Achievement Evidence, Drafts & Verification Queue
       assert.equal(pagedAllItems.filter((i) => i.id === sub1.achievementId).length, 1)
 
       // 8. Event photo cap: already have 2, add 3 more -> OK (5 total), 6th -> REJECTED!
-      await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[2].id })
-      await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[3].id })
-      const p5 = await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[4].id })
+      let curAch = await prisma.achievement.findUniqueOrThrow({
+        where: { institutionId_id: { institutionId: stu.institutionId, id: sub1.achievementId } },
+        select: { version: true },
+      })
+      await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[2].id, expectedVersion: curAch.version })
+      curAch = await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: stu.institutionId, id: sub1.achievementId } }, select: { version: true } })
+      await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[3].id, expectedVersion: curAch.version })
+      curAch = await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: stu.institutionId, id: sub1.achievementId } }, select: { version: true } })
+      const p5 = await addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[4].id, expectedVersion: curAch.version })
+      curAch = await prisma.achievement.findUniqueOrThrow({ where: { institutionId_id: { institutionId: stu.institutionId, id: sub1.achievementId } }, select: { version: true } })
       await assert.rejects(
-        () => addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[5].id }),
+        () => addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[5].id, expectedVersion: curAch.version }),
         /Maximum of 5 event photographs/i,
       )
       // Duplicate photo assignment rejected
       await assert.rejects(
-        () => addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[0].id }),
+        () => addAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, documentId: photos[0].id, expectedVersion: curAch.version }),
         /already attached/i,
       )
       // Remove 5th photo -> archives cleanly
-      await removeAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, evidenceId: p5.id })
+      await removeAchievementEventPhoto({ principal: studentPrincipal, achievementId: sub1.achievementId, evidenceId: p5.id, expectedVersion: curAch.version })
 
       // 9. Reviewer approves achievement
       const achBeforeApprove = await prisma.achievement.findUniqueOrThrow({
@@ -412,7 +422,7 @@ describe('Sprint 7.2 — Smart Achievement Evidence, Drafts & Verification Queue
       // 13. Discard draft workflow
       const draft2 = await saveAchievementDraftService(studentPrincipal, { title: 'Discard me' })
       createdDraftIds.push(draft2.id)
-      const disc = await discardAchievementDraftService(studentPrincipal, draft2.id)
+      const disc = await discardAchievementDraftService(studentPrincipal, draft2.id, draft2.version)
       assert.equal(disc.discarded, true)
 
       // 14. Append-only audit log recorded SUBMITTED, PHOTO_ADDED, PHOTO_REMOVED, VERIFIED, CERT_REPLACED

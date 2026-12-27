@@ -464,7 +464,7 @@ export async function addAchievementEventPhoto(input: {
   documentId: string
   caption?: string | null
   isCover?: boolean
-  expectedVersion?: number
+  expectedVersion: number
 }) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement evidence schema is not yet enabled.', 503)
@@ -496,7 +496,7 @@ export async function addAchievementEventPhoto(input: {
     if (!ach) {
       throw new ClientError('Achievement not found.', 404)
     }
-    if (input.expectedVersion !== undefined && ach.version !== input.expectedVersion) {
+    if (ach.version !== input.expectedVersion) {
       throw new ClientError(
         'This achievement was modified in another session. Refresh and try again.',
         409,
@@ -580,7 +580,7 @@ export async function removeAchievementEventPhoto(input: {
   principal: AuthenticatedPrincipal
   achievementId: string
   evidenceId: string
-  expectedVersion?: number
+  expectedVersion: number
 }) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement evidence schema is not yet enabled.', 503)
@@ -603,7 +603,7 @@ export async function removeAchievementEventPhoto(input: {
       select: { id: true, version: true },
     })
     if (!ach) throw new ClientError('Achievement not found.', 404)
-    if (input.expectedVersion !== undefined && ach.version !== input.expectedVersion) {
+    if (ach.version !== input.expectedVersion) {
       throw new ClientError(
         'This achievement was modified in another session. Refresh and try again.',
         409,
@@ -791,13 +791,16 @@ export async function saveAchievementDraftService(
 
   const now = new Date()
   if (data.draftId) {
+    if (data.expectedVersion === undefined) {
+      throw new ClientError('Draft version is required to update an existing draft. Refresh and try again.', 422)
+    }
     const updated = await prisma.achievementDraft.updateMany({
       where: {
         institutionId: principal.institutionId,
         id: data.draftId,
         studentProfileId: profile.id,
         workflowState: 'DRAFT',
-        ...(data.expectedVersion !== undefined ? { version: data.expectedVersion } : {}),
+        version: data.expectedVersion,
       },
       data: {
         title: data.title,
@@ -963,7 +966,7 @@ export async function listOwnAchievementDraftsService(principal: AuthenticatedPr
 export async function discardAchievementDraftService(
   principal: AuthenticatedPrincipal,
   draftId: string,
-  expectedVersion?: number,
+  expectedVersion: number,
 ) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement drafts are not yet enabled.', 503)
@@ -975,7 +978,7 @@ export async function discardAchievementDraftService(
       id: draftId,
       studentProfile: { userId: principal.userId },
       workflowState: 'DRAFT',
-      ...(expectedVersion !== undefined ? { version: expectedVersion } : {}),
+      version: expectedVersion,
     },
     data: { workflowState: 'DISCARDED', version: { increment: 1 } },
   })
@@ -994,7 +997,7 @@ export async function discardAchievementDraftService(
 export async function submitAchievementDraftService(
   principal: AuthenticatedPrincipal,
   draftId: string,
-  expectedVersion?: number,
+  expectedVersion: number,
 ) {
   if (!(await hasAchievementEvidenceSchema())) {
     throw new ClientError('Achievement evidence schema is not yet enabled.', 503)
@@ -1092,7 +1095,7 @@ export async function submitAchievementDraftService(
     if (lockedDraft.workflowState !== 'DRAFT') {
       throw new ClientError('This draft has been discarded.', 409)
     }
-    if (expectedVersion !== undefined && lockedDraft.version !== expectedVersion) {
+    if (lockedDraft.version !== expectedVersion) {
       throw new ClientError('Draft was modified in another session. Please review and resubmit.', 409)
     }
     if (lockedDraft.version !== preDraft.version) {

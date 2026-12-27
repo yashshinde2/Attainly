@@ -150,6 +150,7 @@ describe('Sprint 7.2.1 — Contract, Hydration, Consistency & Version Integrity'
         principal,
         achievementId: submitted.achievementId,
         documentId: photo2.id,
+        expectedVersion: repl.version,
       })
       const achAfterAdd = await prisma.achievement.findUniqueOrThrow({
         where: { institutionId_id: { institutionId: stu.institutionId, id: submitted.achievementId } },
@@ -161,6 +162,7 @@ describe('Sprint 7.2.1 — Contract, Hydration, Consistency & Version Integrity'
         principal,
         achievementId: submitted.achievementId,
         evidenceId: addedPhoto.id,
+        expectedVersion: achAfterAdd.version,
       })
       const achAfterRem = await prisma.achievement.findUniqueOrThrow({
         where: { institutionId_id: { institutionId: stu.institutionId, id: submitted.achievementId } },
@@ -171,7 +173,7 @@ describe('Sprint 7.2.1 — Contract, Hydration, Consistency & Version Integrity'
       // Discarded draft cannot be loaded
       const d2 = await saveAchievementDraftService(principal, { title: 'Temp' })
       createdDrafts.push(d2.id)
-      await discardAchievementDraftService(principal, d2.id)
+      await discardAchievementDraftService(principal, d2.id, d2.version)
       await assert.rejects(
         () => getOwnAchievementDraftByIdService(principal, d2.id),
         /not found or no longer active/i,
