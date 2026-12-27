@@ -49,6 +49,12 @@ import { AchievementEvidenceManagerModal } from './achievement-evidence-manager-
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
 
+function formatSavedTimestampUtc(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`
+}
+
 function buildAchievementsHref(params: {
   page?: number
   category?: string
@@ -191,7 +197,7 @@ export function StudentAchievementsSection({
                   <p className="truncate font-semibold text-foreground">{d.title || 'Untitled Draft'}</p>
                   <p className="text-[11px] text-muted-foreground">
                     {d.organizer ? `${d.organizer} · ` : ''}
-                    Saved {new Date(d.lastSavedAt).toLocaleString()}
+                    Saved {formatSavedTimestampUtc(d.lastSavedAt)}
                     {d.primaryCertificateDocumentId ? ' · Certificate attached' : ' · Certificate pending'}
                   </p>
                 </div>
@@ -577,6 +583,7 @@ export function StudentAchievementsSection({
                     <button
                       type="button"
                       onClick={() => setEditingId(item.id)}
+                      title={item.verificationStatus === 'VERIFIED' ? 'Editing a verified achievement sends it back for reverification.' : undefined}
                       className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-500/10"
                     >
                       <Edit3 size={12} /> Edit

@@ -67,6 +67,18 @@ interface EvidenceResponse {
   }>
 }
 
+function formatDateUtc(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toISOString().slice(0, 10)
+}
+
+function formatTimestampUtc(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`
+}
+
 function docInlineUrl(pathname: string): string {
   return pathname.startsWith('http')
     ? pathname
@@ -314,7 +326,7 @@ export function AchievementEvidenceViewerModal({
                     <p><span className="text-muted-foreground">Organizer:</span> {data.achievement.organizer}</p>
                   )}
                   {data.achievement.awardedAt && (
-                    <p><span className="text-muted-foreground">Date:</span> {new Date(data.achievement.awardedAt).toLocaleDateString()}</p>
+                    <p><span className="text-muted-foreground">Date:</span> {formatDateUtc(data.achievement.awardedAt)}</p>
                   )}
                   {data.achievement.status && (
                     <p><span className="text-muted-foreground">Outcome:</span> {data.achievement.status}{data.achievement.result ? ` · ${data.achievement.result}` : ''}</p>
@@ -351,7 +363,7 @@ export function AchievementEvidenceViewerModal({
                       {data.auditHistory.map((h) => (
                         <li key={h.id} className="flex items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5 text-[11px]">
                           <span className="font-medium">{h.action.replaceAll('_', ' ')}</span>
-                          <span className="text-muted-foreground">{new Date(h.createdAt).toLocaleString()}</span>
+                          <span className="text-muted-foreground">{formatTimestampUtc(h.createdAt)}</span>
                         </li>
                       ))}
                     </ul>

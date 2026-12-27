@@ -319,14 +319,29 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
         /Draft version is required/i,
       )
 
-      // P01: Draft-only photo inside eventPhotosJson + discarded draft cert must be excluded from ZIP;
-      // independent shared academic document (RESEARCH_PAPER) must be preserved.
+      // P01 + Sprint 7.2.4 Part B:
+      // - Draft-only photo inside eventPhotosJson + discarded draft cert must be excluded from ZIP.
+      // - Document with REAL independent StudentResearchPaper row MUST be preserved in ZIP.
+      // - Document with STALE entityType/entityId pointing to a deleted record MUST be excluded!
       const draftOnlyPhoto = await mkFileDoc('draft-photo.jpg', 'image/jpeg', Buffer.concat([jpegHeader, Buffer.from([99])]))
       const discardedCert = await mkFileDoc('discarded-cert.pdf', 'application/pdf', Buffer.from(`%PDF-1.4\n% DISCARDED_${stamp}\n`))
       const sharedAcademicDoc = await mkFileDoc('shared-paper.pdf', 'application/pdf', Buffer.from(`%PDF-1.4\n% SHARED_${stamp}\n`))
+      const staleMetaDoc = await mkFileDoc('stale-ref.pdf', 'application/pdf', Buffer.from(`%PDF-1.4\n% STALE_${stamp}\n`))
+      const realPaper = await prisma.studentResearchPaper.create({
+        data: {
+          institutionId: stu.institutionId,
+          studentProfileId: stu.id,
+          title: `Shared Paper ${stamp}`,
+        },
+        select: { id: true },
+      })
       await prisma.document.update({
         where: { institutionId_id: { institutionId: stu.institutionId, id: sharedAcademicDoc.id } },
-        data: { entityType: 'RESEARCH_PAPER' },
+        data: { entityType: 'RESEARCH_PAPER', entityId: realPaper.id },
+      })
+      await prisma.document.update({
+        where: { institutionId_id: { institutionId: stu.institutionId, id: staleMetaDoc.id } },
+        data: { entityType: 'RESEARCH_PAPER', entityId: `deleted_paper_${stamp}` },
       })
       const draftWithPhoto = await saveAchievementDraftService(studentPrincipal, {
         title: `Draft With Photo ${stamp}`,
@@ -335,6 +350,13 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
         eventPhotos: [{ documentId: draftOnlyPhoto.id, displayOrder: 0, isCover: true, caption: 'Private draft photo' }],
       })
       createdDrafts.push(draftWithPhoto.id)
+      const draftWithStaleRef = await saveAchievementDraftService(studentPrincipal, {
+        title: `Draft With Stale Ref ${stamp}`,
+        category: 'TECHNICAL',
+        status: 'PARTICIPATION',
+        primaryCertificateDocumentId: staleMetaDoc.id,
+      })
+      createdDrafts.push(draftWithStaleRef.id)
       const discardedDraft = await saveAchievementDraftService(studentPrincipal, {
         title: `Discarded Draft ${stamp}`,
         category: 'TECHNICAL',
@@ -347,20 +369,24 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
       // 8. Generate real Inspection ZIP and assert P01 rules:
       const coll = await createInspectionCollection(adminPrincipal, {
         framework: 'NAAC',
-        title: `Sprint 7.2.3 ZIP ${stamp}`,
+        title: `Sprint 7.2.4 ZIP ${stamp}`,
         reportIds: ['ACHIEVEMENTS'],
-        documentIds: [certA.id, certB.id, draftCert.id, draftOnlyPhoto.id, discardedCert.id, sharedAcademicDoc.id, photos[0].id],
+        documentIds: [certA.id, certB.id, draftCert.id, draftOnlyPhoto.id, discardedCert.id, sharedAcademicDoc.id, staleMetaDoc.id, photos[0].id],
         includeUnverified: true,
       })
       createdColls.push(coll.id)
 
       const { buffer } = await generateInspectionZipPackage(adminPrincipal, coll.id)
+      await prisma.studentResearchPaper.delete({
+        where: { institutionId_id: { institutionId: stu.institutionId, id: realPaper.id } },
+      }).catch(() => {})
       const zipEntries = readZipEntries(buffer)
       const entryNames = [...zipEntries.keys()]
 
       const certBEntry = entryNames.find((n) => n.endsWith('cert-b.pdf'))
       assert.ok(certBEntry, `Active cert-b.pdf must be in ZIP. Entries: ${entryNames.join(', ')}`)
-      assert.ok(entryNames.some((n) => n.endsWith('shared-paper.pdf')), 'Independent RESEARCH_PAPER doc MUST be preserved in ZIP')
+      assert.ok(entryNames.some((n) => n.endsWith('shared-paper.pdf')), 'Independent RESEARCH_PAPER doc with real record MUST be preserved in ZIP')
+      assert.ok(!entryNames.some((n) => n.endsWith('stale-ref.pdf')), 'Stale entityType/entityId doc MUST be excluded from ZIP')
       assert.ok(!entryNames.some((n) => n.endsWith('cert-a.pdf')), 'Archived cert-a.pdf MUST be excluded from ZIP')
       assert.ok(!entryNames.some((n) => n.endsWith('draft-only.pdf')), 'Draft-only cert MUST be excluded from ZIP')
       assert.ok(!entryNames.some((n) => n.endsWith('draft-photo.jpg')), 'Draft-only event photo MUST be excluded from ZIP')
@@ -377,6 +403,7 @@ describe('Sprint 7.2.2 — Concurrency, Verified Protection & Inspection ZIP Evi
       }
       assert.ok(manifest.evidenceDocuments.some((e) => e.id === certB.id))
       assert.ok(manifest.evidenceDocuments.some((e) => e.id === sharedAcademicDoc.id))
+      assert.ok(manifest.omittedDocuments.some((o) => o.id === staleMetaDoc.id && /draft/i.test(o.reason)))
       assert.ok(manifest.omittedDocuments.some((o) => o.id === certA.id && /archived/i.test(o.reason)))
       assert.ok(manifest.omittedDocuments.some((o) => o.id === photos[0].id && /event photograph/i.test(o.reason)))
       assert.ok(manifest.omittedDocuments.some((o) => o.id === draftCert.id && /draft/i.test(o.reason)))

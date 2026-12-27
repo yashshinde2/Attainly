@@ -1155,15 +1155,23 @@ export async function submitAchievementDraftService(
       })
     }
 
-    await tx.achievementDraft.update({
-      where: { institutionId_id: { institutionId: principal.institutionId, id: draftId } },
+    const draftTransition = await tx.achievementDraft.updateMany({
+      where: {
+        institutionId: principal.institutionId,
+        id: draftId,
+        studentProfileId: profile.id,
+        workflowState: 'DRAFT',
+        version: expectedVersion,
+      },
       data: {
         workflowState: 'SUBMITTED',
         submittedAchievementId: createdAch.id,
         version: { increment: 1 },
       },
-      select: { id: true },
     })
+    if (draftTransition.count !== 1) {
+      throw new ClientError('Draft was modified, submitted, or discarded in another session. Please refresh and retry.', 409)
+    }
 
     await tx.achievementEvidenceAuditLog.create({
       data: {

@@ -84,6 +84,19 @@ export interface HydratedAchievementDraft {
   }>
 }
 
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatSavedTimeUtc(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.toISOString().slice(11, 16)} UTC`
+}
+
 function inlineDocUrl(pathname: string): string {
   return `/api/documents?pathname=${encodeURIComponent(pathname)}&disposition=inline`
 }
@@ -218,6 +231,12 @@ export function AchievementEvidenceWizard({
   )
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [previewRotation, setPreviewRotation] = useState(0)
+  const [previewZoom, setPreviewZoom] = useState(1)
+  const [previewFit, setPreviewFit] = useState<'contain' | 'width'>('contain')
+  const [previewImgError, setPreviewImgError] = useState(false)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    initialHydratedDraft ? 'saved' : 'idle',
+  )
 
   // Feedback
   const [saving, setSaving] = useState(false)
@@ -377,10 +396,12 @@ export function AchievementEvidenceWizard({
       setDraftId(json.draft.id)
       setDraftVersion(json.draft.version)
       setLastSavedAt(json.draft.lastSavedAt)
+      setSaveState('saved')
       setNotice('Draft saved.')
       router.refresh()
       return { id: json.draft.id, version: json.draft.version }
     } catch (e) {
+      setSaveState('error')
       setError(e instanceof Error ? e.message : 'Unable to save draft.')
       return null
     } finally {
@@ -430,9 +451,13 @@ export function AchievementEvidenceWizard({
             {draftId ? 'Continue Achievement Draft' : 'Submit Achievement'}
           </h3>
           <p className="text-[11px] text-muted-foreground">
-            {lastSavedAt
-              ? `Last saved at ${new Date(lastSavedAt).toLocaleTimeString()}`
-              : 'Saved on server — never stored in browser local storage.'}
+            {saveState === 'saving'
+              ? 'Saving…'
+              : saveState === 'error'
+                ? 'Save failed — your entries are preserved'
+                : lastSavedAt
+                  ? `Saved at ${formatSavedTimeUtc(lastSavedAt)}`
+                  : 'Not saved yet — stored securely on server'}
           </p>
         </div>
         <button type="button" onClick={onClose} aria-label="Close achievement wizard" className="rounded-lg p-1.5 hover:bg-muted">
@@ -512,7 +537,7 @@ export function AchievementEvidenceWizard({
               onClick={() => setStep(2)}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
             >
-              Enter Manually
+              Enter details now
             </button>
           </div>
 
@@ -524,19 +549,42 @@ export function AchievementEvidenceWizard({
                   <div className="min-w-0">
                     <p className="font-medium truncate">{certDoc.originalFilename}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {Math.round(certDoc.sizeBytes / 1024)} KB · {certDoc.mimeType}
+                      {formatFileSize(certDoc.sizeBytes)} · {certDoc.mimeType}
                     </p>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {certIsImg && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewRotation((r) => (r + 90) % 360)}
-                      className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted inline-flex items-center gap-1"
-                    >
-                      <RotateCw size={11} /> Rotate Preview
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewFit((f) => (f === 'contain' ? 'width' : 'contain'))}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted"
+                      >
+                        {previewFit === 'contain' ? 'Fit Width' : 'Fit Page'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted"
+                      >
+                        Zoom +
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewRotation((r) => (r + 90) % 360)}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted inline-flex items-center gap-1"
+                      >
+                        <RotateCw size={11} /> Rotate Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setPreviewRotation(0); setPreviewZoom(1); setPreviewFit('contain') }}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-muted"
+                      >
+                        Reset
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -562,12 +610,17 @@ export function AchievementEvidenceWizard({
                 ) : certDoc.scanStatus && ['PENDING', 'SCANNING'].includes(certDoc.scanStatus.toUpperCase()) ? (
                   <p className="text-xs text-muted-foreground">Pending security scan. Inline preview is disabled until clean.</p>
                 ) : certIsImg ? (
-                  <img
-                    src={certUrl}
-                    alt={`Preview of ${certDoc.originalFilename}`}
-                    style={{ transform: `rotate(${previewRotation}deg)` }}
-                    className="max-h-64 w-auto object-contain rounded transition-transform duration-150"
-                  />
+                  previewImgError ? (
+                    <p className="text-xs text-destructive">Preview could not be loaded. Try replacing or downloading the file.</p>
+                  ) : (
+                    <img
+                      src={certUrl}
+                      alt={`Preview of ${certDoc.originalFilename}`}
+                      onError={() => setPreviewImgError(true)}
+                      style={{ transform: `scale(${previewZoom}) rotate(${previewRotation}deg)` }}
+                      className={`${previewFit === 'width' ? 'w-full h-auto' : 'max-h-[460px] w-auto'} object-contain rounded transition-transform duration-150`}
+                    />
+                  )
                 ) : certIsPdf ? (
                   <iframe
                     src={certUrl}

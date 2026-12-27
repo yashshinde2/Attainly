@@ -238,12 +238,58 @@ async function writeInspectionZip(
       draftStateByDoc.set(r.doc_id, states)
     }
     const docById = new Map(candidateDocsRaw.map((d) => [d.id, d]))
+    // Sprint 7.2.4 Part B: Verify REAL existing independent academic record references
+    // rather than trusting Document.entityType alone (handles stale/deleted references).
+    const paperIds = new Set<string>()
+    const certIds = new Set<string>()
+    const internIds = new Set<string>()
+    const eventIds = new Set<string>()
+    for (const d of candidateDocsRaw) {
+      if (!d.entityType || !d.entityId) continue
+      if (d.entityType === 'RESEARCH_PAPER' || d.entityType === 'STUDENT_RESEARCH_PAPER') paperIds.add(d.entityId)
+      else if (d.entityType === 'CERTIFICATION' || d.entityType === 'STUDENT_CERTIFICATION') certIds.add(d.entityId)
+      else if (d.entityType === 'INTERNSHIP' || d.entityType === 'STUDENT_INTERNSHIP') internIds.add(d.entityId)
+      else if (d.entityType === 'EVENT' || d.entityType === 'EVENT_DOCUMENT') eventIds.add(d.entityId)
+    }
+    const [existingPapers, existingCerts, existingInterns, existingEvents] = await Promise.all([
+      paperIds.size > 0
+        ? prisma.studentResearchPaper.findMany({ where: { institutionId, id: { in: [...paperIds] } }, select: { id: true } })
+        : Promise.resolve([]),
+      certIds.size > 0
+        ? prisma.studentCertification.findMany({ where: { institutionId, id: { in: [...certIds] } }, select: { id: true } })
+        : Promise.resolve([]),
+      internIds.size > 0
+        ? prisma.studentInternship.findMany({ where: { institutionId, id: { in: [...internIds] } }, select: { id: true } })
+        : Promise.resolve([]),
+      eventIds.size > 0
+        ? prisma.event.findMany({ where: { institutionId, id: { in: [...eventIds] } }, select: { id: true } })
+        : Promise.resolve([]),
+    ])
+    const validPaperIds = new Set(existingPapers.map((r) => r.id))
+    const validCertIds = new Set(existingCerts.map((r) => r.id))
+    const validInternIds = new Set(existingInterns.map((r) => r.id))
+    const validEventIds = new Set(existingEvents.map((r) => r.id))
+
+    const hasVerifiedIndependentEntity = (docMeta: (typeof candidateDocsRaw)[number] | undefined): boolean => {
+      if (!docMeta?.entityType || !docMeta.entityId) return false
+      if (docMeta.entityType === 'RESEARCH_PAPER' || docMeta.entityType === 'STUDENT_RESEARCH_PAPER') {
+        return validPaperIds.has(docMeta.entityId)
+      }
+      if (docMeta.entityType === 'CERTIFICATION' || docMeta.entityType === 'STUDENT_CERTIFICATION') {
+        return validCertIds.has(docMeta.entityId)
+      }
+      if (docMeta.entityType === 'INTERNSHIP' || docMeta.entityType === 'STUDENT_INTERNSHIP') {
+        return validInternIds.has(docMeta.entityId)
+      }
+      if (docMeta.entityType === 'EVENT' || docMeta.entityType === 'EVENT_DOCUMENT') {
+        return validEventIds.has(docMeta.entityId)
+      }
+      return false
+    }
+
     for (const docId of docIds) {
       const docMeta = docById.get(docId)
-      const hasIndependentEntity =
-        Boolean(docMeta?.entityType) &&
-        docMeta?.entityType !== 'ACHIEVEMENT' &&
-        docMeta?.entityType !== 'ACHIEVEMENT_DRAFT'
+      const hasIndependentEntity = hasVerifiedIndependentEntity(docMeta)
       const refs = evByDoc.get(docId)
       if (refs && refs.length > 0) {
         const hasActiveCertOrSupport = refs.some(
