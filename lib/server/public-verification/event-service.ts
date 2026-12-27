@@ -6,6 +6,8 @@ import { ClientError } from '@/lib/server/api-error'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
 import { resolveTrustedPublicOrigin } from './origin'
 import { isValidPublicTokenFormat } from '@/lib/public-verification/contracts'
+import { computeEffectiveExpirationDate } from '@/lib/public-verification/policy'
+import { evaluateInstitutionSharingPolicy } from './policy-service'
 import {
   PUBLIC_EVENT_RECORD_TYPES,
   type AdminEventShareDTO,
@@ -116,16 +118,19 @@ async function loadEventStats(institutionId: string, eventId: string): Promise<P
   let confirmedAttendance = 0
   const attendedUsers = new Set<string>()
   const teams = new Set<string>()
+  const confirmedTeams = new Set<string>()
   let winnersCount = 0
 
   for (const r of rows) {
+    const teamKey = r.teamName?.trim().toLowerCase() || ''
     if (r.registrationStatus !== 'CANCELLED') {
       registrations += 1
-      if (r.teamName?.trim()) teams.add(r.teamName.trim().toLowerCase())
+      if (teamKey) teams.add(teamKey)
     }
     if (r.attendanceStatus === 'PRESENT' || r.attendanceStatus === 'CONFIRMED') {
       confirmedAttendance += 1
       attendedUsers.add(r.userId)
+      if (teamKey) confirmedTeams.add(teamKey)
     }
     if (r.position?.trim()) {
       winnersCount += 1
@@ -136,6 +141,7 @@ async function loadEventStats(institutionId: string, eventId: string): Promise<P
     confirmedAttendance,
     uniqueParticipants: attendedUsers.size,
     teams: teams.size,
+    confirmedTeams: confirmedTeams.size,
     winnersCount,
   }
 }
@@ -198,8 +204,14 @@ export async function getAdminEventShareStateService(
   const stats = await loadEventStats(principal.institutionId, event.id)
   const registrationState = computeRegistrationState(event, stats.registrations)
 
+  const { evaluation } = await evaluateInstitutionSharingPolicy(
+    principal.institutionId,
+    recordType,
+  )
   let ineligibilityReason: string | null = null
-  if (event.status === 'DRAFT') {
+  if (!evaluation.allowed) {
+    ineligibilityReason = evaluation.reason
+  } else if (event.status === 'DRAFT') {
     ineligibilityReason = 'Draft events cannot be shared publicly. Publish the event internally first.'
   } else if (recordType === 'ADMIN_EVENT_HIGHLIGHTS' && event.status !== 'COMPLETED') {
     ineligibilityReason = 'Event highlights can only be shared after the event is marked Completed.'
@@ -251,10 +263,18 @@ export async function enableAdminEventShareService(
     data.eventId,
     data.recordType,
   )
+  const { policy, evaluation } = await evaluateInstitutionSharingPolicy(
+    principal.institutionId,
+    data.recordType,
+  )
+  if (!evaluation.allowed) {
+    throw new ClientError(evaluation.reason || 'Event publicity is disabled by institutional policy.', 403)
+  }
   if (!preview.eligible) {
     throw new ClientError(preview.ineligibilityReason || 'Event is not eligible for public sharing.', 422)
   }
   if (share && share.status === 'ACTIVE') return share
+  const expiresAt = computeEffectiveExpirationDate(policy)
 
   try {
     const created = await prisma.publicVerification.create({
@@ -267,11 +287,12 @@ export async function enableAdminEventShareService(
         publicToken: generateEventToken(),
         verificationRef: generateEventRef(),
         status: 'ACTIVE',
-        showInstitutionName: data.showInstitutionName,
+        showInstitutionName: policy.showInstitutionName ? data.showInstitutionName : false,
         showDescription: data.showDescription,
         showRecipientName: data.showStats,
         consentScope: 'PUBLIC_EVENT_PAGE',
         consentedAt: new Date(),
+        expiresAt,
       },
     })
     return toShareDTO(created)
@@ -447,6 +468,12 @@ export async function resolvePublicEventByTokenService(
   if (share.status === 'DISABLED') return baseUnavailable('DISABLED')
   if (share.expiresAt && share.expiresAt.getTime() <= Date.now()) return baseUnavailable('EXPIRED')
 
+  const { evaluation } = await evaluateInstitutionSharingPolicy(
+    share.institutionId,
+    share.recordType,
+  )
+  if (!evaluation.allowed) return baseUnavailable('DISABLED')
+
   const event = await prisma.event.findFirst({
     where: { institutionId: share.institutionId, id: share.recordId },
     select: {
@@ -495,7 +522,10 @@ export async function resolvePublicEventByTokenService(
     description: share.showDescription ? cleanText(event.description) : null,
     completionSummary: share.showDescription ? cleanText(event.completionSummary) : null,
     departmentName: cleanText(event.department.name),
-    institutionName: share.showInstitutionName ? cleanText(event.institution.name) : null,
+    institutionName:
+      share.showInstitutionName && evaluation.showInstitutionName
+        ? cleanText(event.institution.name)
+        : null,
     eligibilitySummary,
     stats: share.showRecipientName ? stats : null,
   }

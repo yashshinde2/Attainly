@@ -18,7 +18,8 @@ export interface PublicEventStats {
   registrations: number
   confirmedAttendance: number
   uniqueParticipants: number
-  teams: number
+  teams: number          // registered teams (at least 1 non-cancelled registration)
+  confirmedTeams: number // participating teams (at least 1 confirmed/present attendee)
   winnersCount: number
 }
 

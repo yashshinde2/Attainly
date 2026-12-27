@@ -15,6 +15,12 @@ import {
   type VerificationAuthorityKind,
 } from '@/lib/public-verification/contracts'
 import { buildPublicVerificationUrl } from './origin'
+import { computeEffectiveExpirationDate } from '@/lib/public-verification/policy'
+import {
+  ADMIN_REVOKED_SCOPE,
+  evaluateInstitutionSharingPolicy,
+  isRecordAdminRevocationLocked,
+} from './policy-service'
 
 const recordTypeSchema = z.enum(SUPPORTED_PUBLIC_VERIFICATION_RECORD_TYPES)
 
@@ -658,6 +664,21 @@ export async function enablePublicVerificationService(
   const data = enableShareSchema.parse(rawInput)
   assertReadPermissionForType(principal, data.recordType)
 
+  const { policy, evaluation } = await evaluateInstitutionSharingPolicy(
+    principal.institutionId,
+    data.recordType,
+  )
+  if (!evaluation.allowed) {
+    throw new ClientError(evaluation.reason || 'Public sharing is disabled by institutional policy.', 403)
+  }
+  if (await isRecordAdminRevocationLocked(principal.institutionId, data.recordType, data.recordId)) {
+    throw new ClientError(
+      'This link was revoked by an institution administrator. Contact your administrator before sharing again.',
+      403,
+    )
+  }
+  const expiresAt = computeEffectiveExpirationDate(policy)
+
   const record = await loadAuthoritativeRecord({
     institutionId: principal.institutionId,
     recordType: data.recordType,
@@ -717,9 +738,10 @@ export async function enablePublicVerificationService(
           status: 'ACTIVE',
           showRecipientName: data.showRecipientName,
           showDescription: data.showDescription,
-          showInstitutionName: data.showInstitutionName,
+          showInstitutionName: policy.showInstitutionName ? data.showInstitutionName : false,
           consentScope: 'PUBLIC_CREDENTIAL_SUMMARY',
           consentedAt: new Date(),
+          expiresAt,
         },
       })
     })
@@ -770,6 +792,13 @@ export async function updatePublicVerificationSettingsService(
   }
 
   if (data.status === 'ACTIVE') {
+    const { evaluation } = await evaluateInstitutionSharingPolicy(
+      principal.institutionId,
+      existing.recordType,
+    )
+    if (!evaluation.allowed) {
+      throw new ClientError(evaluation.reason || 'Public sharing is disabled by institutional policy.', 403)
+    }
     const record = await loadAuthoritativeRecord({
       institutionId: principal.institutionId,
       recordType: existing.recordType as PublicVerificationRecordType,
@@ -845,6 +874,20 @@ export async function replacePublicVerificationLinkService(
   if (!existing) {
     throw new ClientError('Verification link not found.', 404)
   }
+  if (existing.consentScope === ADMIN_REVOKED_SCOPE) {
+    throw new ClientError(
+      'This link was revoked by an institution administrator and cannot be replaced by the owner.',
+      403,
+    )
+  }
+  const { policy, evaluation } = await evaluateInstitutionSharingPolicy(
+    principal.institutionId,
+    existing.recordType,
+  )
+  if (!evaluation.allowed) {
+    throw new ClientError(evaluation.reason || 'Public sharing is disabled by institutional policy.', 403)
+  }
+  const expiresAt = computeEffectiveExpirationDate(policy)
 
   const record = await loadAuthoritativeRecord({
     institutionId: principal.institutionId,
@@ -883,9 +926,10 @@ export async function replacePublicVerificationLinkService(
         status: 'ACTIVE',
         showRecipientName: existing.showRecipientName,
         showDescription: existing.showDescription,
-        showInstitutionName: existing.showInstitutionName,
+        showInstitutionName: policy.showInstitutionName ? existing.showInstitutionName : false,
         consentScope: 'PUBLIC_CREDENTIAL_SUMMARY',
         consentedAt: new Date(),
+        expiresAt,
       },
     })
   })
@@ -952,6 +996,14 @@ export async function resolvePublicVerificationByTokenService(
     return baseInvalid('EXPIRED')
   }
 
+  const { evaluation } = await evaluateInstitutionSharingPolicy(
+    share.institutionId,
+    share.recordType,
+  )
+  if (!evaluation.allowed) {
+    return baseInvalid('DISABLED')
+  }
+
   const record = await loadAuthoritativeRecord({
     institutionId: share.institutionId,
     recordType: share.recordType as PublicVerificationRecordType,
@@ -986,7 +1038,8 @@ export async function resolvePublicVerificationByTokenService(
     externalUrl: record.externalUrl ?? null,
     referenceNumber: record.referenceNumber ?? null,
     description: share.showDescription ? record.description : null,
-    institutionName: share.showInstitutionName ? record.institutionName : null,
+    institutionName:
+      share.showInstitutionName && evaluation.showInstitutionName ? record.institutionName : null,
     consentedAt: share.consentedAt.toISOString(),
     expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
   }

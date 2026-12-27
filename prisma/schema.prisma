@@ -1499,6 +1499,7 @@ model InstitutionConfig {
   reportHeaderSubtitle     String?
   brandPrimaryColor        String?
   inspectionTemplatesJson  Json?
+  publicSharingPolicyJson  Json?
   updatedAt                DateTime    @updatedAt
   institution              Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
 }

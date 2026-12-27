@@ -4,6 +4,7 @@ import { getCurrentPrincipal } from '@/lib/server/current-principal'
 import { getInstitutionSettings } from '@/lib/server/services/institution'
 import { getInstitutionConfigWorkspace } from '@/lib/server/services/institution-config'
 import { InstitutionConfigPanel } from '@/components/admin/institution-config-panel'
+import { PublicSharingSettingsPanel } from '@/components/admin/public-sharing-settings-panel'
 import { listAcademicYears, listBatches } from '@/lib/server/services/admin-command'
 import { PrismaDepartmentRepository } from '@/lib/server/repositories/department-repository'
 import { listInstitutionCourses, listInstitutionDepartments } from '@/lib/server/services/department'
@@ -40,6 +41,7 @@ export default async function AdminSettingsPage() {
             customFields={configWorkspace.customFields}
             activityCategories={configWorkspace.activityCategories}
           />
+          <PublicSharingSettingsPanel />
         </>
       }
     />
