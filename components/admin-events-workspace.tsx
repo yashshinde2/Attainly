@@ -174,8 +174,8 @@ function EventEditorForm({
   const [selectedSubcat, setSelectedSubcat] = useState<string>(initialMapped.subcategory)
 
   const categoryOptions = useMemo(
-    () => buildCanonicalEventCategoryOptions(editingEvent?.categoryCode),
-    [editingEvent?.categoryCode],
+    () => buildCanonicalEventCategoryOptions(editingEvent?.categoryCode, categories),
+    [editingEvent?.categoryCode, categories],
   )
   const matchingInstCat = categories.find(
     (c) => c.code.trim().toUpperCase() === selectedCat.trim().toUpperCase(),

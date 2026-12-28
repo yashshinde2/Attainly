@@ -223,40 +223,89 @@ export function formatEventClassificationDisplay(input: {
   return mapped.subcategory ? `${mapped.categoryLabel} · ${mapped.subcategory}` : mapped.categoryLabel
 }
 
+export interface EventCategoryConfigInput {
+  code: string
+  label: string
+  subcategories: readonly string[]
+  isActive?: boolean
+}
+
 export function buildCanonicalEventCategoryOptions(
   legacyCode?: string | null,
+  institutionConfigs?: readonly EventCategoryConfigInput[],
 ): ClassificationOption[] {
-  const opts: ClassificationOption[] = CANONICAL_EVENT_TAXONOMY.map((c) => ({
-    id: `canon_evt:${c.code}`,
-    code: c.code,
-    label: c.label,
-    domain: 'SYSTEM_BUSINESS_TYPE',
-    subcategories: [...c.subcategories],
-    aliases: [...c.aliases],
-    sortOrder: c.sortOrder,
-    isActive: true,
-    isSystemManaged: true,
-    businessValue: c.code,
-  }))
+  const configByCode = new Map(
+    (institutionConfigs ?? []).map((c) => [c.code.trim().toUpperCase(), c]),
+  )
+  const legacyUpper = legacyCode?.trim().toUpperCase() || null
+
+  const opts: ClassificationOption[] = []
+  for (const c of CANONICAL_EVENT_TAXONOMY) {
+    const instCfg = configByCode.get(c.code)
+    const isInactive = instCfg?.isActive === false
+    const isEditingThis = Boolean(legacyUpper && legacyUpper === c.code)
+    // Respect institution-level disablement for new events, while preserving editability of existing rows
+    if (isInactive && !isEditingThis) continue
+
+    const mergedSubs = normalizeDeduplicatedList([
+      ...c.subcategories,
+      ...(instCfg?.subcategories ?? []),
+    ])
+    opts.push({
+      id: `canon_evt:${c.code}`,
+      code: c.code,
+      label: isInactive ? `${c.label} (Inactive)` : c.label,
+      domain: instCfg ? 'INSTITUTION_CONFIGURABLE' : 'SYSTEM_BUSINESS_TYPE',
+      subcategories: mergedSubs,
+      aliases: [...c.aliases],
+      sortOrder: c.sortOrder,
+      isActive: !isInactive,
+      isSystemManaged: !instCfg,
+      businessValue: c.code,
+      ...(isInactive ? { isLegacy: true } : {}),
+    })
+  }
+
+  // Include institution-specific custom categories (excluding legacy activity codes already mapped to broad parents)
+  for (const instCfg of institutionConfigs ?? []) {
+    const codeUpper = instCfg.code.trim().toUpperCase()
+    if (CANONICAL_BY_CODE.has(codeUpper) || LEGACY_EVENT_CODE_MAP[codeUpper]) continue
+    const isInactive = instCfg.isActive === false
+    const isEditingThis = Boolean(legacyUpper && legacyUpper === codeUpper)
+    if (isInactive && !isEditingThis) continue
+    opts.push({
+      id: `inst_evt:${codeUpper}`,
+      code: instCfg.code,
+      label: isInactive ? `${instCfg.label} (Inactive)` : instCfg.label,
+      domain: 'INSTITUTION_CONFIGURABLE',
+      subcategories: normalizeDeduplicatedList(instCfg.subcategories),
+      aliases: [instCfg.label, instCfg.code],
+      sortOrder: 500,
+      isActive: !isInactive,
+      isSystemManaged: false,
+      businessValue: instCfg.code,
+      ...(isInactive ? { isLegacy: true } : {}),
+    })
+  }
 
   // Preserve custom unknown legacy codes visibly when editing an existing record
-  const rawLegacy = legacyCode?.trim().toUpperCase()
   if (
-    rawLegacy &&
-    !CANONICAL_BY_CODE.has(rawLegacy) &&
-    !LEGACY_EVENT_CODE_MAP[rawLegacy]
+    legacyUpper &&
+    !CANONICAL_BY_CODE.has(legacyUpper) &&
+    !LEGACY_EVENT_CODE_MAP[legacyUpper] &&
+    !configByCode.has(legacyUpper)
   ) {
     opts.push({
-      id: `canon_evt_legacy:${rawLegacy}`,
-      code: rawLegacy,
-      label: `${rawLegacy} (Legacy)`,
+      id: `canon_evt_legacy:${legacyUpper}`,
+      code: legacyUpper,
+      label: `${legacyUpper} (Legacy)`,
       domain: 'INSTITUTION_CONFIGURABLE',
       subcategories: [],
-      aliases: [rawLegacy],
+      aliases: [legacyUpper],
       sortOrder: 999,
       isActive: false,
       isSystemManaged: false,
-      businessValue: rawLegacy,
+      businessValue: legacyUpper,
       isLegacy: true,
     })
   }

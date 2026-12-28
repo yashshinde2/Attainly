@@ -260,6 +260,16 @@ export async function validateEventCategorySelection(
   // and strictly reject cross-category mismatches (e.g. SPORTS > Hackathon).
   const canonicalMatch = CANONICAL_EVENT_TAXONOMY.find((c) => c.code === code.toUpperCase())
   if (canonicalMatch) {
+    const cfgForCanon = await prisma.eventCategoryConfig.findUnique({
+      where: { institutionId_code: { institutionId, code: canonicalMatch.code } },
+      select: { isActive: true, subcategories: true },
+    })
+    if (cfgForCanon && !cfgForCanon.isActive && !isUnchangedLegacyCat) {
+      return {
+        valid: false,
+        reason: `Event category "${canonicalMatch.label}" is inactive for this institution.`,
+      }
+    }
     const sub = subcategory?.trim()
     const isUnchangedLegacySub =
       isUnchangedLegacyCat &&
@@ -268,11 +278,6 @@ export async function validateEventCategorySelection(
     if (isUnchangedLegacySub) return { valid: true }
     const check = validateCanonicalEventPair(canonicalMatch.code, sub)
     if (check.valid) return { valid: true }
-    // Allow institution-configured extra subcategories under matching canonical code if present
-    const cfgForCanon = await prisma.eventCategoryConfig.findUnique({
-      where: { institutionId_code: { institutionId, code: canonicalMatch.code } },
-      select: { subcategories: true },
-    })
     if (
       sub &&
       cfgForCanon &&

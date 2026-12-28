@@ -14,7 +14,11 @@ import {
   mapCategoryToAchievementCategory,
   mapCategoryToLegacyType,
 } from '../lib/server/services/event-rules'
+import { validateEventCategorySelection } from '../lib/server/services/classifications'
+import { buildAchievementCategoryWhere } from '../lib/classification'
 import { buildLinkedInShareUrl } from '../lib/public-verification/linkedin'
+import { prisma } from '../lib/server/db'
+import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
 
 describe('Sprint 8.7 — Canonical Event Classification & LinkedIn Sharing Reliability', () => {
   it('separates broad parent categories from specific activities (no top-level Hackathon)', () => {
@@ -106,5 +110,60 @@ describe('Sprint 8.7 — Canonical Event Classification & LinkedIn Sharing Relia
       built,
       'https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fattainly-recursa.vercel.app%2Fverify%2Ftest-token-123',
     )
+  })
+
+  it('respects institution-specific EventCategoryConfig (enabled, disabled, custom, isolation) and rejects invalid SPORTS + Hackathon on PG17', async () => {
+    const runtimeUrl = process.env.ATTAINLY_PG17_TEST_URL ?? process.env.DATABASE_URL ?? ''
+    const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? process.env.DIRECT_URL ?? ''
+    await assertSafeDisposablePgTargets(runtimeUrl, adminUrl)
+
+    const insts = await prisma.institution.findMany({ take: 2, orderBy: { id: 'asc' }, select: { id: true } })
+    const instA = insts[0].id
+    const instB = insts[1].id
+
+    const optsWithCustomAndDisabled = buildCanonicalEventCategoryOptions(null, [
+      { code: 'SPORTS', label: 'Sports', subcategories: ['Cricket'], isActive: false },
+      { code: 'ROBOTICS_CLUB', label: 'Robotics Club', subcategories: ['Drone Challenge'], isActive: true },
+    ])
+    assert.equal(optsWithCustomAndDisabled.some((o) => o.code === 'SPORTS'), false, 'Disabled institution category must be hidden')
+    assert.equal(optsWithCustomAndDisabled.some((o) => o.code === 'ROBOTICS_CLUB'), true, 'Custom institution category must be included')
+
+    // Editing an existing disabled category preserves it visibly
+    const optsEditDisabled = buildCanonicalEventCategoryOptions('SPORTS', [
+      { code: 'SPORTS', label: 'Sports', subcategories: ['Cricket'], isActive: false },
+    ])
+    assert.equal(optsEditDisabled.some((o) => o.code === 'SPORTS' && o.isLegacy), true)
+
+    // Real DB validation: valid pairs vs invalid cross-domain pair
+    assert.equal((await validateEventCategorySelection(instA, 'TECHNICAL', 'Hackathon')).valid, true)
+    assert.equal((await validateEventCategorySelection(instA, 'SPORTS', 'Cricket')).valid, true)
+    assert.equal((await validateEventCategorySelection(instA, 'CULTURAL', 'Dance')).valid, true)
+    assert.equal((await validateEventCategorySelection(instA, 'PROFESSIONAL', 'Workshop')).valid, true)
+
+    const invalidPair = await validateEventCategorySelection(instA, 'SPORTS', 'Hackathon')
+    assert.equal(invalidPair.valid, false, 'Server must reject SPORTS + Hackathon')
+
+    // Temporary custom category in instA is NOT visible/valid in instB
+    const customCode = `QA_CUSTOM_${Date.now()}`
+    await prisma.eventCategoryConfig.create({
+      data: {
+        institutionId: instA,
+        code: customCode,
+        label: 'QA Custom Category',
+        subcategories: ['Demo Sub'],
+        isActive: true,
+      },
+    })
+    try {
+      assert.equal((await validateEventCategorySelection(instA, customCode, 'Demo Sub')).valid, true)
+      assert.equal((await validateEventCategorySelection(instB, customCode, 'Demo Sub')).valid, false)
+
+      // Hackathon report filter covers legacy HACKATHON & new TECHNICAL > Hackathon cleanly
+      const hackWhere = buildAchievementCategoryWhere('HACKATHON') as { OR?: unknown[] }
+      assert.ok(Array.isArray(hackWhere.OR) && hackWhere.OR.length === 2)
+    } finally {
+      await prisma.eventCategoryConfig.deleteMany({ where: { institutionId: instA, code: customCode } }).catch(() => {})
+      await prisma.$disconnect()
+    }
   })
 })
