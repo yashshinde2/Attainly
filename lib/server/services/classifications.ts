@@ -9,6 +9,10 @@ import {
   REPORT_DISCOVERY_OPTIONS,
   VERIFICATION_ENTITY_OPTIONS,
 } from '@/lib/classifications/catalog'
+import {
+  CANONICAL_EVENT_TAXONOMY,
+  validateCanonicalEventPair,
+} from '@/lib/classifications/event-taxonomy'
 import type { ClassificationOption } from '@/lib/classifications/types'
 
 /**
@@ -251,6 +255,33 @@ export async function validateEventCategorySelection(
   const isUnchangedLegacyCat =
     Boolean(options.existingCategoryCode) &&
     options.existingCategoryCode!.trim().toUpperCase() === code.toUpperCase()
+
+  // Sprint 8.7: Accept canonical broad event categories first (e.g. TECHNICAL > Hackathon)
+  // and strictly reject cross-category mismatches (e.g. SPORTS > Hackathon).
+  const canonicalMatch = CANONICAL_EVENT_TAXONOMY.find((c) => c.code === code.toUpperCase())
+  if (canonicalMatch) {
+    const sub = subcategory?.trim()
+    const isUnchangedLegacySub =
+      isUnchangedLegacyCat &&
+      Boolean(options.existingSubcategory) &&
+      options.existingSubcategory!.trim().toLowerCase() === sub?.toLowerCase()
+    if (isUnchangedLegacySub) return { valid: true }
+    const check = validateCanonicalEventPair(canonicalMatch.code, sub)
+    if (check.valid) return { valid: true }
+    // Allow institution-configured extra subcategories under matching canonical code if present
+    const cfgForCanon = await prisma.eventCategoryConfig.findUnique({
+      where: { institutionId_code: { institutionId, code: canonicalMatch.code } },
+      select: { subcategories: true },
+    })
+    if (
+      sub &&
+      cfgForCanon &&
+      cfgForCanon.subcategories.some((s) => s.trim().toLowerCase() === sub.toLowerCase())
+    ) {
+      return { valid: true }
+    }
+    return check
+  }
 
   const cfg = await prisma.eventCategoryConfig.findUnique({
     where: { institutionId_code: { institutionId, code } },
