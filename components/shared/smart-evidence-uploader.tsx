@@ -36,7 +36,7 @@ interface DuplicateMatch {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024
-const ALLOWED_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg'])
+const ALLOWED_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp'])
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -62,7 +62,7 @@ function validateFileClient(file: File): string | null {
     return 'File must be between 1 byte and 10 MB.'
   }
   if (!ALLOWED_MIMES.has(file.type)) {
-    return 'Only PDF, PNG, and JPG/JPEG files are supported.'
+    return 'Only PDF, PNG, JPG/JPEG, and WebP files are supported.'
   }
   return null
 }
@@ -263,13 +263,19 @@ export function DocumentHistoryPickerModal({
 export function SmartSingleDocumentField({
   id,
   name,
-  label = 'Supporting Document (PDF / PNG / JPG)',
+  label = 'Supporting Document (PDF / PNG / JPG / WebP)',
   defaultValue = '',
+  buttonLabel,
+  onFileSelected,
+  onFileCleared,
 }: {
   id: string
   name: string
   label?: string
   defaultValue?: string
+  buttonLabel?: string
+  onFileSelected?: (file: File) => void
+  onFileCleared?: () => void
 }) {
   const [fileUrl, setFileUrl] = useState(defaultValue)
   const [uploading, setUploading] = useState(false)
@@ -290,6 +296,9 @@ export function SmartSingleDocumentField({
     setPendingFile(file)
     setError('')
     setDuplicateMatch(null)
+    if (!allowDuplicate) {
+      onFileSelected?.(file)
+    }
     setUploading(true)
     setProgress(8)
 
@@ -372,13 +381,13 @@ export function SmartSingleDocumentField({
             className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
           >
             {uploading ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
-            {uploading ? 'Uploading…' : fileUrl ? 'Replace file' : 'Drop or choose PDF / Image'}
+            {uploading ? 'Uploading…' : fileUrl ? 'Replace file' : (buttonLabel ?? 'Drop or choose PDF / Image')}
           </label>
           <input
             id={id}
             type="file"
             disabled={uploading}
-            accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
             onChange={(e) => {
               const f = e.target.files?.[0]
               if (f) void processFile(f)
@@ -404,6 +413,7 @@ export function SmartSingleDocumentField({
                 setFileUrl('')
                 setProgress(0)
                 setError('')
+                onFileCleared?.()
               }}
               className="text-xs font-medium text-muted-foreground hover:text-destructive"
             >

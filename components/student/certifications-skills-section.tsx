@@ -1,7 +1,8 @@
 'use client'
 
-import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Clock, Edit3, ExternalLink, Plus, Share2 } from 'lucide-react'
+import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSession } from 'next-auth/react'
+import { AlertTriangle, Clock, Edit3, ExternalLink, FileScan, PenLine, Plus, Share2 } from 'lucide-react'
 import {
   addStudentCertification,
   addStudentSkill,
@@ -13,6 +14,21 @@ import {
 } from '@/app/actions/student'
 import type { StudentCertification, StudentSkill } from '@/generated/prisma/client'
 import { RecordShareDialog } from '@/components/shared/record-share-dialog'
+import {
+  ExtractionProgress,
+} from '@/components/document-extraction/extraction-progress'
+import {
+  ExtractionReview,
+  type AppliedCertificationValues,
+} from '@/components/document-extraction/extraction-review'
+import {
+  ExtractionCancelledError,
+  type CertificationExtractionOutput,
+  type ExtractionLanguageMode,
+  type ExtractionProgressEvent,
+  type ExtractionStage,
+} from '@/lib/document-extraction/types'
+import { ocrWorkerManager } from '@/lib/document-extraction/worker-manager'
 import {
   ACCREDITATION_CRITERIA,
   ActionMessage,
@@ -51,6 +67,7 @@ export function StudentCertificationsSkillsSection({
   certifications: StudentCertification[]
   skills: StudentSkill[]
 }) {
+  const { data: session } = useSession()
   const [certAddState, certAddAction, certAddPending] = useActionState(addStudentCertification, initialState)
   const [certEditState, certEditAction, certEditPending] = useActionState(updateStudentCertification, initialState)
   const [certDelState, certDelAction] = useActionState(deleteStudentCertification, initialState)
@@ -62,12 +79,170 @@ export function StudentCertificationsSkillsSection({
   const [skillDelState, skillDelAction] = useActionState(deleteStudentSkill, initialState)
   const [editingSkillId, setEditingSkillId] = useState<string | null>(null)
   const [draftCertName, setDraftCertName] = useState('')
+  const [certIssuer, setCertIssuer] = useState('')
+  const [certCredentialId, setCertCredentialId] = useState('')
+  const [certCredentialUrl, setCertCredentialUrl] = useState('')
+  const [certDuration, setCertDuration] = useState('')
+  const [certSkills, setCertSkills] = useState('')
+  const [certIssuedAt, setCertIssuedAt] = useState('')
+  const [certExpiresAt, setCertExpiresAt] = useState('')
   const certFormRef = useRef<HTMLFormElement>(null)
   const [clientNow, setClientNow] = useState<number | null>(null)
+
+  // Document extraction state (lazy — zero OCR initialization on page load)
+  const [entryMode, setEntryMode] = useState<'auto' | 'manual'>('auto')
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [ocrLanguage, setOcrLanguage] = useState<ExtractionLanguageMode>('eng')
+  const [ocrStage, setOcrStage] = useState<ExtractionStage>('idle')
+  const [ocrProgress, setOcrProgress] = useState<ExtractionProgressEvent | null>(null)
+  const [ocrError, setOcrError] = useState<string | null>(null)
+  const [ocrOutput, setOcrOutput] = useState<CertificationExtractionOutput | null>(null)
+  const [showReview, setShowReview] = useState(false)
+  const extractionRunIdRef = useRef(0)
 
   useEffect(() => {
     setClientNow(Date.now())
   }, [])
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setPreviewUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(selectedFile)
+    setPreviewUrl(url)
+    return () => {
+      URL.revokeObjectURL(url)
+    }
+  }, [selectedFile])
+
+  useEffect(() => {
+    return () => {
+      extractionRunIdRef.current += 1
+      ocrWorkerManager.cancelActive()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (certAddState.status === 'success') {
+      setDraftCertName('')
+      setCertIssuer('')
+      setCertCredentialId('')
+      setCertCredentialUrl('')
+      setCertDuration('')
+      setCertSkills('')
+      setCertIssuedAt('')
+      setCertExpiresAt('')
+      setSelectedFile(null)
+      setOcrOutput(null)
+      setOcrStage('idle')
+      setOcrProgress(null)
+      setOcrError(null)
+      setShowReview(false)
+    }
+  }, [certAddState])
+
+  const runExtraction = useCallback(
+    async (file: File, language: ExtractionLanguageMode) => {
+      const runId = ++extractionRunIdRef.current
+      setOcrError(null)
+      setOcrOutput(null)
+      setShowReview(false)
+      setOcrStage('preparing')
+      setOcrProgress({ stage: 'preparing', message: 'Preparing document…' })
+
+      try {
+        // Dynamic import keeps OCR code completely out of initial page bundle
+        const { extractCertificationFromFile } = await import('@/lib/document-extraction/document-processor')
+        const output = await extractCertificationFromFile({
+          file,
+          language,
+          onProgress: (event) => {
+            if (extractionRunIdRef.current !== runId) return
+            setOcrStage(event.stage)
+            setOcrProgress(event)
+          },
+        })
+        if (extractionRunIdRef.current !== runId) return
+        setOcrOutput(output)
+        setOcrStage('ready')
+        setOcrProgress({ stage: 'ready', message: 'Ready for review', ratio: 1 })
+        setShowReview(true)
+      } catch (err) {
+        if (extractionRunIdRef.current !== runId) return
+        if (err instanceof ExtractionCancelledError) {
+          setOcrStage('cancelled')
+          setOcrProgress({ stage: 'cancelled', message: 'Reading cancelled' })
+          setOcrError('You can retry reading this document or enter details manually.')
+          return
+        }
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to read this document. You can still enter details manually.'
+        setOcrStage('error')
+        setOcrProgress({ stage: 'error', message: 'Unable to read document' })
+        setOcrError(message)
+      }
+    },
+    [],
+  )
+
+  const handleFileSelected = useCallback(
+    (file: File) => {
+      setSelectedFile(file)
+      if (entryMode === 'auto') {
+        void runExtraction(file, ocrLanguage)
+      }
+    },
+    [entryMode, ocrLanguage, runExtraction],
+  )
+
+  const handleFileCleared = useCallback(() => {
+    extractionRunIdRef.current += 1
+    ocrWorkerManager.cancelActive()
+    setSelectedFile(null)
+    setOcrOutput(null)
+    setOcrStage('idle')
+    setOcrProgress(null)
+    setOcrError(null)
+    setShowReview(false)
+  }, [])
+
+  const handleCancelExtraction = useCallback(() => {
+    extractionRunIdRef.current += 1
+    ocrWorkerManager.cancelActive()
+    setOcrStage('cancelled')
+    setOcrProgress({ stage: 'cancelled', message: 'Reading cancelled' })
+    setOcrError('Reading stopped. You can retry or enter details manually.')
+  }, [])
+
+  const handleApplySuggestions = useCallback((values: AppliedCertificationValues) => {
+    if (values.name !== undefined) setDraftCertName(values.name)
+    if (values.issuer !== undefined) setCertIssuer(values.issuer)
+    if (values.credentialId !== undefined) setCertCredentialId(values.credentialId)
+    if (values.credentialUrl !== undefined) setCertCredentialUrl(values.credentialUrl)
+    if (values.duration !== undefined) setCertDuration(values.duration)
+    if (values.skillsEarned !== undefined) setCertSkills(values.skillsEarned)
+    if (values.issuedAt !== undefined) setCertIssuedAt(values.issuedAt)
+    if (values.expiresAt !== undefined) setCertExpiresAt(values.expiresAt)
+    setShowReview(false)
+  }, [])
+
+  const methodLabel = useMemo(() => {
+    if (!ocrOutput) return ''
+    switch (ocrOutput.document.method) {
+      case 'digital-pdf':
+        return 'PDF text'
+      case 'ocr-pdf':
+        return 'Scanned PDF OCR'
+      case 'mixed-pdf':
+        return 'Mixed PDF text + OCR'
+      default:
+        return 'Image OCR'
+    }
+  }, [ocrOutput])
 
   useEffect(() => {
     if (certEditState.status === 'success') {
@@ -128,6 +303,140 @@ export function StudentCertificationsSkillsSection({
         )}
 
         <form ref={certFormRef} action={certAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
+          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={entryMode === 'auto'}
+                onClick={() => setEntryMode('auto')}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  entryMode === 'auto'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'border border-[var(--input)] bg-[var(--surface)] text-[var(--ink)] hover:bg-muted'
+                }`}
+              >
+                <FileScan size={14} aria-hidden="true" /> Upload &amp; Auto-fill
+              </button>
+              <button
+                type="button"
+                aria-pressed={entryMode === 'manual'}
+                onClick={() => {
+                  setEntryMode('manual')
+                  if (
+                    ocrStage === 'preparing' ||
+                    ocrStage === 'reading-pdf' ||
+                    ocrStage === 'loading-engine' ||
+                    ocrStage === 'recognizing-text' ||
+                    ocrStage === 'identifying-fields'
+                  ) {
+                    handleCancelExtraction()
+                  }
+                }}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  entryMode === 'manual'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'border border-[var(--input)] bg-[var(--surface)] text-[var(--ink)] hover:bg-muted'
+                }`}
+              >
+                <PenLine size={14} aria-hidden="true" /> Enter manually
+              </button>
+            </div>
+            <p className="text-xs text-[var(--subtle)]">
+              {entryMode === 'auto'
+                ? 'Choose a certificate to read details privately in your browser before saving.'
+                : 'Fill in certification details directly and attach proof below.'}
+            </p>
+          </div>
+
+          <div className="sm:col-span-3 space-y-3">
+            <SingleDocumentUploadField
+              id="cert-file"
+              name="fileUrl"
+              label="Certificate Proof (PDF / JPG / PNG / WebP)"
+              buttonLabel={entryMode === 'auto' ? 'Upload & Auto-fill Certificate' : undefined}
+              onFileSelected={handleFileSelected}
+              onFileCleared={handleFileCleared}
+            />
+
+            {selectedFile && previewUrl && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-3">
+                {selectedFile.type.startsWith('image/') ? (
+                  <img
+                    src={previewUrl}
+                    alt={`Preview of ${selectedFile.name}`}
+                    className="h-20 w-28 rounded-lg border border-border object-contain bg-muted/30"
+                  />
+                ) : (
+                  <div className="flex h-20 w-28 flex-col items-center justify-center rounded-lg border border-border bg-muted/30 text-[var(--subtle)]">
+                    <FileScan size={20} aria-hidden="true" />
+                    <span className="mt-1 text-[10px] font-medium uppercase">PDF</span>
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-[var(--ink)]">{selectedFile.name}</p>
+                  <p className="text-[11px] text-[var(--subtle)]">
+                    {(selectedFile.size / 1024).toFixed(0)} KB · Same file is used for reading and upload (no duplicate upload).
+                  </p>
+                  {ocrStage === 'idle' && entryMode === 'manual' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEntryMode('auto')
+                        void runExtraction(selectedFile, ocrLanguage)
+                      }}
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[var(--focus)] hover:underline"
+                    >
+                      <FileScan size={12} aria-hidden="true" /> Read details from this file
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <ExtractionProgress
+              stage={ocrStage}
+              progress={ocrProgress}
+              language={ocrLanguage}
+              errorMessage={ocrError}
+              fileName={selectedFile?.name}
+              durationMs={ocrOutput?.processingMs}
+              onLanguageChange={(nextLang) => {
+                setOcrLanguage(nextLang)
+                if (selectedFile && entryMode === 'auto') {
+                  void runExtraction(selectedFile, nextLang)
+                }
+              }}
+              onCancel={handleCancelExtraction}
+              onRetry={() => {
+                if (selectedFile) void runExtraction(selectedFile, ocrLanguage)
+              }}
+              onEnterManually={() => {
+                setEntryMode('manual')
+                setShowReview(false)
+              }}
+            />
+
+            {showReview && ocrOutput && (
+              <ExtractionReview
+                candidates={ocrOutput.fields}
+                methodLabel={methodLabel}
+                existingValues={{
+                  name: draftCertName,
+                  issuer: certIssuer,
+                  credentialId: certCredentialId,
+                  credentialUrl: certCredentialUrl,
+                  duration: certDuration,
+                  skillsEarned: certSkills,
+                  issuedAt: certIssuedAt,
+                  expiresAt: certExpiresAt,
+                }}
+                expectedStudentName={session?.user?.name}
+                onApply={handleApplySuggestions}
+                onDismiss={() => setShowReview(false)}
+              />
+            )}
+          </div>
+
           <FormDraftBanner
             draftKey="student-certification"
             formRef={certFormRef}
@@ -152,6 +461,8 @@ export function StudentCertificationsSkillsSection({
               id="cert-issuer"
               name="issuer"
               list="cert-issuer-suggestions"
+              value={certIssuer}
+              onChange={(e) => setCertIssuer(e.target.value)}
               className={studentFieldClass}
               placeholder="Amazon Web Services (free text allowed)"
             />
@@ -163,27 +474,70 @@ export function StudentCertificationsSkillsSection({
           </div>
           <div>
             <label htmlFor="cert-cred-id" className={studentLabelClass}>Credential ID</label>
-            <input id="cert-cred-id" name="credentialId" className={studentFieldClass} placeholder="AWS-CP-12345" />
+            <input
+              id="cert-cred-id"
+              name="credentialId"
+              value={certCredentialId}
+              onChange={(e) => setCertCredentialId(e.target.value)}
+              className={studentFieldClass}
+              placeholder="AWS-CP-12345"
+            />
           </div>
           <div>
             <label htmlFor="cert-cred-url" className={studentLabelClass}>Verification URL</label>
-            <input id="cert-cred-url" name="credentialUrl" type="url" className={studentFieldClass} placeholder="https://..." />
+            <input
+              id="cert-cred-url"
+              name="credentialUrl"
+              type="url"
+              value={certCredentialUrl}
+              onChange={(e) => setCertCredentialUrl(e.target.value)}
+              className={studentFieldClass}
+              placeholder="https://..."
+            />
           </div>
           <div>
             <label htmlFor="cert-duration" className={studentLabelClass}>Duration</label>
-            <input id="cert-duration" name="duration" className={studentFieldClass} placeholder="e.g. 6 weeks / 40 hours" />
+            <input
+              id="cert-duration"
+              name="duration"
+              value={certDuration}
+              onChange={(e) => setCertDuration(e.target.value)}
+              className={studentFieldClass}
+              placeholder="e.g. 6 weeks / 40 hours"
+            />
           </div>
           <div>
             <label htmlFor="cert-skills" className={studentLabelClass}>Skills Earned (comma-separated)</label>
-            <input id="cert-skills" name="skillsEarned" className={studentFieldClass} placeholder="Cloud, IAM, S3" />
+            <input
+              id="cert-skills"
+              name="skillsEarned"
+              value={certSkills}
+              onChange={(e) => setCertSkills(e.target.value)}
+              className={studentFieldClass}
+              placeholder="Cloud, IAM, S3"
+            />
           </div>
           <div>
             <label htmlFor="cert-issued" className={studentLabelClass}>Issue Date</label>
-            <input id="cert-issued" name="issuedAt" type="date" className={studentFieldClass} />
+            <input
+              id="cert-issued"
+              name="issuedAt"
+              type="date"
+              value={certIssuedAt}
+              onChange={(e) => setCertIssuedAt(e.target.value)}
+              className={studentFieldClass}
+            />
           </div>
           <div>
             <label htmlFor="cert-expires" className={studentLabelClass}>Expiry Date (Optional)</label>
-            <input id="cert-expires" name="expiresAt" type="date" className={studentFieldClass} />
+            <input
+              id="cert-expires"
+              name="expiresAt"
+              type="date"
+              value={certExpiresAt}
+              onChange={(e) => setCertExpiresAt(e.target.value)}
+              className={studentFieldClass}
+            />
           </div>
           <div>
             <label htmlFor="cert-criterion" className={studentLabelClass}>Accreditation Criterion</label>
@@ -193,9 +547,6 @@ export function StudentCertificationsSkillsSection({
                 <option key={c.code} value={c.code}>{c.label}</option>
               ))}
             </select>
-          </div>
-          <div className="sm:col-span-3">
-            <SingleDocumentUploadField id="cert-file" name="fileUrl" label="Certificate Proof (PDF / Image)" />
           </div>
           <div className="sm:col-span-3 flex items-center gap-3">
             <button

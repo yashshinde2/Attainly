@@ -1,0 +1,251 @@
+import {
+  DEFAULT_EXTRACTION_LIMITS,
+  ExtractionCancelledError,
+  ExtractionValidationError,
+  type ExtractedPage,
+  type ExtractionLanguageMode,
+  type ExtractionLimits,
+  type ExtractionProgressEvent,
+  type OcrEngine,
+} from './types'
+import { normalizeExtractedText } from './ocr-engine'
+import { computeBoundedImageDimensions, releaseCanvas } from './image-processor'
+
+export const SELF_HOSTED_PDF_WORKER_SRC = '/ocr/v1/pdf.worker.min.mjs'
+
+interface PdfTextItem {
+  str?: string
+  transform?: number[]
+  hasEOL?: boolean
+}
+
+function reconstructLinesFromItems(items: PdfTextItem[]): string {
+  const rows: Array<{ y: number; items: Array<{ x: number; text: string }> }> = []
+
+  for (const item of items) {
+    const str = (item.str ?? '').trim()
+    if (!str) continue
+    const x = Array.isArray(item.transform) ? Number(item.transform[4] ?? 0) : 0
+    const y = Array.isArray(item.transform) ? Number(item.transform[5] ?? 0) : 0
+
+    let targetRow = rows.find((r) => Math.abs(r.y - y) <= 4)
+    if (!targetRow) {
+      targetRow = { y, items: [] }
+      rows.push(targetRow)
+    }
+    targetRow.items.push({ x, text: str })
+  }
+
+  rows.sort((a, b) => b.y - a.y)
+  return normalizeExtractedText(
+    rows
+      .map((row) =>
+        row.items
+          .sort((a, b) => a.x - b.x)
+          .map((it) => it.text)
+          .join(' '),
+      )
+      .join('\n'),
+  )
+}
+
+export function isEmbeddedTextUsable(text: string, minChars = DEFAULT_EXTRACTION_LIMITS.minDigitalTextChars): boolean {
+  const compact = text.replace(/\s+/g, '')
+  if (compact.length < minChars) return false
+  // Ensure there is real alphanumeric or Devanagari content rather than garbage glyphs
+  const meaningful = compact.match(/[A-Za-z0-9\u0900-\u097F]/g) ?? []
+  return meaningful.length >= Math.min(minChars, Math.ceil(compact.length * 0.55))
+}
+
+export interface PdfExtractionOutput {
+  pages: ExtractedPage[]
+  totalPages: number
+  processedPages: number
+  truncatedPages: boolean
+  method: 'digital-pdf' | 'ocr-pdf' | 'mixed-pdf'
+  warnings: string[]
+}
+
+export async function extractPdfDocument(input: {
+  file: File
+  language: ExtractionLanguageMode
+  getOcrEngine: () => Promise<OcrEngine>
+  limits?: ExtractionLimits
+  signal?: AbortSignal
+  onProgress?: (event: ExtractionProgressEvent) => void
+}): Promise<PdfExtractionOutput> {
+  const limits = input.limits ?? DEFAULT_EXTRACTION_LIMITS
+  const warnings: string[] = []
+
+  if (input.signal?.aborted) throw new ExtractionCancelledError()
+
+  input.onProgress?.({ stage: 'reading-pdf', message: 'Reading PDF structure…' })
+
+  const pdfjs = await import('pdfjs-dist')
+  if (pdfjs.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc) {
+    pdfjs.GlobalWorkerOptions.workerSrc = SELF_HOSTED_PDF_WORKER_SRC
+  }
+
+  const buffer = new Uint8Array(await input.file.arrayBuffer())
+  if (input.signal?.aborted) throw new ExtractionCancelledError()
+
+  let task: ReturnType<typeof pdfjs.getDocument> | null = null
+  let doc: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>
+  try {
+    task = pdfjs.getDocument({
+      data: buffer,
+      useSystemFonts: true,
+    })
+    doc = await task.promise
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/password/i.test(msg)) {
+      throw new ExtractionValidationError(
+        'This PDF is password-protected. Please upload an unlocked certificate or enter details manually.',
+      )
+    }
+    throw new ExtractionValidationError(
+      'Unable to read this PDF file. It may be corrupted or unsupported. You can still enter details manually.',
+    )
+  }
+
+  const totalPages = doc.numPages
+  const pagesToProcess = Math.min(totalPages, limits.maxPdfPages)
+  const truncatedPages = totalPages > limits.maxPdfPages
+  if (truncatedPages) {
+    warnings.push(`Only the first ${limits.maxPdfPages} of ${totalPages} pages were analyzed to keep your browser responsive.`)
+  }
+
+  const pages: ExtractedPage[] = []
+  let digitalCount = 0
+  let ocrCount = 0
+
+  try {
+    for (let pageNumber = 1; pageNumber <= pagesToProcess; pageNumber += 1) {
+      if (input.signal?.aborted) throw new ExtractionCancelledError()
+
+      const pageStart = performance.now()
+      const page = await doc.getPage(pageNumber)
+
+      try {
+        input.onProgress?.({
+          stage: 'reading-pdf',
+          message: `Reading PDF page ${pageNumber} of ${pagesToProcess}…`,
+          currentPage: pageNumber,
+          totalPages: pagesToProcess,
+          ratio: (pageNumber - 0.5) / pagesToProcess,
+        })
+
+        const textContent = await page.getTextContent()
+        const digitalText = reconstructLinesFromItems(textContent.items as PdfTextItem[])
+
+        if (isEmbeddedTextUsable(digitalText, limits.minDigitalTextChars)) {
+          digitalCount += 1
+          pages.push({
+            pageNumber,
+            text: digitalText,
+            method: 'digital',
+            durationMs: Math.round(performance.now() - pageStart),
+          })
+          continue
+        }
+
+        // Page lacks usable embedded text -> render selectively and run OCR
+        input.onProgress?.({
+          stage: 'loading-engine',
+          message: `Loading recognition engine for scanned page ${pageNumber}…`,
+          currentPage: pageNumber,
+          totalPages: pagesToProcess,
+        })
+
+        const engine = await input.getOcrEngine()
+        if (input.signal?.aborted) throw new ExtractionCancelledError()
+
+        const baseViewport = page.getViewport({ scale: 1 })
+        const desiredScale = 2.0
+        const targetDims = computeBoundedImageDimensions(
+          baseViewport.width * desiredScale,
+          baseViewport.height * desiredScale,
+          limits,
+        )
+        const scale = targetDims.width / Math.max(1, baseViewport.width)
+        const viewport = page.getViewport({ scale })
+
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(viewport.width))
+        canvas.height = Math.max(1, Math.round(viewport.height))
+        const ctx = canvas.getContext('2d')
+
+        if (!ctx) {
+          releaseCanvas(canvas)
+          warnings.push(`Could not render page ${pageNumber} for text recognition.`)
+          continue
+        }
+
+        try {
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise
+
+          if (input.signal?.aborted) throw new ExtractionCancelledError()
+
+          input.onProgress?.({
+            stage: 'recognizing-text',
+            message: `Recognizing text on page ${pageNumber} of ${pagesToProcess}…`,
+            currentPage: pageNumber,
+            totalPages: pagesToProcess,
+          })
+
+          const ocr = await engine.recognize({
+            image: canvas,
+            language: input.language,
+            signal: input.signal,
+            onProgress: (ratio) => {
+              input.onProgress?.({
+                stage: 'recognizing-text',
+                message: `Recognizing text on page ${pageNumber} of ${pagesToProcess}…`,
+                currentPage: pageNumber,
+                totalPages: pagesToProcess,
+                ratio,
+              })
+            },
+          })
+
+          ocrCount += 1
+          pages.push({
+            pageNumber,
+            text: normalizeExtractedText(ocr.text),
+            method: 'ocr',
+            confidence: ocr.confidence,
+            regions: ocr.regions,
+            durationMs: Math.round(performance.now() - pageStart),
+          })
+        } finally {
+          releaseCanvas(canvas)
+        }
+      } finally {
+        page.cleanup()
+      }
+    }
+  } finally {
+    if (task) {
+      await task.destroy()
+    }
+  }
+
+  const method =
+    digitalCount > 0 && ocrCount > 0
+      ? 'mixed-pdf'
+      : ocrCount > 0
+        ? 'ocr-pdf'
+        : 'digital-pdf'
+
+  return {
+    pages,
+    totalPages,
+    processedPages: pages.length,
+    truncatedPages,
+    method,
+    warnings,
+  }
+}

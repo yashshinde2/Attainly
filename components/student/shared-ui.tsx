@@ -170,6 +170,9 @@ export function SingleDocumentUploadField(props: {
   name: string
   label?: string
   defaultValue?: string
+  buttonLabel?: string
+  onFileSelected?: (file: File) => void
+  onFileCleared?: () => void
 }) {
   return <SmartSingleDocumentField {...props} />
 }
