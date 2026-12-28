@@ -151,17 +151,19 @@ function extractIssuer(
     }
   }
 
-  // 2. Contextual inline "offered by <Org>" / "issued by <Org>"
+  // 2. Contextual inline "offered by <Org>" / "issued by <Org>" / "organized by <Org>"
   const fullText = lines.join('\n')
-  const ctx = fullText.match(/(?:offered\s+by|issued\s+by|awarded\s+by|authorized\s+by)\s+([A-Z][A-Za-z0-9&.,() \-]{2,70})/i)
+  const ctx = fullText.match(/(?:offered\s+by|issued\s+by|awarded\s+by|authorized\s+by|organized\s+by|organised\s+by|conducted\s+by|presented\s+by|in\s+association\s+with)\s+([A-Z][A-Za-z0-9&.,() \-]{2,70})/i)
   if (ctx?.[1]) {
     const value = cleanLine(ctx[1].replace(/[.,;]+$/, ''))
     if (value.length >= 2 && value.length <= 80 && !/^(?:the|a|an)\s+/i.test(value)) {
+      const isDirectIssuer = /(?:offered|issued|awarded|authorized)\s+by/i.test(ctx[0])
       return {
         value,
-        state: stateFromConfidence(confidence),
+        state: stateFromConfidence(confidence, isDirectIssuer ? 'extracted' : 'needs-review'),
         source: 'context',
         confidence,
+        warning: isDirectIssuer ? undefined : 'Please confirm this organizer is the issuing authority.',
         rawMatch: ctx[0],
       }
     }

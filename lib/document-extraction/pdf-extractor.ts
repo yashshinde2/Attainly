@@ -57,6 +57,22 @@ export function isEmbeddedTextUsable(text: string, minChars = DEFAULT_EXTRACTION
   return meaningful.length >= Math.min(minChars, Math.ceil(compact.length * 0.55))
 }
 
+/**
+ * Real-world graphic/Canva PDFs sometimes embed only a short footer or URL (e.g. 80–180 chars)
+ * while baking the certificate title/issuer/date into an image. When embedded text is sparse,
+ * run OCR as a supplement and merge unique lines so exact embedded URLs/IDs are preserved.
+ */
+function shouldSupplementWithOcr(digitalText: string): boolean {
+  const trimmed = digitalText.trim()
+  if (trimmed.length < 220) {
+    const hasCoreStructure =
+      /\b20\d{2}\b/.test(trimmed) &&
+      /\b(certif|complet|participat|workshop|course|program|award|present|issued)\b/i.test(trimmed)
+    return !hasCoreStructure
+  }
+  return false
+}
+
 export interface PdfExtractionOutput {
   pages: ExtractedPage[]
   totalPages: number
@@ -138,8 +154,9 @@ export async function extractPdfDocument(input: {
 
         const textContent = await page.getTextContent()
         const digitalText = reconstructLinesFromItems(textContent.items as PdfTextItem[])
+        const usableDigital = isEmbeddedTextUsable(digitalText, limits.minDigitalTextChars)
 
-        if (isEmbeddedTextUsable(digitalText, limits.minDigitalTextChars)) {
+        if (usableDigital && !shouldSupplementWithOcr(digitalText)) {
           digitalCount += 1
           pages.push({
             pageNumber,
@@ -211,6 +228,19 @@ export async function extractPdfDocument(input: {
             },
           })
 
+          const ocrText = normalizeExtractedText(ocr.text)
+          const mergedText = usableDigital
+            ? normalizeExtractedText(
+                Array.from(
+                  new Set([
+                    ...digitalText.split('\n').map((l) => l.trim()).filter(Boolean),
+                    ...ocrText.split('\n').map((l) => l.trim()).filter(Boolean),
+                  ]),
+                ).join('\n'),
+              )
+            : ocrText
+
+          if (usableDigital) digitalCount += 1
           ocrCount += 1
           const invScale = 1 / Math.max(0.01, scale)
           const mappedRegions = ocr.regions?.map((r) => ({
@@ -222,7 +252,7 @@ export async function extractPdfDocument(input: {
           }))
           pages.push({
             pageNumber,
-            text: normalizeExtractedText(ocr.text),
+            text: mergedText,
             method: 'ocr',
             confidence: ocr.confidence,
             regions: mappedRegions,
