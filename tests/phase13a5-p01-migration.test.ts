@@ -77,6 +77,8 @@ const P01_HARDENED_TABLES = new Set([
   'AchievementEvidence',
   'AchievementDraft',
   'AchievementEvidenceAuditLog',
+  'PublicVerification',
+  'EventPublicMedia',
   '_prisma_migrations',
 ])
 
@@ -100,11 +102,11 @@ function getMigrationDirs(): string[] {
     .sort()
 }
 
-test('Phase 13A.5-P0.1: every Prisma model is covered by the 71-table RLS allowlist', () => {
+test('Phase 13A.5-P0.1: every Prisma model is covered by the 73-table RLS allowlist', () => {
   const schemaText = readFileSync(join(REPO_ROOT, 'prisma', 'schema.prisma'), 'utf8')
   const tables = extractPrismaTableNames(schemaText)
 
-  assert.equal(tables.length, 71, 'Expected 71 Prisma application models')
+  assert.equal(tables.length, 73, 'Expected 73 Prisma application models')
   for (const table of tables) {
     assert.ok(
       P01_HARDENED_TABLES.has(table),
