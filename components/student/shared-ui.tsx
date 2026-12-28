@@ -21,6 +21,8 @@ import {
 import {
   SmartMultiDocumentField,
   SmartSingleDocumentField,
+  type EvidenceUploadSnapshot,
+  type SmartUploadActionHandle,
 } from '@/components/shared/smart-evidence-uploader'
 
 export const studentFieldClass =
@@ -171,8 +173,18 @@ export function SingleDocumentUploadField(props: {
   label?: string
   defaultValue?: string
   buttonLabel?: string
+  hideChrome?: boolean
+  actionRef?: { current: SmartUploadActionHandle | null }
   onFileSelected?: (file: File) => void
   onFileCleared?: () => void
+  onStatusChange?: (snapshot: EvidenceUploadSnapshot) => void
+  onExistingDocumentSelected?: (doc: {
+    id: string
+    pathname: string
+    originalFilename: string
+    mimeType: string
+    sizeBytes: number
+  }) => void
 }) {
   return <SmartSingleDocumentField {...props} />
 }

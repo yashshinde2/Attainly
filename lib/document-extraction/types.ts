@@ -91,6 +91,12 @@ export interface ExtractedFieldCandidate<T = string> {
   confidence?: number
   warning?: string
   rawMatch?: string
+  /** Source OCR bounding box coordinates (when available) for visual verification. */
+  region?: ExtractionRegion
+  /** Multiple candidate values when ambiguous/conflicting matches exist. */
+  candidates?: string[]
+  /** True when the value originated from raster OCR rather than exact embedded PDF text. */
+  fromRasterOcr?: boolean
 }
 
 export interface CertificationExtractionCandidates {

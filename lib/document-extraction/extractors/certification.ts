@@ -5,12 +5,14 @@ import type {
   ExtractedFieldState,
 } from '../types'
 import {
+  hasConfusableIdChars,
   normalizeDuration,
   normalizeSkillsList,
   parseCertificateDate,
   sanitizeCredentialId,
   validateVerificationUrl,
 } from '../field-validators'
+import type { ExtractionRegion } from '../types'
 
 const KNOWN_ISSUERS: ReadonlyArray<{ pattern: RegExp; canonical: string }> = [
   { pattern: /\bamazon\s+web\s+services\b|\baws\b/i, canonical: 'Amazon Web Services (AWS)' },
@@ -181,61 +183,135 @@ function extractIssuer(
   return undefined
 }
 
+function findRegionForMatch(
+  doc: DocumentExtractionResult,
+  needle: string | undefined,
+): ExtractionRegion | undefined {
+  if (!needle) return undefined
+  const norm = needle.toLowerCase().replace(/\s+/g, '')
+  if (norm.length < 3) return undefined
+  for (const page of doc.pages) {
+    if (!page.regions?.length) continue
+    for (const region of page.regions) {
+      const rNorm = region.text.toLowerCase().replace(/\s+/g, '')
+      if (rNorm.includes(norm)) {
+        return region
+      }
+    }
+  }
+  return undefined
+}
+
 function extractCredentialId(
+  doc: DocumentExtractionResult,
   lines: string[],
   confidence?: number,
-): ExtractedFieldCandidate<string> | undefined {
+): { candidate?: ExtractedFieldCandidate<string>; warning?: string } {
   const fullText = lines.join('\n')
+  const isRaster = doc.method === 'ocr-image' || doc.method === 'ocr-pdf'
   const patterns: RegExp[] = [
-    /(?:credential\s*(?:id|no\.?|number|code)|certificate\s*(?:id|no\.?|number|code)|certification\s*(?:id|no\.?|number)|verification\s*(?:id|code)|validation\s*(?:number|id|code)|license\s*(?:no\.?|number|id)|reg(?:istration)?\s*(?:no\.?|id))\s*[:#\-–—]?\s*([A-Za-z0-9][A-Za-z0-9\-_/.]{3,64})/i,
-    /\bID\s*[:#\-–—]\s*([A-Za-z0-9][A-Za-z0-9\-_/.]{4,64})/i,
+    /(?:credential\s*(?:id|no\.?|number|code)|certificate\s*(?:id|no\.?|number|code)|certification\s*(?:id|no\.?|number)|verification\s*(?:id|code)|validation\s*(?:number|id|code)|license\s*(?:no\.?|number|id)|reg(?:istration)?\s*(?:no\.?|id))\s*[:#\-–—]?\s*([A-Za-z0-9][A-Za-z0-9\-_/.]{3,64})/gi,
+    /\bID\s*[:#\-–—]\s*([A-Za-z0-9][A-Za-z0-9\-_/.]{3,64})/gi,
   ]
 
+  const found: Array<{ value: string; rawMatch: string }> = []
+  const seen = new Set<string>()
   for (const pat of patterns) {
-    const m = fullText.match(pat)
-    if (m?.[1]) {
+    for (const m of fullText.matchAll(pat)) {
+      if (!m[1]) continue
       const id = sanitizeCredentialId(m[1])
-      if (id) {
-        return {
-          value: id,
-          state: stateFromConfidence(confidence, 'extracted'),
-          source: 'label',
-          confidence,
-          warning: typeof confidence === 'number' && confidence < 82
-            ? 'Verify exact characters of the Credential ID against the certificate.'
-            : undefined,
-          rawMatch: m[0],
-        }
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        found.push({ value: id, rawMatch: m[0] })
       }
     }
   }
 
-  return undefined
+  if (found.length === 0) return {}
+
+  const primary = found[0]
+  const region = findRegionForMatch(doc, primary.value) ?? findRegionForMatch(doc, primary.rawMatch)
+  const effectiveConfidence = typeof region?.confidence === 'number' ? region.confidence : confidence
+  const fromRasterOcr = isRaster || Boolean(region)
+  const multiple = found.length > 1
+  const confusable = hasConfusableIdChars(primary.value)
+
+  // Always require explicit review for raster OCR IDs, multiple candidates, or low field confidence.
+  const needsReview =
+    multiple ||
+    fromRasterOcr ||
+    (typeof effectiveConfidence === 'number' && effectiveConfidence < 85)
+
+  let warning: string | undefined
+  if (multiple) {
+    warning = `Multiple candidate IDs found (${found.map((f) => f.value).join(', ')}). Confirm the exact Credential ID.`
+  } else if (fromRasterOcr) {
+    warning = confusable
+      ? 'Read from image OCR with characters prone to confusion (e.g. O/0, I/1, S/5, B/8, Z/2). Verify exact ID against the certificate.'
+      : 'Read from image OCR. Confirm exact Credential ID characters against the certificate.'
+  } else if (typeof effectiveConfidence === 'number' && effectiveConfidence < 85) {
+    warning = 'Verify exact characters of the Credential ID against the certificate.'
+  }
+
+  return {
+    candidate: {
+      value: primary.value,
+      state: needsReview ? 'needs-review' : 'extracted',
+      source: fromRasterOcr ? 'ocr-label' : 'label',
+      confidence: effectiveConfidence,
+      warning,
+      rawMatch: primary.rawMatch,
+      region,
+      candidates: multiple ? found.map((f) => f.value) : undefined,
+      fromRasterOcr,
+    },
+    warning: multiple ? warning : undefined,
+  }
 }
 
 function extractVerificationUrl(
   lines: string[],
   confidence?: number,
-): ExtractedFieldCandidate<string> | undefined {
+): { candidate?: ExtractedFieldCandidate<string>; warning?: string } {
   const fullText = lines.join('\n')
   const urlMatches = fullText.match(
     /(?:https?:\/\/[^\s<>"{}|\\^`]+|(?:www\.)?(?:credly\.com|coursera\.org\/verify|aws\.amazon\.com\/verification|verify\.[a-z0-9.-]+|certificates?\.[a-z0-9.-]+|ude\.my)\/[^\s<>"{}|\\^`]+)/gi,
   )
-  if (!urlMatches) return undefined
-
-  for (const raw of urlMatches) {
-    const valid = validateVerificationUrl(raw)
-    if (valid) {
-      return {
-        value: valid,
-        state: stateFromConfidence(confidence),
-        source: 'url',
-        confidence,
-        rawMatch: raw,
+  if (urlMatches) {
+    for (const raw of urlMatches) {
+      const valid = validateVerificationUrl(raw)
+      if (valid) {
+        return {
+          candidate: {
+            value: valid,
+            state: stateFromConfidence(confidence),
+            source: 'url',
+            confidence,
+            rawMatch: raw,
+          },
+        }
       }
     }
   }
-  return undefined
+
+  // Detect malformed verification URL explicitly after a label
+  const labeledBadUrl = fullText.match(/(?:verify\s+at|verification\s+url|credential\s+url)\s*[:\-–—]?\s*(\S+)/i)
+  if (labeledBadUrl?.[1] && !validateVerificationUrl(labeledBadUrl[1])) {
+    const raw = labeledBadUrl[1]
+    return {
+      candidate: {
+        value: '',
+        state: 'needs-review',
+        source: 'url-malformed',
+        confidence,
+        warning: `Verification URL "${raw}" looks incomplete or invalid. Enter a valid https:// URL manually.`,
+        rawMatch: raw,
+      },
+      warning: `Malformed verification URL detected ("${raw}").`,
+    }
+  }
+
+  return {}
 }
 
 function extractDates(
@@ -447,10 +523,25 @@ export function extractCertificationFields(
 
   const name = extractCertificateName(lines, confidence)
   const issuer = extractIssuer(lines, confidence)
-  const credentialId = extractCredentialId(lines, confidence)
-  const credentialUrl = extractVerificationUrl(lines, confidence)
+  const credRes = extractCredentialId(doc, lines, confidence)
+  const credentialId = credRes.candidate
+  if (credRes.warning) warnings.push(credRes.warning)
+  const urlRes = extractVerificationUrl(lines, confidence)
+  const credentialUrl = urlRes.candidate
+  if (urlRes.warning) warnings.push(urlRes.warning)
   const dates = extractDates(lines, confidence)
   warnings.push(...dates.warnings)
+
+  // Flag conflicting issue & expiry dates (expiry earlier than issue)
+  let issuedAt = dates.issuedAt
+  let expiresAt = dates.expiresAt
+  if (issuedAt?.value && expiresAt?.value && expiresAt.value < issuedAt.value) {
+    const conflictMsg = `Expiry date (${expiresAt.value}) is earlier than issue date (${issuedAt.value}). Please verify both dates.`
+    warnings.push(conflictMsg)
+    issuedAt = { ...issuedAt, state: 'needs-review', warning: conflictMsg }
+    expiresAt = { ...expiresAt, state: 'needs-review', warning: conflictMsg }
+  }
+
   const duration = extractDuration(lines, confidence)
   const skillsEarned = extractSkills(lines, confidence)
   const recipientName = extractRecipientName(lines, confidence)
@@ -464,8 +555,8 @@ export function extractCertificationFields(
     issuer,
     credentialId,
     credentialUrl,
-    issuedAt: dates.issuedAt,
-    expiresAt: dates.expiresAt,
+    issuedAt,
+    expiresAt,
     duration,
     skillsEarned,
     recipientName,

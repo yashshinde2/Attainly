@@ -1,11 +1,58 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, CheckCircle2, Info, PenLine } from 'lucide-react'
 import type {
   CertificationExtractionCandidates,
   ExtractedFieldState,
+  ExtractionRegion,
 } from '@/lib/document-extraction/types'
+
+function RegionCropPreview({
+  imageUrl,
+  region,
+}: {
+  imageUrl: string
+  region: ExtractionRegion
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const img = new Image()
+    img.onload = () => {
+      if (!active || !canvasRef.current) return
+      const pad = 12
+      const sx = Math.max(0, Math.floor(region.x - pad))
+      const sy = Math.max(0, Math.floor(region.y - pad))
+      const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.ceil(region.width + pad * 2)))
+      const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.ceil(region.height + pad * 2)))
+      const targetW = Math.min(360, sw)
+      const targetH = Math.max(24, Math.round((sh / sw) * targetW))
+      const c = canvasRef.current
+      c.width = targetW
+      c.height = targetH
+      const ctx = c.getContext('2d')
+      if (!ctx) return
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, targetW, targetH)
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH)
+      setReady(true)
+    }
+    img.src = imageUrl
+    return () => {
+      active = false
+    }
+  }, [imageUrl, region])
+
+  return (
+    <div className={ready ? 'mt-1.5 overflow-hidden rounded border border-[var(--stroke)] bg-white p-1' : 'hidden'}>
+      <p className="mb-1 text-[10px] font-medium text-[var(--subtle)]">Original image region</p>
+      <canvas ref={canvasRef} className="max-h-14 w-auto max-w-full" />
+    </div>
+  )
+}
 
 export type CertificationFieldKey =
   | 'name'
@@ -79,6 +126,8 @@ export interface ExtractionReviewProps {
   methodLabel: string
   existingValues: AppliedCertificationValues
   expectedStudentName?: string | null
+  sourcePreviewUrl?: string | null
+  sourceIsImage?: boolean
   onApply: (values: AppliedCertificationValues) => void
   onDismiss: () => void
 }
@@ -88,6 +137,8 @@ export function ExtractionReview({
   methodLabel,
   existingValues,
   expectedStudentName,
+  sourcePreviewUrl,
+  sourceIsImage = false,
   onApply,
   onDismiss,
 }: ExtractionReviewProps) {
@@ -261,6 +312,12 @@ export function ExtractionReview({
               {candidate?.warning && (
                 <p className="mt-1 text-[11px] text-[var(--status-pending)]">{candidate.warning}</p>
               )}
+              {key === 'credentialId' &&
+                sourceIsImage &&
+                sourcePreviewUrl &&
+                candidate?.region && (
+                  <RegionCropPreview imageUrl={sourcePreviewUrl} region={candidate.region} />
+                )}
               {key === 'credentialUrl' && value.trim() && (
                 <p className="mt-1 text-[11px] text-[var(--subtle)]">
                   Verify this link manually before submitting. Attainly never opens extracted links automatically.

@@ -2,7 +2,29 @@
 
 import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { AlertTriangle, Clock, Edit3, ExternalLink, FileScan, PenLine, Plus, Share2 } from 'lucide-react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FileScan,
+  FileUp,
+  FolderSearch,
+  Loader2,
+  PenLine,
+  Plus,
+  RefreshCw,
+  Share2,
+  Trash2,
+  X,
+} from 'lucide-react'
+import {
+  type EvidenceUploadSnapshot,
+  type SmartUploadActionHandle,
+} from '@/components/shared/smart-evidence-uploader'
 import {
   addStudentCertification,
   addStudentSkill,
@@ -89,6 +111,24 @@ export function StudentCertificationsSkillsSection({
   const certFormRef = useRef<HTMLFormElement>(null)
   const [clientNow, setClientNow] = useState<number | null>(null)
 
+  // Unified uploader state (kept strictly independent from OCR state)
+  const uploadActionRef = useRef<SmartUploadActionHandle | null>(null)
+  const [uploadSnapshot, setUploadSnapshot] = useState<EvidenceUploadSnapshot>({
+    status: 'IDLE',
+    fileUrl: '',
+    progress: 0,
+    error: '',
+    duplicateMatch: null,
+  })
+  const [ackWithoutEvidence, setAckWithoutEvidence] = useState(false)
+  const [inspectOpen, setInspectOpen] = useState(false)
+  const [reusedDocMeta, setReusedDocMeta] = useState<{
+    pathname: string
+    originalFilename: string
+    mimeType: string
+    sizeBytes: number
+  } | null>(null)
+
   // Document extraction state (lazy — zero OCR initialization on page load)
   const [entryMode, setEntryMode] = useState<'auto' | 'manual'>('auto')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -135,11 +175,15 @@ export function StudentCertificationsSkillsSection({
       setCertIssuedAt('')
       setCertExpiresAt('')
       setSelectedFile(null)
+      setReusedDocMeta(null)
+      setAckWithoutEvidence(false)
+      setInspectOpen(false)
       setOcrOutput(null)
       setOcrStage('idle')
       setOcrProgress(null)
       setOcrError(null)
       setShowReview(false)
+      uploadActionRef.current?.clear()
     }
   }, [certAddState])
 
@@ -192,8 +236,51 @@ export function StudentCertificationsSkillsSection({
   const handleFileSelected = useCallback(
     (file: File) => {
       setSelectedFile(file)
+      setReusedDocMeta(null)
+      setAckWithoutEvidence(false)
       if (entryMode === 'auto') {
         void runExtraction(file, ocrLanguage)
+      }
+    },
+    [entryMode, ocrLanguage, runExtraction],
+  )
+
+  const handleExistingDocSelected = useCallback(
+    async (doc: {
+      id: string
+      pathname: string
+      originalFilename: string
+      mimeType: string
+      sizeBytes: number
+    }) => {
+      extractionRunIdRef.current += 1
+      ocrWorkerManager.cancelActive()
+      setSelectedFile(null)
+      setReusedDocMeta(doc)
+      setAckWithoutEvidence(false)
+      setOcrOutput(null)
+      setOcrStage('idle')
+      setOcrProgress(null)
+      setOcrError(null)
+      setShowReview(false)
+
+      if (entryMode === 'auto') {
+        try {
+          const authUrl = `/api/documents?pathname=${encodeURIComponent(doc.pathname)}&disposition=inline`
+          const res = await fetch(authUrl, { credentials: 'same-origin', cache: 'no-store' })
+          if (!res.ok) {
+            setOcrStage('error')
+            setOcrError('Could not load document bytes for reading. Evidence is attached — enter details manually.')
+            return
+          }
+          const blob = await res.blob()
+          const file = new File([blob], doc.originalFilename, { type: doc.mimeType || blob.type })
+          setSelectedFile(file)
+          void runExtraction(file, ocrLanguage)
+        } catch {
+          setOcrStage('error')
+          setOcrError('Could not read the reused document. Evidence is attached — enter details manually.')
+        }
       }
     },
     [entryMode, ocrLanguage, runExtraction],
@@ -203,6 +290,9 @@ export function StudentCertificationsSkillsSection({
     extractionRunIdRef.current += 1
     ocrWorkerManager.cancelActive()
     setSelectedFile(null)
+    setReusedDocMeta(null)
+    setAckWithoutEvidence(false)
+    setInspectOpen(false)
     setOcrOutput(null)
     setOcrStage('idle')
     setOcrProgress(null)
@@ -267,6 +357,34 @@ export function StudentCertificationsSkillsSection({
       })
   }, [certifications, clientNow])
 
+  const needsReviewCount = useMemo(() => {
+    if (!ocrOutput) return 0
+    const f = ocrOutput.fields
+    return [f.name, f.issuer, f.credentialId, f.credentialUrl, f.issuedAt, f.expiresAt, f.duration, f.skillsEarned].filter(
+      (c) => c && c.state === 'needs-review',
+    ).length
+  }, [ocrOutput])
+
+  const submitBlockedByUpload =
+    uploadSnapshot.status === 'UPLOADING' ||
+    uploadSnapshot.status === 'DUPLICATE_REVIEW' ||
+    ((uploadSnapshot.status === 'FAILED' || uploadSnapshot.status === 'CANCELLED') && !ackWithoutEvidence)
+
+  const hasActiveDocument =
+    Boolean(selectedFile) ||
+    Boolean(reusedDocMeta) ||
+    uploadSnapshot.status !== 'IDLE'
+
+  const activeDocName = selectedFile?.name ?? reusedDocMeta?.originalFilename ?? uploadSnapshot.fileName ?? 'Certificate'
+  const activeDocSize = selectedFile?.size ?? reusedDocMeta?.sizeBytes ?? uploadSnapshot.fileSize
+  const activeDocMime = selectedFile?.type ?? reusedDocMeta?.mimeType ?? uploadSnapshot.mimeType ?? ''
+  const isOcrBusy =
+    ocrStage === 'preparing' ||
+    ocrStage === 'reading-pdf' ||
+    ocrStage === 'loading-engine' ||
+    ocrStage === 'recognizing-text' ||
+    ocrStage === 'identifying-fields'
+
   return (
     <div className="mt-6 flex flex-col gap-6">
       {/* Certifications */}
@@ -303,95 +421,211 @@ export function StudentCertificationsSkillsSection({
         )}
 
         <form ref={certFormRef} action={certAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
-          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                aria-pressed={entryMode === 'auto'}
-                onClick={() => setEntryMode('auto')}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  entryMode === 'auto'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'border border-[var(--input)] bg-[var(--surface)] text-[var(--ink)] hover:bg-muted'
-                }`}
-              >
-                <FileScan size={14} aria-hidden="true" /> Upload &amp; Auto-fill
-              </button>
-              <button
-                type="button"
-                aria-pressed={entryMode === 'manual'}
-                onClick={() => {
-                  setEntryMode('manual')
-                  if (
-                    ocrStage === 'preparing' ||
-                    ocrStage === 'reading-pdf' ||
-                    ocrStage === 'loading-engine' ||
-                    ocrStage === 'recognizing-text' ||
-                    ocrStage === 'identifying-fields'
-                  ) {
-                    handleCancelExtraction()
-                  }
-                }}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  entryMode === 'manual'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'border border-[var(--input)] bg-[var(--surface)] text-[var(--ink)] hover:bg-muted'
-                }`}
-              >
-                <PenLine size={14} aria-hidden="true" /> Enter manually
-              </button>
-            </div>
-            <p className="text-xs text-[var(--subtle)]">
-              {entryMode === 'auto'
-                ? 'Choose a certificate to read details privately in your browser before saving.'
-                : 'Fill in certification details directly and attach proof below.'}
-            </p>
-          </div>
-
+          {/* Hidden authoritative uploader engine (single file input, zero duplicate uploads) */}
           <div className="sm:col-span-3 space-y-3">
             <SingleDocumentUploadField
               id="cert-file"
               name="fileUrl"
               label="Certificate Proof (PDF / JPG / PNG / WebP)"
-              buttonLabel={entryMode === 'auto' ? 'Upload & Auto-fill Certificate' : undefined}
+              hideChrome
+              actionRef={uploadActionRef}
               onFileSelected={handleFileSelected}
               onFileCleared={handleFileCleared}
+              onStatusChange={(snap) => {
+                setUploadSnapshot(snap)
+                if (snap.status === 'UPLOADED') setAckWithoutEvidence(false)
+              }}
+              onExistingDocumentSelected={(doc) => void handleExistingDocSelected(doc)}
             />
 
-            {selectedFile && previewUrl && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-3">
-                {selectedFile.type.startsWith('image/') ? (
-                  <img
-                    src={previewUrl}
-                    alt={`Preview of ${selectedFile.name}`}
-                    className="h-20 w-28 rounded-lg border border-border object-contain bg-muted/30"
-                  />
-                ) : (
-                  <div className="flex h-20 w-28 flex-col items-center justify-center rounded-lg border border-border bg-muted/30 text-[var(--subtle)]">
-                    <FileScan size={20} aria-hidden="true" />
-                    <span className="mt-1 text-[10px] font-medium uppercase">PDF</span>
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-semibold text-[var(--ink)]">{selectedFile.name}</p>
-                  <p className="text-[11px] text-[var(--subtle)]">
-                    {(selectedFile.size / 1024).toFixed(0)} KB · Same file is used for reading and upload (no duplicate upload).
+            {/* Clean document-first header */}
+            <div className="rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[var(--ink)]">Add Certification</h2>
+                  <p className="mt-0.5 text-xs text-[var(--subtle)]">
+                    Upload a certificate to fill in the details automatically.
                   </p>
-                  {ocrStage === 'idle' && entryMode === 'manual' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEntryMode('auto')
-                        void runExtraction(selectedFile, ocrLanguage)
-                      }}
-                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[var(--focus)] hover:underline"
-                    >
-                      <FileScan size={12} aria-hidden="true" /> Read details from this file
-                    </button>
-                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadSnapshot.status === 'UPLOADING'}
+                    onClick={() => {
+                      setEntryMode('auto')
+                      uploadActionRef.current?.openFileChooser()
+                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                  >
+                    <FileUp size={14} aria-hidden="true" />
+                    {hasActiveDocument ? 'Replace certificate' : 'Choose certificate'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploadSnapshot.status === 'UPLOADING'}
+                    onClick={() => uploadActionRef.current?.openPicker()}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-muted disabled:opacity-60"
+                  >
+                    <FolderSearch size={14} aria-hidden="true" /> Reuse existing document
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntryMode('manual')
+                      if (isOcrBusy) handleCancelExtraction()
+                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-muted"
+                  >
+                    <PenLine size={14} aria-hidden="true" /> Enter details manually
+                  </button>
                 </div>
               </div>
-            )}
+
+              {/* Compact unified document card with independent Upload + Extraction statuses */}
+              {hasActiveDocument && (
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-[var(--stroke)] bg-muted/20 p-3">
+                  {previewUrl && activeDocMime.startsWith('image/') ? (
+                    <img
+                      src={previewUrl}
+                      alt={`Preview of ${activeDocName}`}
+                      className="h-16 w-24 shrink-0 rounded-md border border-border bg-white object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-16 w-24 shrink-0 flex-col items-center justify-center rounded-md border border-border bg-muted/40 text-[var(--subtle)]">
+                      <FileScan size={18} aria-hidden="true" />
+                      <span className="mt-0.5 text-[10px] font-medium uppercase">
+                        {activeDocMime.includes('pdf') ? 'PDF' : 'FILE'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-xs font-semibold text-[var(--ink)]">{activeDocName}</p>
+                      {typeof activeDocSize === 'number' && activeDocSize > 0 && (
+                        <span className="text-[11px] text-[var(--subtle)]">
+                          {(activeDocSize / 1024).toFixed(0)} KB
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Upload status badge */}
+                      {uploadSnapshot.status === 'UPLOADING' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--pale)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--focus)]">
+                          <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                          Uploading ({uploadSnapshot.progress}%)…
+                        </span>
+                      )}
+                      {uploadSnapshot.status === 'UPLOADED' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-verified-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-verified)]">
+                          <CheckCircle2 size={11} aria-hidden="true" /> Document uploaded
+                        </span>
+                      )}
+                      {uploadSnapshot.status === 'DUPLICATE_REVIEW' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]">
+                          <AlertTriangle size={11} aria-hidden="true" /> Duplicate found — choose action
+                        </span>
+                      )}
+                      {uploadSnapshot.status === 'FAILED' && (
+                        <button
+                          type="button"
+                          onClick={() => uploadActionRef.current?.retry()}
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--status-rejected-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-rejected)] hover:opacity-90"
+                        >
+                          <AlertCircle size={11} aria-hidden="true" /> Upload failed — Retry
+                        </button>
+                      )}
+                      {uploadSnapshot.status === 'CANCELLED' && (
+                        <button
+                          type="button"
+                          onClick={() => uploadActionRef.current?.retry()}
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]"
+                        >
+                          <RefreshCw size={11} aria-hidden="true" /> Upload cancelled — Retry
+                        </button>
+                      )}
+
+                      {/* Independent OCR status badge */}
+                      {isOcrBusy && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--pale)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--focus)]">
+                          <Loader2 size={11} className="animate-spin" aria-hidden="true" /> Reading certificate
+                        </span>
+                      )}
+                      {ocrStage === 'ready' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-verified-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-verified)]">
+                          <CheckCircle2 size={11} aria-hidden="true" />
+                          {needsReviewCount > 0
+                            ? `${needsReviewCount} field${needsReviewCount === 1 ? '' : 's'} need review`
+                            : 'Details extracted'}
+                        </span>
+                      )}
+                      {ocrStage === 'error' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]">
+                          <AlertTriangle size={11} aria-hidden="true" /> Reading unavailable
+                        </span>
+                      )}
+                    </div>
+
+                    {uploadSnapshot.status === 'FAILED' && uploadSnapshot.error && (
+                      <p role="alert" className="text-[11px] text-[var(--status-rejected)]">
+                        {uploadSnapshot.error}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {previewUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setInspectOpen(true)}
+                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-muted"
+                      >
+                        <Eye size={12} aria-hidden="true" /> Inspect original
+                      </button>
+                    )}
+                    {uploadSnapshot.status === 'UPLOADING' && (
+                      <button
+                        type="button"
+                        onClick={() => uploadActionRef.current?.cancel()}
+                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--input)] px-2.5 py-1 text-xs text-[var(--subtle)] hover:text-destructive"
+                      >
+                        <X size={12} aria-hidden="true" /> Cancel upload
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => uploadActionRef.current?.clear()}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--input)] px-2.5 py-1 text-xs text-[var(--subtle)] hover:text-destructive"
+                    >
+                      <Trash2 size={12} aria-hidden="true" /> Remove
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Explicit continuation acknowledgement when upload failed/cancelled (evidence optional) */}
+              {(uploadSnapshot.status === 'FAILED' || uploadSnapshot.status === 'CANCELLED') && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={ackWithoutEvidence}
+                      onChange={(e) => setAckWithoutEvidence(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-amber-600"
+                    />
+                    <span>Continue without certificate file (you can attach proof later)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => uploadActionRef.current?.retry()}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-600/40 bg-[var(--surface)] px-2.5 py-1 font-semibold text-[var(--ink)] hover:bg-muted"
+                  >
+                    <RefreshCw size={11} aria-hidden="true" /> Retry upload
+                  </button>
+                </div>
+              )}
+            </div>
 
             <ExtractionProgress
               stage={ocrStage}
@@ -431,6 +665,8 @@ export function StudentCertificationsSkillsSection({
                   expiresAt: certExpiresAt,
                 }}
                 expectedStudentName={session?.user?.name}
+                sourcePreviewUrl={previewUrl}
+                sourceIsImage={activeDocMime.startsWith('image/')}
                 onApply={handleApplySuggestions}
                 onDismiss={() => setShowReview(false)}
               />
@@ -548,18 +784,53 @@ export function StudentCertificationsSkillsSection({
               ))}
             </select>
           </div>
-          <div className="sm:col-span-3 flex items-center gap-3">
+          <div className="sm:col-span-3 flex flex-wrap items-center gap-3">
             <button
               type="submit"
-              disabled={certAddPending}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+              disabled={certAddPending || submitBlockedByUpload}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Plus size={14} /> {certAddPending ? 'Saving…' : 'Add Certification'}
+              <Plus size={14} />{' '}
+              {certAddPending
+                ? 'Saving…'
+                : uploadSnapshot.status === 'UPLOADING'
+                  ? 'Waiting for upload…'
+                  : 'Add Certification'}
             </button>
             <ActionMessage state={certAddState} />
             <ActionMessage state={certDelState} />
           </div>
         </form>
+
+        {inspectOpen && previewUrl && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Inspect original certificate"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-[1px]"
+          >
+            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl border border-border bg-card shadow-2xl">
+              <div className="flex items-center justify-between border-b border-border px-5 py-3">
+                <p className="truncate text-sm font-semibold text-foreground">{activeDocName}</p>
+                <button
+                  type="button"
+                  onClick={() => setInspectOpen(false)}
+                  aria-label="Close certificate preview"
+                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-auto p-4 bg-muted/20">
+                {activeDocMime.startsWith('image/') ? (
+                  <img src={previewUrl} alt={`Original ${activeDocName}`} className="mx-auto max-h-[72vh] w-auto rounded-lg object-contain" />
+                ) : (
+                  <iframe src={previewUrl} title={`Original ${activeDocName}`} className="h-[72vh] w-full rounded-lg border border-border bg-white" />
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="divide-y divide-border">
           {certifications.length === 0 ? (

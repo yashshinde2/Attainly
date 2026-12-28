@@ -182,4 +182,182 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
     assert.equal(res.expiresAt, undefined)
     assert.match(res.issuedAt?.warning ?? '', /Multiple dates/i)
   })
+
+  it('handles Sprint 9.1.1 credential ID formats, raster OCR safety, multiple candidates, and conflicting dates', () => {
+    // 1. Confusable raster OCR ID must preserve exact chars AND force needs-review
+    const rasterAws = extractCertificationFields(
+      makeDoc('Credential ID: AWS-O0I1-9988', { method: 'ocr-image', confidence: 96 }),
+    )
+    assert.equal(rasterAws.credentialId?.value, 'AWS-O0I1-9988')
+    assert.equal(rasterAws.credentialId?.state, 'needs-review')
+    assert.equal(rasterAws.credentialId?.fromRasterOcr, true)
+    assert.match(rasterAws.credentialId?.warning ?? '', /confusion/i)
+
+    // 2. Confusable ABC-S5B8-102 exact preservation
+    const sb = extractCertificationFields(makeDoc('Certificate ID: ABC-S5B8-102'))
+    assert.equal(sb.credentialId?.value, 'ABC-S5B8-102')
+
+    // 3. Numeric-only, mixed-case, hyphenated/slash-separated IDs
+    assert.equal(
+      extractCertificationFields(makeDoc('Certificate Number: 202508190042')).credentialId?.value,
+      '202508190042',
+    )
+    assert.equal(
+      extractCertificationFields(makeDoc('Credential ID: Cert-AbCd-99')).credentialId?.value,
+      'Cert-AbCd-99',
+    )
+    assert.equal(
+      extractCertificationFields(makeDoc('Reg No: INST/2025/042-A')).credentialId?.value,
+      'INST/2025/042-A',
+    )
+
+    // 4. Multiple candidate IDs must flag for review
+    const multi = extractCertificationFields(
+      makeDoc('Certificate ID: CERT-1111-AAA\nVerification ID: VERIFY-2222-BBB'),
+    )
+    assert.equal(multi.credentialId?.state, 'needs-review')
+    assert.equal(multi.credentialId?.candidates?.length, 2)
+
+    // 5. Conflicting issue and expiry dates (expiry earlier than issue)
+    const conflict = extractCertificationFields(
+      makeDoc('Issued on: 2026-06-15\nExpires on: 2025-06-15'),
+    )
+    assert.equal(conflict.issuedAt?.state, 'needs-review')
+    assert.equal(conflict.expiresAt?.state, 'needs-review')
+    assert.match(conflict.expiresAt?.warning ?? '', /earlier than issue date/i)
+
+    // 6. Malformed verification URL
+    const badUrl = extractCertificationFields(
+      makeDoc('Verify at: not-a-real-url'),
+    )
+    assert.equal(badUrl.credentialUrl?.value, '')
+    assert.equal(badUrl.credentialUrl?.state, 'needs-review')
+  })
+
+  it('runs a 15-document deterministic ground-truth field accuracy benchmark', () => {
+    const corpus: Array<{
+      id: string
+      text: string
+      method?: DocumentExtractionResult['method']
+      confidence?: number
+      expected: {
+        name?: string
+        issuer?: string
+        credentialId?: string
+        issuedAt?: string
+        expiresAt?: string
+        credentialUrl?: string
+      }
+    }> = [
+      {
+        id: '01-aws-digital',
+        text: 'AWS Certified Cloud Practitioner\nIssued by: Amazon Web Services\nIssued on: 18/08/2025\nExpires on: 18/08/2028\nCredential ID: AWS-O0I1-9988\nVerify at: https://aws.amazon.com/verification/AWS-O0I1-9988',
+        expected: { name: 'AWS Certified Cloud Practitioner', issuer: 'Amazon Web Services', credentialId: 'AWS-O0I1-9988', issuedAt: '2025-08-18', expiresAt: '2028-08-18', credentialUrl: 'https://aws.amazon.com/verification/AWS-O0I1-9988' },
+      },
+      {
+        id: '02-coursera-google',
+        text: 'has successfully completed Google Data Analytics\noffered by Google Cloud\nCompleted on March 14, 2026\ncoursera.org/verify/GDA12345',
+        expected: { name: 'Google Data Analytics', issuer: 'Google Cloud', issuedAt: '2026-03-14', credentialUrl: 'https://coursera.org/verify/GDA12345' },
+      },
+      {
+        id: '03-nptel-numeric',
+        text: 'Certificate Title: Programming in Java\nIssued by: NPTEL\nCertificate Number: 202508190042\nIssued on: 2025-05-20',
+        expected: { name: 'Programming in Java', issuer: 'NPTEL', credentialId: '202508190042', issuedAt: '2025-05-20' },
+      },
+      {
+        id: '04-microsoft-azure',
+        text: 'Microsoft Certified: Azure Fundamentals\nIssued by: Microsoft\nCredential ID: MS-AZ900-B8S5\nIssued on: 15th January 2026',
+        expected: { name: 'Microsoft Certified: Azure Fundamentals', issuer: 'Microsoft', credentialId: 'MS-AZ900-B8S5', issuedAt: '2026-01-15' },
+      },
+      {
+        id: '05-slash-id',
+        text: 'Course Name: Embedded Systems Design\nIssuer: Cisco\nReg No: INST/2025/042-A\nIssued on: 28/02/2025',
+        expected: { name: 'Embedded Systems Design', issuer: 'Cisco', credentialId: 'INST/2025/042-A', issuedAt: '2025-02-28' },
+      },
+      {
+        id: '06-ibm-mixed-case',
+        text: 'Program Title: Applied AI Engineering\nIssued by: IBM\nCredential ID: Ibm-Z2x9-Q1\nIssued on: 2025-11-30\nVerify at: https://www.credly.com/badges/ibm-z2x9',
+        expected: { name: 'Applied AI Engineering', issuer: 'IBM', credentialId: 'Ibm-Z2x9-Q1', issuedAt: '2025-11-30', credentialUrl: 'https://www.credly.com/badges/ibm-z2x9' },
+      },
+      {
+        id: '07-oracle-expiry',
+        text: 'Certification Title: Oracle Cloud Infrastructure Associate\nIssued by: Oracle\nLicense No: OCI-2025-7741\nIssued on: 2025-09-01\nValid until: 2027-09-01',
+        expected: { name: 'Oracle Cloud Infrastructure Associate', issuer: 'Oracle', credentialId: 'OCI-2025-7741', issuedAt: '2025-09-01', expiresAt: '2027-09-01' },
+      },
+      {
+        id: '08-red-hat',
+        text: 'Certificate Name: Red Hat System Administration\nIssued by: Red Hat\nCertificate ID: RH-2025-5501\nCompleted on 24 Oct 2025',
+        expected: { name: 'Red Hat System Administration', issuer: 'Red Hat', credentialId: 'RH-2025-5501', issuedAt: '2025-10-24' },
+      },
+      {
+        id: '09-postman-no-id',
+        text: 'Course Name: Postman API Fundamentals\nOffered by: Postman\nIssued on: 2026-02-14',
+        expected: { name: 'Postman API Fundamentals', issuer: 'Postman', issuedAt: '2026-02-14' },
+      },
+      {
+        id: '10-missing-expiry',
+        text: 'Certificate Title: GitHub Foundations\nIssued by: GitHub\nCredential ID: GH-FND-3321\nIssued on: 22/07/2025',
+        expected: { name: 'GitHub Foundations', issuer: 'GitHub', credentialId: 'GH-FND-3321', issuedAt: '2025-07-22' },
+      },
+      {
+        id: '11-bilingual-marathi',
+        text: 'प्रमाणपत्र\nCertificate Title: Web Development Workshop\nIssued by: DYPSEM Kolhapur\nIssued on: 22/09/2025',
+        method: 'ocr-image',
+        confidence: 78,
+        expected: { name: 'Web Development Workshop', issuer: 'DYPSEM Kolhapur', issuedAt: '2025-09-22' },
+      },
+      {
+        id: '12-bilingual-hindi',
+        text: 'प्रमाण पत्र\nCertificate Title: Cyber Security Basics\nIssued by: Infosys Springboard\nIssued on: 19/10/2025',
+        method: 'ocr-image',
+        confidence: 76,
+        expected: { name: 'Cyber Security Basics', issuer: 'Infosys Springboard', issuedAt: '2025-10-19' },
+      },
+      {
+        id: '13-low-contrast-ambiguous-date',
+        text: 'Certificate Title: Cloud Systems Fundamentals\nIssued by: NPTEL\nIssued on: 04/07/2025',
+        method: 'ocr-image',
+        confidence: 58,
+        expected: { name: 'Cloud Systems Fundamentals', issuer: 'NPTEL' },
+      },
+      {
+        id: '14-empty-missing-fields',
+        text: 'Certificate of Participation\nAwarded to Student',
+        expected: {},
+      },
+      {
+        id: '15-conflicting-dates',
+        text: 'Certificate Name: Security Audit Lab\nIssued by: CompTIA\nIssued on: 2026-06-15\nExpires on: 2025-06-15',
+        expected: { name: 'Security Audit Lab', issuer: 'CompTIA', issuedAt: '2026-06-15', expiresAt: '2025-06-15' },
+      },
+    ]
+
+    const fields = ['name', 'issuer', 'credentialId', 'issuedAt', 'expiresAt', 'credentialUrl'] as const
+    const stats = Object.fromEntries(fields.map((f) => [f, { hit: 0, total: 0 }])) as Record<
+      (typeof fields)[number],
+      { hit: number; total: number }
+    >
+    let incorrectHighConfidence = 0
+
+    for (const doc of corpus) {
+      const out = extractCertificationFields(
+        makeDoc(doc.text, { method: doc.method ?? 'digital-pdf', confidence: doc.confidence }),
+      )
+      for (const f of fields) {
+        const exp = doc.expected[f]
+        const got = out[f]
+        if (exp !== undefined) {
+          stats[f].total += 1
+          if (got?.value === exp) stats[f].hit += 1
+        } else if (got?.value && got.state === 'extracted') {
+          incorrectHighConfidence += 1
+        }
+      }
+    }
+
+    assert.equal(incorrectHighConfidence, 0, 'Must produce zero incorrect high-confidence suggestions on missing/ambiguous fields')
+    for (const f of fields) {
+      assert.equal(stats[f].hit, stats[f].total, `Field ${f} accuracy mismatch: ${JSON.stringify(stats[f])}`)
+    }
+  })
 })

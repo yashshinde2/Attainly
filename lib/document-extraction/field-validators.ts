@@ -156,7 +156,8 @@ export function validateVerificationUrl(raw: string): string | null {
 }
 
 /**
- * Preserves exact credential ID characters without O->0 or I->1 substitutions.
+ * Preserves exact credential ID characters without O->0, I->1/l, S->5, B->8, Z->2 substitutions.
+ * Accepts numeric-only, mixed-case, hyphenated, and slash-separated identifiers.
  */
 export function sanitizeCredentialId(raw: string): string | null {
   const cleaned = raw
@@ -166,10 +167,18 @@ export function sanitizeCredentialId(raw: string): string | null {
     .replace(/\s+/g, '')
   if (cleaned.length < 4 || cleaned.length > 80) return null
   if (!/[A-Za-z0-9]/.test(cleaned)) return null
-  if (/^(?:certificate|credential|number|verify|verification|online|issued|valid|date|none|null)$/i.test(cleaned)) {
+  if (/^(?:certificate|credential|number|verify|verification|online|issued|valid|date|none|null|id)$/i.test(cleaned)) {
     return null
   }
   return cleaned
+}
+
+/**
+ * Returns true when an identifier mixes letters/digits that commonly trigger OCR
+ * confusion (O/0, I/1/l, S/5, B/8, Z/2).
+ */
+export function hasConfusableIdChars(id: string): boolean {
+  return /[O0I1lS5B8Z2]/.test(id)
 }
 
 export function normalizeDuration(raw: string): string | null {
