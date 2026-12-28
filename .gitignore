@@ -51,3 +51,4 @@ supabase-*.sql
 .vercel
 .env*
 Attainly-Sprint-2.1-source
+cert
