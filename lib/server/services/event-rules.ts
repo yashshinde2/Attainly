@@ -62,10 +62,15 @@ export function mapCategoryToLegacyType(
   categoryCode: string | null | undefined,
 ): 'TECHNICAL' | 'NON_TECHNICAL' | 'SPORTS' | 'CULTURAL' {
   if (!categoryCode) return 'TECHNICAL'
-  const match = DEFAULT_EVENT_CATEGORIES.find((c) => c.code === categoryCode)
+  const upper = categoryCode.trim().toUpperCase()
+  const match = DEFAULT_EVENT_CATEGORIES.find((c) => c.code === upper)
   if (match) return match.legacyType
-  if (categoryCode === 'SPORTS' || categoryCode === 'CULTURAL' || categoryCode === 'NON_TECHNICAL') {
-    return categoryCode
+  if (upper === 'SPORTS' || upper === 'CULTURAL' || upper === 'NON_TECHNICAL' || upper === 'TECHNICAL') {
+    return upper
+  }
+  if (upper === 'ACADEMIC' || upper === 'RESEARCH') return 'TECHNICAL'
+  if (upper === 'ENTREPRENEURSHIP' || upper === 'PROFESSIONAL' || upper === 'LEADERSHIP' || upper === 'SOCIAL_SERVICE') {
+    return 'NON_TECHNICAL'
   }
   return 'TECHNICAL'
 }
@@ -74,8 +79,16 @@ export function mapCategoryToAchievementCategory(
   categoryCode: string | null | undefined,
   legacyType: string,
 ): 'TECHNICAL' | 'NON_TECHNICAL' | 'SPORTS' | 'CULTURAL' {
-  const match = DEFAULT_EVENT_CATEGORIES.find((c) => c.code === categoryCode)
+  const upper = categoryCode?.trim().toUpperCase()
+  const match = DEFAULT_EVENT_CATEGORIES.find((c) => c.code === upper)
   if (match) return match.achievementCategory
+  if (upper === 'SPORTS' || upper === 'CULTURAL' || upper === 'NON_TECHNICAL' || upper === 'TECHNICAL') {
+    return upper
+  }
+  if (upper === 'ACADEMIC' || upper === 'RESEARCH') return 'TECHNICAL'
+  if (upper === 'ENTREPRENEURSHIP' || upper === 'PROFESSIONAL' || upper === 'LEADERSHIP' || upper === 'SOCIAL_SERVICE') {
+    return 'NON_TECHNICAL'
+  }
   if (legacyType === 'SPORTS') return 'SPORTS'
   if (legacyType === 'CULTURAL') return 'CULTURAL'
   if (legacyType === 'NON_TECHNICAL') return 'NON_TECHNICAL'

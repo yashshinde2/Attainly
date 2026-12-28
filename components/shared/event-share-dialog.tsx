@@ -314,7 +314,7 @@ export function EventShareDialog({
                   </select>
                   <textarea id="event-caption" rows={4} value={captionText} onChange={(e) => { captionEditedRef.current = true; setCaptionText(e.target.value) }} className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-[15px]" />
                   <p className="text-[12px] text-muted-foreground">
-                    Copy your caption and attach approved event photos manually when posting on LinkedIn.
+                    Copy your caption, then paste it into LinkedIn. Attach approved event photos manually there.
                   </p>
                   {captionEditedRef.current &&
                     ((!showInstitutionName && preview.institutionName && captionText.toLowerCase().includes(preview.institutionName.trim().toLowerCase())) ||
@@ -364,9 +364,18 @@ export function EventShareDialog({
               </button>
             ) : share.status === 'ACTIVE' ? (
               <div className="flex gap-2">
-                <button type="button" onClick={() => { const w = window.open(buildLinkedInShareUrl(share.publicUrl), '_blank', 'noopener,noreferrer'); if (!w) setError('Popup blocked. Copy link from Manage sharing.') }} className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0A66C2] px-4 text-[15px] font-semibold text-white">
-                  <Share2 size={15} /> Share on LinkedIn
-                </button>
+                <a
+                  href={buildLinkedInShareUrl(share.publicUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    setError(null)
+                    setNotice('Opening LinkedIn in a new tab. Copy your caption, then paste it into LinkedIn.')
+                  }}
+                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0A66C2] px-4 text-[15px] font-semibold text-white hover:opacity-95"
+                >
+                  <Share2 size={15} aria-hidden="true" /> Share on LinkedIn
+                </a>
                 <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(captionText); setCaptionCopied(true); setTimeout(() => setCaptionCopied(false), 2000) } catch { setError('Clipboard denied. Copy manually.') } }} className="inline-flex min-h-[46px] shrink-0 items-center gap-1.5 rounded-xl border border-border px-4 text-[14px] font-semibold">
                   {captionCopied ? <Check size={15} /> : <Copy size={15} />} {captionCopied ? 'Copied' : 'Copy Caption'}
                 </button>

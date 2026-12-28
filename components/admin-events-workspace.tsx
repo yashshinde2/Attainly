@@ -24,7 +24,12 @@ import type { EventWithDetails } from '@/lib/server/repositories/event-repositor
 import type { UserWithRole } from '@/lib/server/repositories/institution-user-repository'
 import { MultiEventUserPicker, SingleEventResultUserPicker } from '@/components/admin/event-user-picker'
 import { escapeCsvCell } from '@/lib/csv'
-import { buildEventCategoryOptions } from '@/lib/classifications/catalog'
+import {
+  buildCanonicalEventCategoryOptions,
+  buildEventSubcategoryOptions,
+  formatEventClassificationDisplay,
+  mapLegacyEventClassification,
+} from '@/lib/classifications/event-taxonomy'
 import { SmartSelect } from '@/components/ui/smart-select'
 import {
   Award,
@@ -154,19 +159,38 @@ function EventEditorForm({
 }) {
   const actionFn = editingEvent ? updateEventAction : createEventAction
   const [state, action, pending] = useActionState(actionFn, initialState)
-  const [selectedCat, setSelectedCat] = useState<string>(
-    editingEvent?.categoryCode ?? categories[0]?.code ?? 'HACKATHON',
+  const initialMapped = useMemo(
+    () =>
+      editingEvent
+        ? mapLegacyEventClassification({
+            categoryCode: editingEvent.categoryCode,
+            subcategory: editingEvent.subcategory,
+            type: editingEvent.type,
+          })
+        : { categoryCode: '', categoryLabel: '', subcategory: '', isLegacyMapped: false },
+    [editingEvent],
   )
-  const [selectedSubcat, setSelectedSubcat] = useState<string>(editingEvent?.subcategory ?? '')
+  const [selectedCat, setSelectedCat] = useState<string>(initialMapped.categoryCode)
+  const [selectedSubcat, setSelectedSubcat] = useState<string>(initialMapped.subcategory)
 
   const categoryOptions = useMemo(
-    () => buildEventCategoryOptions(categories, {
-      forNewRecord: !editingEvent,
-      legacyCode: editingEvent?.categoryCode,
-    }),
-    [categories, editingEvent],
+    () => buildCanonicalEventCategoryOptions(editingEvent?.categoryCode, categories),
+    [editingEvent?.categoryCode, categories],
   )
-  const currentCatObj = categories.find((c) => c.code === selectedCat)
+  const matchingInstCat = categories.find(
+    (c) => c.code.trim().toUpperCase() === selectedCat.trim().toUpperCase(),
+  )
+  const subcategoryOptions = useMemo(
+    () =>
+      buildEventSubcategoryOptions(
+        selectedCat,
+        matchingInstCat?.subcategories ?? [],
+        editingEvent && initialMapped.categoryCode === selectedCat
+          ? initialMapped.subcategory
+          : undefined,
+      ),
+    [selectedCat, matchingInstCat, editingEvent, initialMapped],
+  )
 
   return (
     <form key={editingEvent?.id ?? 'new'} action={action} className="space-y-5">
@@ -212,47 +236,51 @@ function EventEditorForm({
 
       <div className="grid gap-4 sm:grid-cols-4">
         <div>
-          <label htmlFor="evt-cat" className={labelClass}>Category</label>
+          <label htmlFor="evt-cat" className={labelClass}>Category *</label>
           <SmartSelect
             id="evt-cat"
             name="categoryCode"
             ariaLabel="Event category"
+            required
             value={selectedCat}
             onChange={(nextCode) => {
-              if (!nextCode) return
-              const nextCat = categories.find((c) => c.code === nextCode)
+              if (!nextCode) {
+                setSelectedCat('')
+                setSelectedSubcat('')
+                return
+              }
               setSelectedCat(nextCode)
+              const nextExtra =
+                categories.find((c) => c.code.trim().toUpperCase() === nextCode.trim().toUpperCase())
+                  ?.subcategories ?? []
+              const nextOpts = buildEventSubcategoryOptions(nextCode, nextExtra)
               if (
                 selectedSubcat &&
-                nextCat &&
-                nextCat.subcategories.length > 0 &&
-                !nextCat.subcategories.some((s) => s.toLowerCase() === selectedSubcat.toLowerCase())
+                !nextOpts.some((o) => o.businessValue.toLowerCase() === selectedSubcat.toLowerCase())
               ) {
                 setSelectedSubcat('')
               }
             }}
             options={categoryOptions}
-            placeholder="Select event category…"
+            placeholder="Select category"
             searchPlaceholder="Search event categories…"
             recentScopeKey="admin:event-category"
           />
         </div>
         <div>
           <label htmlFor="evt-subcat" className={labelClass}>Subcategory</label>
-          <input
+          <SmartSelect
             id="evt-subcat"
             name="subcategory"
-            list="evt-subcat-list"
+            ariaLabel="Event subcategory"
             value={selectedSubcat}
-            onChange={(e) => setSelectedSubcat(e.target.value)}
-            placeholder="Select or type…"
-            className={fieldClass}
+            onChange={(nextSub) => setSelectedSubcat(nextSub)}
+            options={subcategoryOptions}
+            disabled={!selectedCat}
+            allowClear
+            placeholder={selectedCat ? 'Select subcategory' : 'Select category first'}
+            searchPlaceholder="Search subcategories…"
           />
-          <datalist id="evt-subcat-list">
-            {(currentCatObj?.subcategories ?? []).map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
         </div>
         <div>
           <label htmlFor="evt-dept" className={labelClass}>Organizing Department *</label>
@@ -897,8 +925,11 @@ export function AdminEventsWorkspace({
                         {evt.venue && <div className="text-[11px] text-muted-foreground">{evt.venue}</div>}
                       </td>
                       <td className="py-3 pr-4 text-xs text-muted-foreground">
-                        {evt.categoryCode ?? evt.type}
-                        {evt.subcategory ? ` / ${evt.subcategory}` : ''}
+                        {formatEventClassificationDisplay({
+                          categoryCode: evt.categoryCode,
+                          subcategory: evt.subcategory,
+                          type: evt.type,
+                        })}
                       </td>
                       <td className="py-3 pr-4">
                         <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-secondary-foreground">

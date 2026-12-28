@@ -266,16 +266,6 @@ export function RecordShareDialog({
     }
   }
 
-  function openLinkedInShare() {
-    if (!share) return
-    const win = window.open(buildLinkedInShareUrl(share.publicUrl), '_blank', 'noopener,noreferrer')
-    if (!win) {
-      setError('Popup was blocked by your browser. Copy your link from Manage sharing or allow popups for Attainly.')
-      return
-    }
-    setNotice('LinkedIn opened in a new tab. Paste your caption there to post.')
-  }
-
   const hiddenInstInEditedCaption = Boolean(
     share &&
       !showInstitutionName &&
@@ -487,7 +477,7 @@ export function RecordShareDialog({
                     className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-[15px] leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#132249]"
                   />
                   <p className="text-[13px] text-muted-foreground">
-                    Copy your caption first, then paste it into LinkedIn after opening.
+                    Copy your caption, then paste it into LinkedIn.
                   </p>
                   {(hiddenInstInEditedCaption || hiddenNameInEditedCaption) && (
                     <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-900 dark:text-amber-200">
@@ -655,13 +645,18 @@ export function RecordShareDialog({
             ) : share.status === 'ACTIVE' ? (
               <>
                 <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={openLinkedInShare}
+                  <a
+                    href={buildLinkedInShareUrl(share.publicUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setError(null)
+                      setNotice('Opening LinkedIn in a new tab. Copy your caption, then paste it into LinkedIn.')
+                    }}
                     className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0A66C2] px-4 text-[15px] font-semibold text-white hover:opacity-95"
                   >
                     <Share2 size={15} aria-hidden="true" /> Share on LinkedIn
-                  </button>
+                  </a>
                   <button
                     type="button"
                     onClick={() => void copyCaption()}
