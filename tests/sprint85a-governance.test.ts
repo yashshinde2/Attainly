@@ -26,6 +26,7 @@ import {
   resolvePublicEventByTokenService,
 } from '../lib/server/public-verification/event-service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import { deleteTestPublicVerifications } from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.5A — Institutional Public Sharing Governance & Privacy Controls', () => {
   it('evaluates policy categories, emergency suspension, and expiration capping', () => {
@@ -95,7 +96,7 @@ describe('Sprint 8.5A — Institutional Public Sharing Governance & Privacy Cont
 
       // 2. Create synthetic student achievement & event in instA
       const existingStu = await prisma.studentProfile.findFirstOrThrow({
-        where: { institutionId: instA },
+        where: { institutionId: instA, user: { isActive: true } },
         select: { id: true, userId: true },
       })
       stuProfileId = existingStu.id
@@ -237,10 +238,9 @@ describe('Sprint 8.5A — Institutional Public Sharing Governance & Privacy Cont
         defaultLinkExpirationDays: origPolicyA.defaultLinkExpirationDays,
         maxLinkExpirationDays: origPolicyA.maxLinkExpirationDays,
       }).catch(() => {})
-      if (achId) await prisma.publicVerification.deleteMany({ where: { institutionId: instA, recordId: achId } }).catch(() => {})
-      if (eventId) await prisma.publicVerification.deleteMany({ where: { institutionId: instA, recordId: eventId } }).catch(() => {})
-      if (achId) await prisma.achievement.deleteMany({ where: { institutionId: instA, id: achId } }).catch(() => {})
-      if (eventId) await prisma.event.deleteMany({ where: { institutionId: instA, id: eventId } }).catch(() => {})
+      await deleteTestPublicVerifications(adminUrl, instA, [achId, eventId].filter(Boolean))
+      if (achId) await prisma.achievement.deleteMany({ where: { institutionId: instA, id: achId } })
+      if (eventId) await prisma.event.deleteMany({ where: { institutionId: instA, id: eventId } })
       await prisma.$disconnect()
     }
   })

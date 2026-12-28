@@ -11,6 +11,7 @@ import {
   updatePublicVerificationSettingsService,
 } from '../lib/server/public-verification/service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import { deleteTestPublicVerifications } from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.1 — Universal Public Verification & Social Sharing', () => {
   it('verifies full lifecycle: privacy, consent, authority labels, concurrency, revocation, replace, invalidation, allowlist, and isolation', async () => {
@@ -20,14 +21,15 @@ describe('Sprint 8.1 — Universal Public Verification & Social Sharing', () => 
 
     const [tenant] = await prisma.studentProfile.groupBy({
       by: ['institutionId'],
+      where: { user: { isActive: true } },
       having: { id: { _count: { gte: 2 } } },
       orderBy: { institutionId: 'asc' },
       take: 1,
     })
-    assert.ok(tenant, 'Need at least 2 students in one institution')
+    assert.ok(tenant, 'Need at least 2 active students in one institution')
 
     const students = await prisma.studentProfile.findMany({
-      where: { institutionId: tenant.institutionId },
+      where: { institutionId: tenant.institutionId, user: { isActive: true } },
       orderBy: { id: 'asc' },
       take: 2,
       select: { id: true, userId: true, institutionId: true },
@@ -245,14 +247,65 @@ describe('Sprint 8.1 — Universal Public Verification & Social Sharing', () => 
       const afterDel = await resolvePublicVerificationByTokenService(replacement.publicToken)
       assert.ok(afterDel.state === 'REVOKED' || afterDel.state === 'NOT_FOUND')
     } finally {
+      await deleteTestPublicVerifications(adminUrl, stuA.institutionId, [...createdAchIds, ...createdCertIds])
       for (const id of createdAchIds) {
-        await prisma.publicVerification.deleteMany({ where: { institutionId: stuA.institutionId, recordId: id } }).catch(() => {})
         await prisma.achievement.deleteMany({ where: { institutionId: stuA.institutionId, id } })
       }
       for (const id of createdCertIds) {
-        await prisma.publicVerification.deleteMany({ where: { institutionId: stuA.institutionId, recordId: id } }).catch(() => {})
         await prisma.studentCertification.deleteMany({ where: { institutionId: stuA.institutionId, id } })
       }
+      await prisma.$disconnect()
+    }
+  })
+
+  it('blocks inactive user accounts from creating public verification links', async () => {
+    const runtimeUrl = process.env.ATTAINLY_PG17_TEST_URL ?? process.env.DATABASE_URL ?? ''
+    const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? process.env.DIRECT_URL ?? ''
+    await assertSafeDisposablePgTargets(runtimeUrl, adminUrl)
+
+    const inactiveStu = await prisma.studentProfile.findFirst({
+      where: { user: { isActive: false } },
+      select: { id: true, userId: true, institutionId: true },
+    })
+    if (!inactiveStu) return
+
+    const ach = await prisma.achievement.create({
+      data: {
+        institutionId: inactiveStu.institutionId,
+        studentProfileId: inactiveStu.id,
+        title: 'Sprint 8.7.3 Inactive Owner Regression',
+        category: 'TECHNICAL',
+        status: 'WINNER',
+        verificationStatus: 'VERIFIED',
+        verifiedAt: new Date(),
+      },
+      select: { id: true },
+    })
+    const principal: AuthenticatedPrincipal = {
+      userId: inactiveStu.userId,
+      institutionId: inactiveStu.institutionId,
+      roleId: 'role_student',
+      permissions: ['achievement:read_own', 'achievement:create_own'],
+    }
+    try {
+      const preview = await previewPublicVerificationService(principal, {
+        recordType: 'STUDENT_ACHIEVEMENT',
+        recordId: ach.id,
+      })
+      assert.equal(preview.eligible, false)
+      assert.match(preview.ineligibilityReason ?? '', /inactive/i)
+      await assert.rejects(
+        () =>
+          enablePublicVerificationService(principal, {
+            recordType: 'STUDENT_ACHIEVEMENT',
+            recordId: ach.id,
+            consentAccepted: true,
+          }),
+        /inactive/i,
+      )
+    } finally {
+      await deleteTestPublicVerifications(adminUrl, inactiveStu.institutionId, [ach.id])
+      await prisma.achievement.deleteMany({ where: { institutionId: inactiveStu.institutionId, id: ach.id } })
       await prisma.$disconnect()
     }
   })

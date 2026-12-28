@@ -11,6 +11,10 @@ import {
   revokePublicVerificationService,
 } from '../lib/server/public-verification/service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import {
+  deleteTestPublicVerifications,
+  withMaintenanceCleanup,
+} from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.3 — Faculty Professional Sharing & Multi-Author Verification', () => {
   it('cleans punctuation spacing in captions and supports faculty templates', () => {
@@ -46,20 +50,52 @@ describe('Sprint 8.3 — Faculty Professional Sharing & Multi-Author Verificatio
     const adminUrl = process.env.ATTAINLY_PG17_ADMIN_URL ?? process.env.DIRECT_URL ?? ''
     await assertSafeDisposablePgTargets(runtimeUrl, adminUrl)
 
-    const [tenant] = await prisma.facultyProfile.groupBy({
-      by: ['institutionId'],
-      having: { id: { _count: { gte: 2 } } },
-      orderBy: { institutionId: 'asc' },
-      take: 1,
+    const facA = await prisma.facultyProfile.findFirst({
+      where: { user: { isActive: true } },
+      orderBy: [{ institutionId: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        userId: true,
+        institutionId: true,
+        departmentId: true,
+        user: { select: { roleId: true } },
+      },
     })
-    assert.ok(tenant, 'Need at least 2 faculty profiles in one institution')
+    assert.ok(facA, 'Need at least 1 active faculty profile')
 
-    const [facA, facB] = await prisma.facultyProfile.findMany({
-      where: { institutionId: tenant.institutionId },
+    let facB = await prisma.facultyProfile.findFirst({
+      where: {
+        institutionId: facA.institutionId,
+        id: { not: facA.id },
+        user: { isActive: true },
+      },
       orderBy: { id: 'asc' },
-      take: 2,
       select: { id: true, userId: true, institutionId: true },
     })
+
+    let tempFacB: { userId: string; facultyProfileId: string } | null = null
+    if (!facB) {
+      const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      const userId = `u_s83_facb_${suffix}`
+      const facultyProfileId = `fp_s83_facb_${suffix}`
+      const email = `s83.facb.${suffix}@test.local`
+      const employeeId = `S83-FACB-${suffix}`
+
+      await withMaintenanceCleanup(adminUrl, async (client) => {
+        await client.query(
+          `INSERT INTO "User" (id, institution_id, "roleId", email, "firstName", "lastName", "isActive", "mustChangePassword", "passwordHash", "updatedAt")
+           VALUES ($1, $2, $3, $4, 'Sprint83', 'CoAuthor', true, false, '$2b$10$d/Wr/CMdX5JzLvmqhYaaFe0CbayzmZ1Aq91OoSagwpwRsoOzJKIc6', NOW())`,
+          [userId, facA.institutionId, facA.user.roleId, email],
+        )
+        await client.query(
+          `INSERT INTO "FacultyProfile" (id, institution_id, "userId", "employeeId", "departmentId", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, NOW())`,
+          [facultyProfileId, facA.institutionId, userId, employeeId, facA.departmentId],
+        )
+      })
+      tempFacB = { userId, facultyProfileId }
+      facB = { id: facultyProfileId, userId, institutionId: facA.institutionId }
+    }
 
     const pA: AuthenticatedPrincipal = {
       userId: facA.userId,
@@ -257,14 +293,31 @@ describe('Sprint 8.3 — Faculty Professional Sharing & Multi-Author Verificatio
       assert.equal(contribRes.state, 'VALID')
       if (contribRes.state === 'VALID') assert.equal(contribRes.recipientVerb, 'Contributed by')
     } finally {
-      for (const id of [...paperIds, ...patentIds, ...fdpIds, ...certIds, ...contribIds]) {
-        await prisma.publicVerification.deleteMany({ where: { institutionId: facA.institutionId, recordId: id } }).catch(() => {})
-      }
+      await deleteTestPublicVerifications(adminUrl, facA.institutionId, [
+        ...paperIds,
+        ...patentIds,
+        ...fdpIds,
+        ...certIds,
+        ...contribIds,
+      ])
       for (const id of paperIds) await prisma.facultyResearchPaper.deleteMany({ where: { institutionId: facA.institutionId, id } })
       for (const id of patentIds) await prisma.facultyPatent.deleteMany({ where: { institutionId: facA.institutionId, id } })
       for (const id of fdpIds) await prisma.facultyDevelopmentProgram.deleteMany({ where: { institutionId: facA.institutionId, id } })
       for (const id of certIds) await prisma.facultyCertification.deleteMany({ where: { institutionId: facA.institutionId, id } })
       for (const id of contribIds) await prisma.facultyContribution.deleteMany({ where: { institutionId: facA.institutionId, id } })
+      if (tempFacB) {
+        const { userId, facultyProfileId } = tempFacB
+        await withMaintenanceCleanup(adminUrl, async (client) => {
+          await client.query(
+            'DELETE FROM "FacultyProfile" WHERE institution_id = $1 AND id = $2',
+            [facA.institutionId, facultyProfileId],
+          )
+          await client.query(
+            'DELETE FROM "User" WHERE institution_id = $1 AND id = $2',
+            [facA.institutionId, userId],
+          )
+        })
+      }
       await prisma.$disconnect()
     }
   })
