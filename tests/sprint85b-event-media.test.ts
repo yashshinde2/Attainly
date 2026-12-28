@@ -21,6 +21,10 @@ import {
   resolvePublicEventByTokenService,
 } from '../lib/server/public-verification/event-service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import {
+  deleteTestEventPublicMedia,
+  deleteTestPublicVerifications,
+} from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.5B — Event Media, Winner Recognition, External Registration & Reminder Templates', () => {
   it('validates external HTTPS registration URLs strictly', () => {
@@ -221,9 +225,9 @@ describe('Sprint 8.5B — Event Media, Winner Recognition, External Registration
         futureControls: origPolicy.futureControls,
       }).catch(() => {})
       if (evtId) {
-        await prisma.publicVerification.deleteMany({ where: { institutionId: inst.id, recordId: evtId } }).catch(() => {})
-        await prisma.eventPublicMedia.deleteMany({ where: { institutionId: inst.id, eventId: evtId } }).catch(() => {})
-        await prisma.event.deleteMany({ where: { institutionId: inst.id, id: evtId } }).catch(() => {})
+        await deleteTestPublicVerifications(adminUrl, inst.id, [evtId])
+        await deleteTestEventPublicMedia(adminUrl, inst.id, [evtId])
+        await prisma.event.deleteMany({ where: { institutionId: inst.id, id: evtId } })
       }
       await prisma.$disconnect()
     }

@@ -11,6 +11,7 @@ import {
   revokePublicVerificationService,
 } from '../lib/server/public-verification/service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import { deleteTestPublicVerifications } from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.3 — Faculty Professional Sharing & Multi-Author Verification', () => {
   it('cleans punctuation spacing in captions and supports faculty templates', () => {
@@ -48,14 +49,15 @@ describe('Sprint 8.3 — Faculty Professional Sharing & Multi-Author Verificatio
 
     const [tenant] = await prisma.facultyProfile.groupBy({
       by: ['institutionId'],
+      where: { user: { isActive: true } },
       having: { id: { _count: { gte: 2 } } },
       orderBy: { institutionId: 'asc' },
       take: 1,
     })
-    assert.ok(tenant, 'Need at least 2 faculty profiles in one institution')
+    assert.ok(tenant, 'Need at least 2 active faculty profiles in one institution')
 
     const [facA, facB] = await prisma.facultyProfile.findMany({
-      where: { institutionId: tenant.institutionId },
+      where: { institutionId: tenant.institutionId, user: { isActive: true } },
       orderBy: { id: 'asc' },
       take: 2,
       select: { id: true, userId: true, institutionId: true },
@@ -257,9 +259,13 @@ describe('Sprint 8.3 — Faculty Professional Sharing & Multi-Author Verificatio
       assert.equal(contribRes.state, 'VALID')
       if (contribRes.state === 'VALID') assert.equal(contribRes.recipientVerb, 'Contributed by')
     } finally {
-      for (const id of [...paperIds, ...patentIds, ...fdpIds, ...certIds, ...contribIds]) {
-        await prisma.publicVerification.deleteMany({ where: { institutionId: facA.institutionId, recordId: id } }).catch(() => {})
-      }
+      await deleteTestPublicVerifications(adminUrl, facA.institutionId, [
+        ...paperIds,
+        ...patentIds,
+        ...fdpIds,
+        ...certIds,
+        ...contribIds,
+      ])
       for (const id of paperIds) await prisma.facultyResearchPaper.deleteMany({ where: { institutionId: facA.institutionId, id } })
       for (const id of patentIds) await prisma.facultyPatent.deleteMany({ where: { institutionId: facA.institutionId, id } })
       for (const id of fdpIds) await prisma.facultyDevelopmentProgram.deleteMany({ where: { institutionId: facA.institutionId, id } })

@@ -19,6 +19,7 @@ import { buildAchievementCategoryWhere } from '../lib/classification'
 import { buildLinkedInShareUrl } from '../lib/public-verification/linkedin'
 import { prisma } from '../lib/server/db'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import { deleteTestEventCategoryConfig } from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.7 — Canonical Event Classification & LinkedIn Sharing Reliability', () => {
   it('separates broad parent categories from specific activities (no top-level Hackathon)', () => {
@@ -162,7 +163,7 @@ describe('Sprint 8.7 — Canonical Event Classification & LinkedIn Sharing Relia
       const hackWhere = buildAchievementCategoryWhere('HACKATHON') as { OR?: unknown[] }
       assert.ok(Array.isArray(hackWhere.OR) && hackWhere.OR.length === 2)
     } finally {
-      await prisma.eventCategoryConfig.deleteMany({ where: { institutionId: instA, code: customCode } }).catch(() => {})
+      await deleteTestEventCategoryConfig(adminUrl, instA, customCode)
       await prisma.$disconnect()
     }
   })

@@ -11,6 +11,7 @@ import {
   revokeAdminEventShareService,
 } from '../lib/server/public-verification/event-service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import { deleteTestPublicVerifications } from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.4 — Admin Event Announcements, Highlights & Public Event Pages', () => {
   it('generates deterministic event captions for upcoming, highlights, and cancelled events', () => {
@@ -233,8 +234,8 @@ describe('Sprint 8.4 — Admin Event Announcements, Highlights & Public Event Pa
       await revokeAdminEventShareService(pAdminA, replaced.id)
       assert.equal((await resolvePublicEventByTokenService(replaced.publicToken)).state, 'REVOKED')
     } finally {
+      await deleteTestPublicVerifications(adminUrl, instA, eventIds)
       for (const id of eventIds) {
-        await prisma.publicVerification.deleteMany({ where: { institutionId: instA, recordId: id } }).catch(() => {})
         await prisma.event.deleteMany({ where: { institutionId: instA, id } })
       }
       await prisma.$disconnect()

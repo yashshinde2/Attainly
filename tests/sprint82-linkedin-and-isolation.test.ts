@@ -17,6 +17,7 @@ import {
   resolvePublicVerificationByTokenService,
 } from '../lib/server/public-verification/service'
 import { assertSafeDisposablePgTargets } from './helpers/safe-db-guard'
+import { deleteTestPublicVerifications } from './helpers/maintenance-cleanup'
 
 describe('Sprint 8.2 — LinkedIn Sharing, Captions, QR & Two-Institution Isolation', () => {
   it('builds official LinkedIn share-offsite URL with encoded verification URL only', () => {
@@ -134,8 +135,8 @@ describe('Sprint 8.2 — LinkedIn Sharing, Captions, QR & Two-Institution Isolat
 
     const insts = await prisma.institution.findMany({ take: 2, orderBy: { id: 'asc' }, select: { id: true } })
     assert.ok(insts.length >= 2, 'Need 2 institutions in isolated DB')
-    const stuA = await prisma.studentProfile.findFirst({ where: { institutionId: insts[0].id }, select: { id: true, userId: true, institutionId: true } })
-    const stuOther = await prisma.studentProfile.findFirst({ where: { institutionId: insts[1].id }, select: { id: true, userId: true, institutionId: true } })
+    const stuA = await prisma.studentProfile.findFirst({ where: { institutionId: insts[0].id, user: { isActive: true } }, select: { id: true, userId: true, institutionId: true } })
+    const stuOther = await prisma.studentProfile.findFirst({ where: { institutionId: insts[1].id, user: { isActive: true } }, select: { id: true, userId: true, institutionId: true } })
     assert.ok(stuA && stuOther, 'Need students in both institutions')
 
     const pA: AuthenticatedPrincipal = {
@@ -183,7 +184,7 @@ describe('Sprint 8.2 — LinkedIn Sharing, Captions, QR & Two-Institution Isolat
       })
       assert.equal((await resolvePublicVerificationByTokenService(share.publicToken)).state, 'EXPIRED')
     } finally {
-      await prisma.publicVerification.deleteMany({ where: { institutionId: stuA.institutionId, recordId: ach.id } }).catch(() => {})
+      await deleteTestPublicVerifications(adminUrl, stuA.institutionId, [ach.id])
       await prisma.achievement.deleteMany({ where: { institutionId: stuA.institutionId, id: ach.id } })
       await prisma.$disconnect()
     }
