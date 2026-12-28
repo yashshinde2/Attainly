@@ -255,6 +255,24 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
     )
     assert.equal(badUrl.credentialUrl?.value, '')
     assert.equal(badUrl.credentialUrl?.state, 'needs-review')
+
+    // 7. Raster OCR verification URL with identifier segment must be flagged needs-review
+    const rasterUrl = extractCertificationFields(
+      makeDoc('Verify at: https://aws.amazon.com/verification/AWS-O0I1-9988', {
+        method: 'ocr-image',
+        confidence: 95,
+      }),
+    )
+    assert.equal(rasterUrl.credentialUrl?.state, 'needs-review')
+    assert.equal(rasterUrl.credentialUrl?.fromRasterOcr, true)
+
+    // 8. Conflict between Credential ID and identifier inside verification URL path
+    const urlConflict = extractCertificationFields(
+      makeDoc('Credential ID: AWS-0011-9988\nVerify at: https://aws.amazon.com/verification/AWS-O0I1-9988'),
+    )
+    assert.equal(urlConflict.credentialId?.state, 'needs-review')
+    assert.equal(urlConflict.credentialUrl?.state, 'needs-review')
+    assert.match(urlConflict.credentialUrl?.warning ?? '', /differs/i)
   })
 
   it('runs a 15-document deterministic ground-truth field accuracy benchmark', () => {

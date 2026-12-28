@@ -81,24 +81,25 @@ function extractCertificateName(
     }
   }
 
-  // 2. Contextual phrases: "has successfully completed <TITLE>" / "for completing <TITLE>"
+  // 2. Contextual phrases: "has successfully completed <TITLE>" / "for participating in <TITLE>"
   const fullText = lines.join('\n')
   const completionPatterns = [
-    /(?:has\s+successfully\s+completed|successfully\s+completed|has\s+completed|completed\s+the\s+(?:online\s+)?(?:course|program|certification|training|workshop))\s*[:\-–—\n]?\s*["“]?([^\n"”]{4,110})/i,
+    /(?:has\s+successfully\s+completed|successfully\s+completed|has\s+completed|completed\s+the\s+(?:online\s+)?(?:course|program|certification|training|workshop)|for\s+(?:successfully\s+)?(?:completing|participating\s+in|attending)|in\s+recognition\s+of(?:\s+completing)?)\s*[:\-–—\n]?\s*["“]?([^\n"”]{4,110})/i,
     /(?:earned\s+the\s+(?:badge|certification|credential)\s*(?:for|:)?)\s*["“]?([^\n"”]{4,110})/i,
+    /\b((?:workshop|webinar|bootcamp|seminar|symposium|hackathon|course|training|program)\s+(?:on|in)\s+[^\n,.]{4,90})/i,
   ]
   for (const pat of completionPatterns) {
     const m = fullText.match(pat)
     if (m?.[1]) {
       const candidate = cleanLine(
         m[1]
-          .replace(/\b(?:offered\s+by|issued\s+by|conducted\s+by|with\s+a\s+duration|on\s+\d{1,2}\b|credential\s+id|from\s+\d{1,2}\b).*$/i, '')
-          .replace(/^(?:the\s+(?:course|program|certification|online\s+course)\s+(?:titled|on|in)\s+)/i, ''),
+          .replace(/\b(?:offered\s+by|issued\s+by|conducted\s+by|organized\s+by|held\s+(?:on|at)|with\s+a\s+duration|on\s+\d{1,2}\b|credential\s+id|from\s+\d{1,2}\b).*$/i, '')
+          .replace(/^(?:the\s+(?:course|program|certification|online\s+course|event|workshop)\s+(?:titled|on|in)\s+)/i, ''),
       )
       if (candidate.length >= 4 && !isBoilerplateLine(candidate)) {
         return {
           value: candidate,
-          state: stateFromConfidence(confidence, 'extracted'),
+          state: stateFromConfidence(confidence, pat.source.includes('participating|attending') ? 'needs-review' : 'extracted'),
           source: 'context',
           confidence,
           rawMatch: m[0],
@@ -176,6 +177,22 @@ function extractIssuer(
         source: 'known-issuer',
         confidence,
         rawMatch: match[0],
+      }
+    }
+  }
+
+  // 4. General institutional header fallback (university/college/institute/academy/foundation)
+  const instRe = /\b([A-Z][A-Za-z0-9&.,'() \-]{2,70}(?:Institute\s+of\s+Technology|College\s+of\s+Engineering|School\s+of\s+Engineering|University|Academy|Foundation|Polytechnic|Institute|Society|Council))\b/
+  for (const line of lines.slice(0, 8)) {
+    const m = line.match(instRe)
+    if (m?.[1] && !/this\s+is\s+to\s+certify/i.test(m[1])) {
+      return {
+        value: cleanLine(m[1]),
+        state: 'needs-review',
+        source: 'institution-keyword',
+        confidence,
+        warning: 'Please confirm the issuing organization.',
+        rawMatch: m[0],
       }
     }
   }
@@ -270,10 +287,12 @@ function extractCredentialId(
 }
 
 function extractVerificationUrl(
+  doc: DocumentExtractionResult,
   lines: string[],
   confidence?: number,
 ): { candidate?: ExtractedFieldCandidate<string>; warning?: string } {
   const fullText = lines.join('\n')
+  const isRaster = doc.method === 'ocr-image' || doc.method === 'ocr-pdf'
   const urlMatches = fullText.match(
     /(?:https?:\/\/[^\s<>"{}|\\^`]+|(?:www\.)?(?:credly\.com|coursera\.org\/verify|aws\.amazon\.com\/verification|verify\.[a-z0-9.-]+|certificates?\.[a-z0-9.-]+|ude\.my)\/[^\s<>"{}|\\^`]+)/gi,
   )
@@ -281,12 +300,18 @@ function extractVerificationUrl(
     for (const raw of urlMatches) {
       const valid = validateVerificationUrl(raw)
       if (valid) {
+        const hasIdSegment = /\/(?:verify|verification|badges?|certificates?|credentials?)\/[A-Za-z0-9\-_]{4,}/i.test(valid)
+        const needsReview = isRaster && (hasIdSegment || hasConfusableIdChars(valid))
         return {
           candidate: {
             value: valid,
-            state: stateFromConfidence(confidence),
-            source: 'url',
+            state: needsReview ? 'needs-review' : stateFromConfidence(confidence),
+            source: isRaster ? 'ocr-url' : 'url',
             confidence,
+            fromRasterOcr: isRaster,
+            warning: needsReview
+              ? 'Read from image OCR. Confirm exact characters in this verification URL before submitting.'
+              : undefined,
             rawMatch: raw,
           },
         }
@@ -326,7 +351,7 @@ function extractDates(
   let issuedAt: ExtractedFieldCandidate<string> | undefined
   let expiresAt: ExtractedFieldCandidate<string> | undefined
 
-  const issueLabelRe = /\b(?:issued?(?:\s+on|\s+date)?|date\s+of\s+issue|completed(?:\s+on)?|awarded(?:\s+on)?|date\s+completed|earned\s+on|certified\s+on)\b/i
+  const issueLabelRe = /\b(?:issued?(?:\s+on|\s+date)?|date\s+of\s+issue|dated|date|completed(?:\s+on)?|awarded(?:\s+on)?|held\s+on|conducted\s+on|date\s+completed|earned\s+on|certified\s+on)\b/i
   const expiryLabelRe = /\b(?:expir(?:es?|y|ation)(?:\s+on|\s+date)?|valid\s+(?:until|till|thru|through)|validity|renewal\s+date)\b/i
 
   const genericDateCandidates: Array<{ iso: string; raw: string; line: string }> = []
@@ -526,9 +551,30 @@ export function extractCertificationFields(
   const credRes = extractCredentialId(doc, lines, confidence)
   const credentialId = credRes.candidate
   if (credRes.warning) warnings.push(credRes.warning)
-  const urlRes = extractVerificationUrl(lines, confidence)
-  const credentialUrl = urlRes.candidate
+  const urlRes = extractVerificationUrl(doc, lines, confidence)
+  let credentialUrl = urlRes.candidate
   if (urlRes.warning) warnings.push(urlRes.warning)
+
+  // Detect conflict between extracted credential ID and identifier inside verification URL path
+  if (credentialId?.value && credentialUrl?.value) {
+    const idNorm = credentialId.value.toLowerCase().replace(/[^a-z0-9]/g, '')
+    try {
+      const parsed = new URL(credentialUrl.value)
+      const pathMatch = parsed.pathname.match(/\/(?:verify|verification|badges?|certificates?|credentials?)\/([A-Za-z0-9\-_]{5,})/i)
+      if (pathMatch?.[1]) {
+        const urlIdNorm = pathMatch[1].toLowerCase().replace(/[^a-z0-9]/g, '')
+        if (idNorm.length >= 5 && urlIdNorm.length >= 5 && idNorm !== urlIdNorm) {
+          const conflictWarning = 'The identifier inside the verification URL differs from the extracted Credential ID. Confirm both manually.'
+          warnings.push(conflictWarning)
+          credentialId.state = 'needs-review'
+          credentialId.warning = conflictWarning
+          credentialUrl = { ...credentialUrl, state: 'needs-review', warning: conflictWarning }
+        }
+      }
+    } catch {
+      // Invalid URL already handled above
+    }
+  }
   const dates = extractDates(lines, confidence)
   warnings.push(...dates.warnings)
 
