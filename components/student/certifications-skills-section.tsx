@@ -420,9 +420,9 @@ export function StudentCertificationsSkillsSection({
           </div>
         )}
 
-        <form ref={certFormRef} action={certAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
+        <form ref={certFormRef} action={certAddAction} className="mb-6 grid grid-cols-1 gap-4 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-3 sm:p-4 [&>*]:min-w-0">
           {/* Hidden authoritative uploader engine (single file input, zero duplicate uploads) */}
-          <div className="sm:col-span-3 space-y-3">
+          <div className="min-w-0 space-y-3 sm:col-span-3">
             <SingleDocumentUploadField
               id="cert-file"
               name="fileUrl"
@@ -439,15 +439,15 @@ export function StudentCertificationsSkillsSection({
             />
 
             {/* Clean document-first header */}
-            <div className="rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
+            <div className="min-w-0 max-w-full overflow-hidden rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-3 sm:p-4">
+              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                <div className="min-w-0">
                   <h2 className="text-base font-bold text-[var(--ink)]">Add Certification</h2>
-                  <p className="mt-0.5 text-xs text-[var(--subtle)]">
+                  <p className="mt-0.5 break-words text-xs text-[var(--subtle)]">
                     Upload a certificate to fill in the details automatically.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
                   <button
                     type="button"
                     disabled={uploadSnapshot.status === 'UPLOADING'}
@@ -455,18 +455,19 @@ export function StudentCertificationsSkillsSection({
                       setEntryMode('auto')
                       uploadActionRef.current?.openFileChooser()
                     }}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60 sm:w-auto"
                   >
-                    <FileUp size={14} aria-hidden="true" />
-                    {hasActiveDocument ? 'Replace certificate' : 'Choose certificate'}
+                    <FileUp size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{hasActiveDocument ? 'Replace certificate' : 'Choose certificate'}</span>
                   </button>
                   <button
                     type="button"
                     disabled={uploadSnapshot.status === 'UPLOADING'}
                     onClick={() => uploadActionRef.current?.openPicker()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-muted disabled:opacity-60"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-muted disabled:opacity-60 sm:w-auto"
                   >
-                    <FolderSearch size={14} aria-hidden="true" /> Reuse existing document
+                    <FolderSearch size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="break-words">Reuse existing document</span>
                   </button>
                   <button
                     type="button"
@@ -474,16 +475,17 @@ export function StudentCertificationsSkillsSection({
                       setEntryMode('manual')
                       if (isOcrBusy) handleCancelExtraction()
                     }}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-muted"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-muted sm:w-auto"
                   >
-                    <PenLine size={14} aria-hidden="true" /> Enter details manually
+                    <PenLine size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="break-words">Enter details manually</span>
                   </button>
                 </div>
               </div>
 
               {/* Compact unified document card with independent Upload + Extraction statuses */}
               {hasActiveDocument && (
-                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-[var(--stroke)] bg-muted/20 p-3">
+                <div className="mt-3 flex min-w-0 flex-wrap items-center gap-3 rounded-lg border border-[var(--stroke)] bg-muted/20 p-3">
                   {previewUrl && activeDocMime.startsWith('image/') ? (
                     <img
                       src={previewUrl}

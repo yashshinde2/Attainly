@@ -141,6 +141,16 @@ export async function processDocumentFile(
         },
       })
 
+      const scaleX = prepared.originalWidth / Math.max(1, prepared.width)
+      const scaleY = prepared.originalHeight / Math.max(1, prepared.height)
+      const mappedRegions = ocr.regions?.map((r) => ({
+        ...r,
+        x: Math.round(r.x * scaleX),
+        y: Math.round(r.y * scaleY),
+        width: Math.round(r.width * scaleX),
+        height: Math.round(r.height * scaleY),
+      }))
+
       const warnings: string[] = []
       if (prepared.scaled) {
         warnings.push('Large image was resized temporarily for faster recognition. The original file is preserved.')
@@ -154,7 +164,7 @@ export async function processDocumentFile(
             text: ocr.text,
             method: 'ocr',
             confidence: ocr.confidence,
-            regions: ocr.regions,
+            regions: mappedRegions,
             durationMs: ocr.durationMs,
           },
         ],

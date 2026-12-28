@@ -212,12 +212,20 @@ export async function extractPdfDocument(input: {
           })
 
           ocrCount += 1
+          const invScale = 1 / Math.max(0.01, scale)
+          const mappedRegions = ocr.regions?.map((r) => ({
+            ...r,
+            x: Math.round(r.x * invScale),
+            y: Math.round(r.y * invScale),
+            width: Math.round(r.width * invScale),
+            height: Math.round(r.height * invScale),
+          }))
           pages.push({
             pageNumber,
             text: normalizeExtractedText(ocr.text),
             method: 'ocr',
             confidence: ocr.confidence,
-            regions: ocr.regions,
+            regions: mappedRegions,
             durationMs: Math.round(performance.now() - pageStart),
           })
         } finally {

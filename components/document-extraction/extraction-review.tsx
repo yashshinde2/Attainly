@@ -225,20 +225,20 @@ export function ExtractionReview({
   }
 
   return (
-    <div className="rounded-xl border border-[var(--focus)]/30 bg-[var(--pale)]/35 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
+    <div className="min-w-0 max-w-full overflow-hidden rounded-xl border border-[var(--focus)]/30 bg-[var(--pale)]/35 p-3 sm:p-4">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold text-[var(--ink)]">
             Review extracted certificate details
           </h3>
-          <p className="mt-0.5 text-xs text-[var(--subtle)]">
+          <p className="mt-0.5 break-words text-xs text-[var(--subtle)]">
             Source: {methodLabel} · Review suggestions below before applying them to the form. Accreditation criterion is never auto-filled.
           </p>
         </div>
         <button
           type="button"
           onClick={onDismiss}
-          className="text-xs font-medium text-[var(--subtle)] hover:text-[var(--ink)]"
+          className="shrink-0 text-xs font-medium text-[var(--subtle)] hover:text-[var(--ink)]"
         >
           Hide review
         </button>
@@ -247,25 +247,25 @@ export function ExtractionReview({
       {recipientMismatchWarning && (
         <div
           role="alert"
-          className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+          className="mt-3 flex min-w-0 items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
         >
           <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <span>{recipientMismatchWarning}</span>
+          <span className="min-w-0 break-words">{recipientMismatchWarning}</span>
         </div>
       )}
 
       {candidates.warnings.length > 0 && (
-        <div className="mt-3 space-y-1 rounded-lg border border-[var(--stroke)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--subtle)]">
+        <div className="mt-3 min-w-0 space-y-1 rounded-lg border border-[var(--stroke)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--subtle)]">
           {candidates.warnings.map((w, idx) => (
-            <p key={idx} className="flex items-start gap-1.5">
+            <p key={idx} className="flex min-w-0 items-start gap-1.5">
               <Info size={13} className="mt-0.5 shrink-0 text-[var(--status-pending)]" aria-hidden="true" />
-              <span>{w}</span>
+              <span className="min-w-0 break-words">{w}</span>
             </p>
           ))}
         </div>
       )}
 
-      <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {FIELD_META.map(({ key, label }) => {
           const candidate = candidates[key]
           const value = edited[key] ?? ''
@@ -275,10 +275,10 @@ export function ExtractionReview({
           return (
             <div
               key={key}
-              className="rounded-lg border border-[var(--stroke)] bg-[var(--surface)] p-2.5"
+              className="min-w-0 overflow-hidden rounded-lg border border-[var(--stroke)] bg-[var(--surface)] p-2.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                <label className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
                   <input
                     type="checkbox"
                     checked={Boolean(selected[key] && canSelect)}
@@ -287,11 +287,13 @@ export function ExtractionReview({
                       setConfirmOverwrite(false)
                       setSelected((prev) => ({ ...prev, [key]: e.target.checked }))
                     }}
-                    className="h-3.5 w-3.5 rounded border-[var(--input)]"
+                    className="h-3.5 w-3.5 shrink-0 rounded border-[var(--input)]"
                   />
-                  <span>{label}</span>
+                  <span className="break-words">{label}</span>
                 </label>
-                <StateBadge state={state} />
+                <span className="shrink-0">
+                  <StateBadge state={state} />
+                </span>
               </div>
 
               <input
@@ -306,7 +308,7 @@ export function ExtractionReview({
                   }
                 }}
                 placeholder={state === 'manual' ? 'Enter manually in the form' : 'Edit value…'}
-                className="mt-1.5 w-full rounded-md border border-[var(--input)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/20"
+                className="mt-1.5 box-border w-full min-w-0 rounded-md border border-[var(--input)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus-visible:border-[var(--focus)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]/20"
               />
 
               {candidate?.warning && (

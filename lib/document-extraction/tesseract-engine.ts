@@ -14,21 +14,66 @@ export const SELF_HOSTED_TESSERACT_PATHS = {
   langPath: '/ocr/v1/lang',
 } as const
 
+const MAX_EXTRACTED_REGIONS = 150
+
+interface TesseractLineNode {
+  text?: string
+  confidence?: number
+  bbox?: { x0: number; y0: number; x1: number; y1: number }
+}
+
+interface TesseractParagraphNode {
+  lines?: TesseractLineNode[]
+}
+
+interface TesseractBlockNode {
+  paragraphs?: TesseractParagraphNode[]
+}
+
 type TesseractWorkerInstance = {
   recognize: (
     image: HTMLCanvasElement | Blob | ImageData,
+    options?: Record<string, unknown>,
+    output?: { text?: boolean; blocks?: boolean },
   ) => Promise<{
     data: {
       text: string
       confidence: number
-      lines?: Array<{
-        text: string
-        confidence: number
-        bbox: { x0: number; y0: number; x1: number; y1: number }
-      }>
+      blocks?: TesseractBlockNode[] | null
     }
   }>
   terminate: () => Promise<unknown>
+}
+
+export function extractRegionsFromTesseractBlocks(
+  blocks: TesseractBlockNode[] | null | undefined,
+  maxRegions = MAX_EXTRACTED_REGIONS,
+): ExtractionRegion[] {
+  if (!Array.isArray(blocks) || blocks.length === 0) return []
+  const regions: ExtractionRegion[] = []
+
+  for (const block of blocks) {
+    if (!Array.isArray(block?.paragraphs)) continue
+    for (const para of block.paragraphs) {
+      if (!Array.isArray(para?.lines)) continue
+      for (const line of para.lines) {
+        const text = line?.text?.trim()
+        const bbox = line?.bbox
+        if (!text || !bbox) continue
+        regions.push({
+          text,
+          x: bbox.x0,
+          y: bbox.y0,
+          width: Math.max(0, bbox.x1 - bbox.x0),
+          height: Math.max(0, bbox.y1 - bbox.y0),
+          confidence: typeof line.confidence === 'number' ? line.confidence : undefined,
+        })
+        if (regions.length >= maxRegions) return regions
+      }
+    }
+  }
+
+  return regions
 }
 
 export class TesseractOcrEngine implements OcrEngine {
@@ -90,19 +135,10 @@ export class TesseractOcrEngine implements OcrEngine {
     input.signal?.addEventListener('abort', onAbort, { once: true })
 
     try {
-      const result = await worker.recognize(input.image)
+      const result = await worker.recognize(input.image, {}, { text: true, blocks: true })
       if (cancelled || input.signal?.aborted) throw new ExtractionCancelledError()
 
-      const regions: ExtractionRegion[] = (result.data.lines ?? [])
-        .filter((line) => line.text?.trim())
-        .map((line) => ({
-          text: line.text.trim(),
-          x: line.bbox.x0,
-          y: line.bbox.y0,
-          width: Math.max(0, line.bbox.x1 - line.bbox.x0),
-          height: Math.max(0, line.bbox.y1 - line.bbox.y0),
-          confidence: line.confidence,
-        }))
+      const regions = extractRegionsFromTesseractBlocks(result.data.blocks)
 
       return {
         text: normalizeExtractedText(result.data.text ?? ''),

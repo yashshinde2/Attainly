@@ -10,6 +10,7 @@ import {
 import { extractCertificationFields } from '../lib/document-extraction/extractors/certification'
 import { isEmbeddedTextUsable } from '../lib/document-extraction/pdf-extractor'
 import { computeBoundedImageDimensions } from '../lib/document-extraction/image-processor'
+import { extractRegionsFromTesseractBlocks } from '../lib/document-extraction/tesseract-engine'
 import type { DocumentExtractionResult } from '../lib/document-extraction/types'
 
 function makeDoc(text: string, overrides: Partial<DocumentExtractionResult> = {}): DocumentExtractionResult {
@@ -92,6 +93,28 @@ describe('Sprint 9.1 — Document Extraction Validators', () => {
     assert.equal(isEmbeddedTextUsable('प्रमाणपत्र प्राप्तकर्ता: यश शिंदे यांनी वेब डेव्हलपमेंट अभ्यासक्रम पूर्ण केला'), true)
     assert.equal(isEmbeddedTextUsable('... --- :::'), false)
     assert.equal(isEmbeddedTextUsable('Page 1'), false)
+  })
+
+  it('extracts bounded regions from Tesseract v7 nested blocks/paragraphs/lines', () => {
+    const regions = extractRegionsFromTesseractBlocks([
+      {
+        paragraphs: [
+          {
+            lines: [
+              { text: 'Credential ID: AWS-O0I1-9988', confidence: 91, bbox: { x0: 10, y0: 20, x1: 210, y1: 50 } },
+              { text: '   ', confidence: 50, bbox: { x0: 0, y0: 0, x1: 5, y1: 5 } },
+            ],
+          },
+        ],
+      },
+    ])
+    assert.equal(regions.length, 1)
+    assert.equal(regions[0].text, 'Credential ID: AWS-O0I1-9988')
+    assert.deepEqual(
+      { x: regions[0].x, y: regions[0].y, w: regions[0].width, h: regions[0].height },
+      { x: 10, y: 20, w: 200, h: 30 },
+    )
+    assert.equal(extractRegionsFromTesseractBlocks(null).length, 0)
   })
 })
 

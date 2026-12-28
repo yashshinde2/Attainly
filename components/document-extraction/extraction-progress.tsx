@@ -52,10 +52,10 @@ export function ExtractionProgress({
     <div
       role={stage === 'error' ? 'alert' : 'status'}
       aria-live="polite"
-      className="rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-4 shadow-[0_2px_6px_rgba(19,34,73,0.03)]"
+      className="min-w-0 max-w-full overflow-hidden rounded-xl border border-[var(--stroke)] bg-[var(--surface)] p-3 shadow-[0_2px_6px_rgba(19,34,73,0.03)] sm:p-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2.5">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
           {isRunning ? (
             <Loader2 size={18} className="mt-0.5 shrink-0 animate-spin text-[var(--focus)]" aria-hidden="true" />
           ) : stage === 'ready' ? (
@@ -65,11 +65,11 @@ export function ExtractionProgress({
           ) : (
             <FileText size={18} className="mt-0.5 shrink-0 text-[var(--subtle)]" aria-hidden="true" />
           )}
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-[var(--ink)]">
+          <div className="min-w-0 flex-1">
+            <p className="break-words text-sm font-semibold text-[var(--ink)]">
               {progress?.message || STAGE_LABELS[stage]}
             </p>
-            <p className="mt-0.5 truncate text-xs text-[var(--subtle)]">
+            <p className="mt-0.5 break-words text-xs text-[var(--subtle)]">
               {fileName ? `${fileName} · ` : ''}
               Processed in your browser · {LANGUAGE_MODE_LABELS[language]}
               {stage === 'ready' && typeof durationMs === 'number'
@@ -79,7 +79,7 @@ export function ExtractionProgress({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
           <label className="sr-only" htmlFor="ocr-language-mode">
             Recognition language
           </label>
@@ -88,7 +88,7 @@ export function ExtractionProgress({
             value={language}
             disabled={isRunning || busy}
             onChange={(e) => onLanguageChange(e.target.value as ExtractionLanguageMode)}
-            className="min-h-9 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/30 disabled:opacity-60"
+            className="min-h-9 min-w-0 max-w-full flex-1 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/30 disabled:opacity-60 sm:flex-none"
           >
             <option value="eng">English</option>
             <option value="eng+mar">English + Marathi</option>
