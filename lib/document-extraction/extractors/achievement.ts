@@ -523,12 +523,12 @@ const TAXONOMY_HINTS: ReadonlyArray<{
   subcategoryHint?: string
 }> = [
   { pattern: /\b(?:hackathon|ideathon|buildathon|smart\s+india\s+hackathon|\bsih\b)\b/i, preferredCodes: ['HACKATHON', 'TECHNICAL'], subcategoryHint: 'Hackathon' },
-  { pattern: /\b(?:coding\s+competition|competitive\s+programming|code\s+sprint|algorithm)\b/i, preferredCodes: ['TECHNICAL', 'CODING'], subcategoryHint: 'Coding Competition' },
+  { pattern: /\b(?:coding\s+competition|competitive\s+programming|code\s+sprint|algorithm|technical\s+(?:symposium|fest|event|competition))\b/i, preferredCodes: ['TECHNICAL', 'CODING'], subcategoryHint: 'Coding Competition' },
   { pattern: /\b(?:robotics|robo[\-\s]?race|robo[\-\s]?wars|autonomous\s+bot)\b/i, preferredCodes: ['TECHNICAL', 'ROBOTICS'], subcategoryHint: 'Robotics' },
   { pattern: /\b(?:paper\s+presentation|research\s+paper|technical\s+paper|conference\s+paper)\b/i, preferredCodes: ['RESEARCH', 'TECHNICAL'], subcategoryHint: 'Paper Presentation' },
   { pattern: /\b(?:quiz|olympiad|debate|academic\s+competition)\b/i, preferredCodes: ['ACADEMIC', 'NON_TECHNICAL'], subcategoryHint: 'Quiz' },
   { pattern: /\b(?:cricket|football|badminton|volleyball|chess|basketball|kabaddi|athletics|sports\s+tournament)\b/i, preferredCodes: ['SPORTS'], subcategoryHint: undefined },
-  { pattern: /\b(?:dance|singing|music|drama|theatre|cultural\s+fest|drawing|painting|skit)\b/i, preferredCodes: ['CULTURAL'], subcategoryHint: undefined },
+  { pattern: /\b(?:dance|singing|music|drama|theatre|cultural(?:\s+fest|\s+committee|\s+club)?|drawing|painting|skit)\b/i, preferredCodes: ['CULTURAL'], subcategoryHint: undefined },
   { pattern: /\b(?:startup\s+pitch|pitch\s+competition|entrepreneurship|business\s+plan|venture)\b/i, preferredCodes: ['ENTREPRENEURSHIP', 'STARTUP', 'NON_TECHNICAL'], subcategoryHint: 'Pitch Competition' },
   { pattern: /\b(?:nss|ncc|social\s+service|community\s+service|blood\s+donation|volunteer)\b/i, preferredCodes: ['SOCIAL_SERVICE', 'NSS', 'NON_TECHNICAL'], subcategoryHint: 'NSS' },
   { pattern: /\b(?:workshop|bootcamp|seminar|webinar|training\s+program(?:me)?)\b/i, preferredCodes: ['PROFESSIONAL', 'TECHNICAL', 'NON_TECHNICAL'], subcategoryHint: 'Workshop' },
@@ -545,14 +545,31 @@ function matchInstitutionalCategory(
   const activeOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
   if (activeOptions.length === 0) return {}
 
-  const searchText = `${title ?? ''}\n${fullText}`.slice(0, 1200)
+  const titleText = (title ?? '').trim()
+  const bodyText = fullText.slice(0, 1200)
+
+  // Score ALL taxonomy hints so competing signals (e.g. "Robotics Workshop during National Hackathon",
+  // "Cricket Competition organized by NSS") are detected instead of blindly picking the first hit!
+  const matches: Array<{
+    code: string
+    label: string
+    subcategory?: string
+    keyword: string
+    score: number
+    inTitle: boolean
+  }> = []
+  const seenCodes = new Set<string>()
+
   for (const hint of TAXONOMY_HINTS) {
-    const m = searchText.match(hint.pattern)
-    if (!m) continue
+    const titleMatch = titleText ? titleText.match(hint.pattern) : null
+    const bodyMatch = bodyText.match(hint.pattern)
+    const activeMatch = titleMatch ?? bodyMatch
+    if (!activeMatch) continue
 
     for (const pref of hint.preferredCodes) {
       const matchedOpt = activeOptions.find((o) => o.code.toUpperCase() === pref)
-      if (!matchedOpt) continue
+      if (!matchedOpt || seenCodes.has(matchedOpt.code)) continue
+      seenCodes.add(matchedOpt.code)
 
       const subs = matchedOpt.subcategories ?? []
       let matchedSub: string | undefined
@@ -561,34 +578,59 @@ function matchInstitutionalCategory(
           (s) => s.toLowerCase() === hint.subcategoryHint!.toLowerCase(),
         )
       }
-      // Also allow exact sport/cultural keyword match inside enabled subcategories
       if (!matchedSub && subs.length > 0) {
-        const kw = m[0].toLowerCase().trim()
+        const kw = activeMatch[0].toLowerCase().trim()
         matchedSub = subs.find((s) => s.toLowerCase().includes(kw))
       }
 
-      return {
-        categoryCode: {
-          value: matchedOpt.code,
-          state: 'extracted',
-          source: 'taxonomy-match',
-          confidence: 84,
-          rawMatch: m[0],
-        },
-        subcategory: matchedSub
-          ? {
-              value: matchedSub,
-              state: 'extracted',
-              source: 'taxonomy-subcategory',
-              confidence: 82,
-              rawMatch: m[0],
-            }
-          : undefined,
-      }
+      // Title hits outweigh body hits (and organizer/surrounding-event context)
+      const score = (titleMatch ? 60 : 30) + (matchedSub ? 15 : 0)
+      matches.push({
+        code: matchedOpt.code,
+        label: matchedOpt.label,
+        subcategory: matchedSub,
+        keyword: activeMatch[0],
+        score,
+        inTitle: Boolean(titleMatch),
+      })
+      break
     }
   }
 
-  return {}
+  if (matches.length === 0) return {}
+
+  matches.sort((a, b) => b.score - a.score)
+  const top = matches[0]
+  const isAmbiguous = matches.length >= 2
+  const allCandidateCodes = matches.map((m) => m.code)
+
+  return {
+    categoryCode: {
+      value: top.code,
+      state: isAmbiguous ? 'needs-review' : top.inTitle ? 'extracted' : 'needs-review',
+      source: 'taxonomy-match',
+      confidence: isAmbiguous ? 62 : top.inTitle ? 84 : 68,
+      warning: isAmbiguous
+        ? `Multiple possible categories detected (${allCandidateCodes.join(', ')}). Confirm the primary category.`
+        : !top.inTitle
+          ? `Matched "${top.keyword}" in document body to "${top.label}". Please confirm.`
+          : undefined,
+      candidates: isAmbiguous ? allCandidateCodes : undefined,
+      rawMatch: top.keyword,
+    },
+    subcategory: top.subcategory
+      ? {
+          value: top.subcategory,
+          state: isAmbiguous ? 'needs-review' : top.inTitle ? 'extracted' : 'needs-review',
+          source: 'taxonomy-subcategory',
+          confidence: isAmbiguous ? 60 : top.inTitle ? 82 : 66,
+          warning: isAmbiguous
+            ? `Suggested subcategory for "${top.label}".`
+            : undefined,
+          rawMatch: top.keyword,
+        }
+      : undefined,
+  }
 }
 
 function buildDeterministicDescription(fields: {

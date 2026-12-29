@@ -147,4 +147,19 @@ describe('Sprint 9.3 — Student Achievement OCR Extractor', () => {
     assert.equal(out.participationLevel, undefined)
     assert.notEqual(out.categoryCode?.value, 'DISABLED_CAT')
   })
+
+  it('8. requires review when multiple plausible categories compete (ambiguous multi-signal docs)', () => {
+    const cases: string[] = [
+      'Certificate of Participation. Participated in Robotics Workshop during National Hackathon 2026.',
+      'Certificate of Participation. Technical Quiz organized by Cultural Committee.',
+      'Certificate of Participation. Entrepreneurship Workshop at Innovation Festival.',
+      'Certificate of Participation. Research Paper Presentation during Technical Symposium.',
+      'Certificate of Participation. Cricket Competition organized by NSS.',
+    ]
+    for (const text of cases) {
+      const out = extractAchievementFields(makeDoc(text), SAMPLE_CATEGORIES)
+      assert.equal(out.categoryCode?.state, 'needs-review', `Should require review for ambiguous doc: ${text}`)
+      assert.ok((out.categoryCode?.candidates?.length ?? 0) >= 2, `Should list competing candidates for: ${text}`)
+    }
+  })
 })
