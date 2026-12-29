@@ -15,6 +15,13 @@ export type ExtractionStage =
 
 export type ExtractedFieldState = 'extracted' | 'needs-review' | 'manual'
 
+export type FieldOrigin =
+  | 'empty'
+  | 'auto-extracted'
+  | 'manual'
+  | 'manual-corrected'
+  | 'accepted-suggestion'
+
 export interface ExtractionLimits {
   maxFileBytes: number
   maxPdfPages: number
@@ -57,6 +64,8 @@ export interface ExtractedPage {
   method: 'digital' | 'ocr'
   confidence?: number
   regions?: ExtractionRegion[]
+  /** Clickable hyperlink URLs extracted from PDF annotations (when available). */
+  links?: string[]
   durationMs: number
 }
 

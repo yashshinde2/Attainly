@@ -458,4 +458,52 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
     assert.equal(bothDatesRes.issuedAt?.value, '2026-03-15')
     assert.equal(bothDatesRes.issuedAt?.state, 'extracted')
   })
+
+  it('Sprint 9.2 — extracts exact verification URLs from clickable PDF hyperlink annotations', () => {
+    const res = extractCertificationFields(
+      makeDoc('Certificate of Completion\nAwarded to Student', {
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'Certificate of Completion\nAwarded to Student',
+            method: 'digital',
+            links: ['https://www.credly.com/badges/12345-67890-abcdef'],
+            durationMs: 4,
+          },
+        ],
+      }),
+    )
+
+    assert.equal(res.credentialUrl?.value, 'https://www.credly.com/badges/12345-67890-abcdef')
+    assert.equal(res.credentialUrl?.state, 'extracted')
+    assert.equal(res.credentialUrl?.source, 'pdf-link')
+    assert.equal(res.credentialUrl?.fromRasterOcr, false)
+  })
+
+  it('Sprint 9.2 — uses layout-aware line height fallback when text heuristics miss title', () => {
+    const res = extractCertificationFields(
+      makeDoc('CERTIFICATE\nCloud Engineering Excellence\nAwarded to Student', {
+        method: 'ocr-image',
+        confidence: 84,
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'CERTIFICATE\nCloud Engineering Excellence\nAwarded to Student',
+            method: 'ocr',
+            confidence: 84,
+            durationMs: 120,
+            regions: [
+              { text: 'CERTIFICATE', x: 100, y: 40, width: 200, height: 24, confidence: 92 },
+              { text: 'Cloud Engineering Excellence', x: 80, y: 120, width: 420, height: 48, confidence: 88 },
+              { text: 'Awarded to Student', x: 120, y: 240, width: 220, height: 20, confidence: 90 },
+            ],
+          },
+        ],
+      }),
+    )
+
+    assert.equal(res.name?.value, 'Cloud Engineering Excellence')
+    assert.equal(res.name?.state, 'needs-review')
+    assert.equal(res.name?.source, 'layout-height')
+  })
 })

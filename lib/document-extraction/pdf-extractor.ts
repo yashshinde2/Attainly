@@ -9,7 +9,7 @@ import {
   type OcrEngine,
 } from './types'
 import { normalizeExtractedText } from './ocr-engine'
-import { computeBoundedImageDimensions, releaseCanvas } from './image-processor'
+import { computeBoundedImageDimensions, enhanceCanvasContrast, releaseCanvas } from './image-processor'
 
 export const SELF_HOSTED_PDF_WORKER_SRC = '/ocr/v1/pdf.worker.min.mjs'
 
@@ -88,6 +88,7 @@ export async function extractPdfDocument(input: {
   getOcrEngine: () => Promise<OcrEngine>
   limits?: ExtractionLimits
   signal?: AbortSignal
+  enhanceScan?: boolean
   onProgress?: (event: ExtractionProgressEvent) => void
 }): Promise<PdfExtractionOutput> {
   const limits = input.limits ?? DEFAULT_EXTRACTION_LIMITS
@@ -156,12 +157,35 @@ export async function extractPdfDocument(input: {
         const digitalText = reconstructLinesFromItems(textContent.items as PdfTextItem[])
         const usableDigital = isEmbeddedTextUsable(digitalText, limits.minDigitalTextChars)
 
+        // Extract clickable hyperlink annotations (exact verification URLs, zero OCR error)
+        let pageLinks: string[] = []
+        try {
+          const annotations = (await page.getAnnotations?.({ intent: 'display' })) as Array<{
+            subtype?: string
+            url?: string
+            unsafeUrl?: string
+          }> | undefined
+          if (Array.isArray(annotations)) {
+            const seen = new Set<string>()
+            for (const ann of annotations) {
+              const rawUrl = (ann?.url ?? ann?.unsafeUrl ?? '').trim()
+              if (rawUrl && /^https?:\/\//i.test(rawUrl) && !seen.has(rawUrl)) {
+                seen.add(rawUrl)
+                pageLinks.push(rawUrl)
+              }
+            }
+          }
+        } catch {
+          pageLinks = []
+        }
+
         if (usableDigital && !shouldSupplementWithOcr(digitalText)) {
           digitalCount += 1
           pages.push({
             pageNumber,
             text: digitalText,
             method: 'digital',
+            links: pageLinks.length > 0 ? pageLinks : undefined,
             durationMs: Math.round(performance.now() - pageStart),
           })
           continue
@@ -179,7 +203,7 @@ export async function extractPdfDocument(input: {
         if (input.signal?.aborted) throw new ExtractionCancelledError()
 
         const baseViewport = page.getViewport({ scale: 1 })
-        const desiredScale = 2.0
+        const desiredScale = input.enhanceScan ? 2.5 : 2.0
         const targetDims = computeBoundedImageDimensions(
           baseViewport.width * desiredScale,
           baseViewport.height * desiredScale,
@@ -203,6 +227,10 @@ export async function extractPdfDocument(input: {
           ctx.fillStyle = '#ffffff'
           ctx.fillRect(0, 0, canvas.width, canvas.height)
           await page.render({ canvas, canvasContext: ctx, viewport }).promise
+
+          if (input.enhanceScan) {
+            enhanceCanvasContrast(canvas, true)
+          }
 
           if (input.signal?.aborted) throw new ExtractionCancelledError()
 
@@ -256,6 +284,7 @@ export async function extractPdfDocument(input: {
             method: 'ocr',
             confidence: ocr.confidence,
             regions: mappedRegions,
+            links: pageLinks.length > 0 ? pageLinks : undefined,
             durationMs: Math.round(performance.now() - pageStart),
           })
         } finally {

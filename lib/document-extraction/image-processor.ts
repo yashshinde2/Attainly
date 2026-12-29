@@ -65,7 +65,12 @@ export function computeBoundedImageDimensions(
  * Applies selective grayscale and mild contrast stretch ONLY when the image
  * exhibits low contrast or significant color tint. Modifies only the temporary canvas.
  */
-function selectivelyEnhanceContrast(canvas: HTMLCanvasElement, forceStrong = false): boolean {
+/**
+ * Applies grayscale and contrast stretch to a canvas in place.
+ * When `forceStrong` is false, enhances ONLY when the image exhibits narrow
+ * contrast or washed-out/dark exposure. Bounded to 6,000,000 pixels.
+ */
+export function enhanceCanvasContrast(canvas: HTMLCanvasElement, forceStrong = false): boolean {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return false
 
@@ -213,7 +218,7 @@ export async function prepareImageForOcr(
       ctx.drawImage(imgEl, 0, 0, targetW, targetH)
     }
 
-    const enhanced = selectivelyEnhanceContrast(canvas, enhanceScan)
+    const enhanced = enhanceCanvasContrast(canvas, enhanceScan)
 
     return {
       canvas,

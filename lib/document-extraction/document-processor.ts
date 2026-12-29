@@ -80,6 +80,7 @@ export async function processDocumentFile(
         getOcrEngine,
         limits,
         signal: combined.signal,
+        enhanceScan: options.enhanceScan,
         onProgress: options.onProgress,
       })
 

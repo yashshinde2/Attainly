@@ -87,6 +87,7 @@ function cleanIssuerClause(raw: string): string {
 }
 
 function extractCertificateName(
+  doc: DocumentExtractionResult,
   lines: string[],
   confidence?: number,
 ): ExtractedFieldCandidate<string> | undefined {
@@ -205,6 +206,41 @@ function extractCertificateName(
           warning: 'Please confirm the extracted certificate title.',
           rawMatch: line,
         }
+      }
+    }
+  }
+
+  // 5. Layout-aware fallback: tallest non-boilerplate line in the upper section of the page
+  const pageRegions = doc.pages[0]?.regions
+  if (pageRegions?.length) {
+    const maxY = Math.max(...pageRegions.map((r) => r.y + r.height), 1)
+    const allHeights = pageRegions.map((r) => r.height).filter((h) => h > 0).sort((a, b) => a - b)
+    const medianHeight = allHeights.length > 0 ? allHeights[Math.floor(allHeights.length / 2)] : 0
+    const ranked = pageRegions
+      .filter((r) => {
+        const t = cleanLine(r.text).replace(/^["“]|["”]$/g, '')
+        return (
+          r.y <= maxY * 0.65 &&
+          t.length >= 6 &&
+          t.length <= 120 &&
+          !isBoilerplateLine(t) &&
+          !isCertificateHeadingLine(t) &&
+          !isLikelyAddressOrFooterLine(t) &&
+          !/^(?:this\s+is|awarded\s+to|presented\s+to|mr\.?|ms\.?|mrs\.?|prof\.?|dr\.?)/i.test(t)
+        )
+      })
+      .sort((a, b) => b.height - a.height)
+    const secondOrMedian = ranked.length >= 2 ? ranked[1].height : medianHeight
+    if (ranked.length >= 1 && secondOrMedian > 0 && ranked[0].height >= secondOrMedian * 1.15) {
+      const top = cleanLine(ranked[0].text).replace(/^["“]|["”]$/g, '')
+      return {
+        value: top,
+        state: 'needs-review',
+        source: 'layout-height',
+        confidence: ranked[0].confidence ?? confidence,
+        warning: 'Detected from prominent heading text. Please confirm this is the certificate title.',
+        rawMatch: ranked[0].text,
+        region: ranked[0],
       }
     }
   }
@@ -390,6 +426,30 @@ function extractVerificationUrl(
   lines: string[],
   confidence?: number,
 ): { candidate?: ExtractedFieldCandidate<string>; warning?: string } {
+  // 0. Clickable hyperlink annotations from digital PDFs (exact, zero OCR character error)
+  const pdfLinks = doc.pages.flatMap((p) => p.links ?? [])
+  const verificationLinkRe = /(?:credly\.com|coursera\.org\/verify|aws\.amazon\.com\/verification|verify\.|verification|badges?\/|certificates?\/|credentials?\/|ude\.my\/)/i
+  const rankedLinks = [...pdfLinks].sort((a, b) => {
+    const aScore = verificationLinkRe.test(a) ? 1 : 0
+    const bScore = verificationLinkRe.test(b) ? 1 : 0
+    return bScore - aScore
+  })
+  for (const raw of rankedLinks) {
+    const valid = validateVerificationUrl(raw)
+    if (valid && verificationLinkRe.test(valid)) {
+      return {
+        candidate: {
+          value: valid,
+          state: 'extracted',
+          source: 'pdf-link',
+          confidence: 99,
+          fromRasterOcr: false,
+          rawMatch: raw,
+        },
+      }
+    }
+  }
+
   const fullText = lines.join('\n')
   const isRaster = doc.method === 'ocr-image' || doc.method === 'ocr-pdf'
   const urlMatches = fullText.match(
@@ -683,7 +743,7 @@ export function extractCertificationFields(
   const warnings: string[] = [...doc.warnings]
   const confidence = doc.confidence
 
-  const name = extractCertificateName(lines, confidence)
+  const name = extractCertificateName(doc, lines, confidence)
   const issuer = extractIssuer(lines, confidence)
   const credRes = extractCredentialId(doc, lines, confidence)
   const credentialId = credRes.candidate

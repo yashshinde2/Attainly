@@ -40,15 +40,17 @@ import {
   ExtractionProgress,
 } from '@/components/document-extraction/extraction-progress'
 import {
-  ExtractionReview,
-  type AppliedCertificationValues,
-} from '@/components/document-extraction/extraction-review'
+  ExtractionDetailsDisclosure,
+  FieldOriginPill,
+  InlineFieldSuggestion,
+} from '@/components/document-extraction/inline-field-assist'
 import {
   ExtractionCancelledError,
   type CertificationExtractionOutput,
   type ExtractionLanguageMode,
   type ExtractionProgressEvent,
   type ExtractionStage,
+  type FieldOrigin,
 } from '@/lib/document-extraction/types'
 import { ocrWorkerManager } from '@/lib/document-extraction/worker-manager'
 import {
@@ -70,6 +72,38 @@ import {
 import { CERTIFICATE_ISSUER_SUGGESTIONS } from '@/lib/classifications/form-rules'
 
 const initialState: StudentActionState = { status: 'idle', message: '' }
+
+type CertFieldKey =
+  | 'name'
+  | 'issuer'
+  | 'credentialId'
+  | 'credentialUrl'
+  | 'duration'
+  | 'skillsEarned'
+  | 'issuedAt'
+  | 'expiresAt'
+
+const EMPTY_FIELD_ORIGINS: Record<CertFieldKey, FieldOrigin> = {
+  name: 'empty',
+  issuer: 'empty',
+  credentialId: 'empty',
+  credentialUrl: 'empty',
+  duration: 'empty',
+  skillsEarned: 'empty',
+  issuedAt: 'empty',
+  expiresAt: 'empty',
+}
+
+const EMPTY_FIELD_CONFIDENCES: Record<CertFieldKey, number> = {
+  name: 0,
+  issuer: 0,
+  credentialId: 0,
+  credentialUrl: 0,
+  duration: 0,
+  skillsEarned: 0,
+  issuedAt: 0,
+  expiresAt: 0,
+}
 
 const utcDateFormatter = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
@@ -144,9 +178,13 @@ export function StudentCertificationsSkillsSection({
     detectedCount: number
     tone: 'success' | 'warning' | 'neutral'
   }>({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
-  const [showReview, setShowReview] = useState(false)
+  const [fieldOrigins, setFieldOrigins] = useState<Record<CertFieldKey, FieldOrigin>>(EMPTY_FIELD_ORIGINS)
+  const [fieldConfidences, setFieldConfidences] = useState<Record<CertFieldKey, number>>(EMPTY_FIELD_CONFIDENCES)
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<Partial<Record<CertFieldKey, boolean>>>({})
   const extractionRunIdRef = useRef(0)
-  const formValuesRef = useRef({
+  const fieldOriginsRef = useRef<Record<CertFieldKey, FieldOrigin>>(EMPTY_FIELD_ORIGINS)
+  const fieldConfidencesRef = useRef<Record<CertFieldKey, number>>(EMPTY_FIELD_CONFIDENCES)
+  const formValuesRef = useRef<Record<CertFieldKey, string>>({
     name: '',
     issuer: '',
     credentialId: '',
@@ -156,6 +194,14 @@ export function StudentCertificationsSkillsSection({
     issuedAt: '',
     expiresAt: '',
   })
+
+  useEffect(() => {
+    fieldOriginsRef.current = fieldOrigins
+  }, [fieldOrigins])
+
+  useEffect(() => {
+    fieldConfidencesRef.current = fieldConfidences
+  }, [fieldConfidences])
 
   useEffect(() => {
     formValuesRef.current = {
@@ -178,6 +224,56 @@ export function StudentCertificationsSkillsSection({
     certIssuedAt,
     certExpiresAt,
   ])
+
+  const setFieldValueByKey = useCallback((key: CertFieldKey, value: string) => {
+    switch (key) {
+      case 'name': setDraftCertName(value); break
+      case 'issuer': setCertIssuer(value); break
+      case 'credentialId': setCertCredentialId(value); break
+      case 'credentialUrl': setCertCredentialUrl(value); break
+      case 'duration': setCertDuration(value); break
+      case 'skillsEarned': setCertSkills(value); break
+      case 'issuedAt': setCertIssuedAt(value); break
+      case 'expiresAt': setCertExpiresAt(value); break
+    }
+  }, [])
+
+  const handleFieldManualChange = useCallback((key: CertFieldKey, nextVal: string) => {
+    setFieldValueByKey(key, nextVal)
+    setFieldOrigins((prev) => {
+      const current = prev[key]
+      if (!nextVal.trim()) return { ...prev, [key]: 'empty' }
+      if (current === 'auto-extracted' || current === 'accepted-suggestion') {
+        return { ...prev, [key]: 'manual-corrected' }
+      }
+      if (current === 'empty') {
+        return { ...prev, [key]: 'manual' }
+      }
+      return prev
+    })
+  }, [setFieldValueByKey])
+
+  const handleAcceptSuggestion = useCallback((key: CertFieldKey, value: string) => {
+    setFieldValueByKey(key, value)
+    setFieldOrigins((prev) => ({ ...prev, [key]: 'accepted-suggestion' }))
+    setDismissedSuggestions((prev) => ({ ...prev, [key]: true }))
+  }, [setFieldValueByKey])
+
+  const clearMachineGeneratedFields = useCallback(() => {
+    const origins = fieldOriginsRef.current
+    const nextOrigins: Record<CertFieldKey, FieldOrigin> = { ...origins }
+    const nextConfs: Record<CertFieldKey, number> = { ...fieldConfidencesRef.current }
+    for (const key of Object.keys(origins) as CertFieldKey[]) {
+      if (origins[key] === 'auto-extracted' || origins[key] === 'accepted-suggestion') {
+        setFieldValueByKey(key, '')
+        nextOrigins[key] = 'empty'
+        nextConfs[key] = 0
+      }
+    }
+    setFieldOrigins(nextOrigins)
+    setFieldConfidences(nextConfs)
+    setDismissedSuggestions({})
+  }, [setFieldValueByKey])
 
   useEffect(() => {
     setClientNow(Date.now())
@@ -221,7 +317,9 @@ export function StudentCertificationsSkillsSection({
       setOcrProgress(null)
       setOcrError(null)
       setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
-      setShowReview(false)
+      setFieldOrigins(EMPTY_FIELD_ORIGINS)
+      setFieldConfidences(EMPTY_FIELD_CONFIDENCES)
+      setDismissedSuggestions({})
       uploadActionRef.current?.clear()
     }
   }, [certAddState])
@@ -232,7 +330,7 @@ export function StudentCertificationsSkillsSection({
       setOcrError(null)
       setOcrOutput(null)
       setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
-      setShowReview(false)
+      setDismissedSuggestions({})
       setOcrStage('preparing')
       setOcrProgress({
         stage: 'preparing',
@@ -255,57 +353,72 @@ export function StudentCertificationsSkillsSection({
         if (extractionRunIdRef.current !== runId) return
         setOcrOutput(output)
 
-        // Auto-fill EMPTY form fields without ever overwriting manual input.
-        // Track exact counts of fields actually written vs suggestions needing review.
+        // Strict candidate.state gating:
+        // - ONLY state === 'extracted' candidates auto-fill form fields.
+        // - state === 'needs-review' candidates NEVER silently populate inputs; they appear
+        //   inline beneath each field with explicit Accept / alternative / region preview.
+        // - Manual, manually corrected, and accepted fields are NEVER overwritten.
+        // - On Retry / Improve scan, an unedited auto-extracted value is replaced ONLY when
+        //   the new candidate has equal or higher confidence.
         const f = output.fields
-        const current = formValuesRef.current
-        let filledCount = 0
+        const currentValues = formValuesRef.current
+        const currentOrigins = fieldOriginsRef.current
+        const currentConfs = fieldConfidencesRef.current
 
-        if (f.name?.value && !current.name.trim()) {
-          setDraftCertName(f.name.value)
-          filledCount += 1
-        }
-        if (f.issuer?.value && !current.issuer.trim()) {
-          setCertIssuer(f.issuer.value)
-          filledCount += 1
-        }
-        if (f.credentialId?.value && !current.credentialId.trim()) {
-          setCertCredentialId(f.credentialId.value)
-          filledCount += 1
-        }
-        if (f.credentialUrl?.value && !current.credentialUrl.trim()) {
-          setCertCredentialUrl(f.credentialUrl.value)
-          filledCount += 1
-        }
-        if (f.duration?.value && !current.duration.trim()) {
-          setCertDuration(f.duration.value)
-          filledCount += 1
-        }
-        if (f.skillsEarned?.value?.length && !current.skillsEarned.trim()) {
-          setCertSkills(f.skillsEarned.value.join(', '))
-          filledCount += 1
-        }
-        if (f.issuedAt?.value && !current.issuedAt.trim()) {
-          setCertIssuedAt(f.issuedAt.value)
-          filledCount += 1
-        }
-        if (f.expiresAt?.value && !current.expiresAt.trim()) {
-          setCertExpiresAt(f.expiresAt.value)
-          filledCount += 1
-        }
+        const nextOrigins: Record<CertFieldKey, FieldOrigin> = { ...currentOrigins }
+        const nextConfs: Record<CertFieldKey, number> = { ...currentConfs }
 
-        const candidateList = [
-          f.name,
-          f.issuer,
-          f.credentialId,
-          f.credentialUrl,
-          f.duration,
-          f.skillsEarned?.value?.length ? f.skillsEarned : undefined,
-          f.issuedAt,
-          f.expiresAt,
+        const candidateEntries: Array<{
+          key: CertFieldKey
+          value: string
+          state: 'extracted' | 'needs-review' | 'manual'
+          confidence: number
+        }> = [
+          { key: 'name', value: f.name?.value ?? '', state: f.name?.state ?? 'manual', confidence: f.name?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'issuer', value: f.issuer?.value ?? '', state: f.issuer?.state ?? 'manual', confidence: f.issuer?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'credentialId', value: f.credentialId?.value ?? '', state: f.credentialId?.state ?? 'manual', confidence: f.credentialId?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'credentialUrl', value: f.credentialUrl?.value ?? '', state: f.credentialUrl?.state ?? 'manual', confidence: f.credentialUrl?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'duration', value: f.duration?.value ?? '', state: f.duration?.state ?? 'manual', confidence: f.duration?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'skillsEarned', value: f.skillsEarned?.value?.join(', ') ?? '', state: f.skillsEarned?.state ?? 'manual', confidence: f.skillsEarned?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'issuedAt', value: f.issuedAt?.value ?? '', state: f.issuedAt?.state ?? 'manual', confidence: f.issuedAt?.confidence ?? output.document.confidence ?? 0 },
+          { key: 'expiresAt', value: f.expiresAt?.value ?? '', state: f.expiresAt?.state ?? 'manual', confidence: f.expiresAt?.confidence ?? output.document.confidence ?? 0 },
         ]
-        const detectedCount = candidateList.filter((c) => Boolean(c?.value)).length
-        const reviewCount = candidateList.filter((c) => c && c.state === 'needs-review').length
+
+        let filledCount = 0
+        let reviewCount = 0
+        let detectedCount = 0
+
+        for (const entry of candidateEntries) {
+          const hasValue = entry.value.trim().length > 0
+          if (hasValue) detectedCount += 1
+
+          const origin = currentOrigins[entry.key]
+          const isProtectedManual =
+            origin === 'manual' ||
+            origin === 'manual-corrected' ||
+            origin === 'accepted-suggestion'
+
+          if (entry.state === 'extracted' && hasValue) {
+            const isEmpty = !currentValues[entry.key].trim()
+            const canUpgradeAuto =
+              origin === 'auto-extracted' && entry.confidence >= (currentConfs[entry.key] ?? 0)
+            if (!isProtectedManual && (isEmpty || canUpgradeAuto)) {
+              setFieldValueByKey(entry.key, entry.value)
+              nextOrigins[entry.key] = 'auto-extracted'
+              nextConfs[entry.key] = entry.confidence
+              filledCount += 1
+            } else if (origin === 'auto-extracted') {
+              filledCount += 1
+            }
+          } else if (entry.state === 'needs-review') {
+            if (!isProtectedManual) {
+              reviewCount += 1
+            }
+          }
+        }
+
+        setFieldOrigins(nextOrigins)
+        setFieldConfidences(nextConfs)
 
         let tone: 'success' | 'warning' | 'neutral' = 'success'
         let summaryMessage = ''
@@ -315,7 +428,7 @@ export function StudentCertificationsSkillsSection({
             'We could not confidently identify the certificate details. Try improving the scan or enter details manually.'
         } else if (filledCount === 0 && reviewCount > 0) {
           tone = 'warning'
-          summaryMessage = `${reviewCount} suggestion${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review — confirm details below`
+          summaryMessage = `${reviewCount} suggestion${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review — confirm inline below`
         } else if (filledCount > 0 && reviewCount > 0) {
           tone = 'warning'
           summaryMessage = `${filledCount} field${filledCount === 1 ? '' : 's'} filled automatically · ${reviewCount} suggestion${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review`
@@ -334,7 +447,6 @@ export function StudentCertificationsSkillsSection({
           message: summaryMessage,
           ratio: 1,
         })
-        setShowReview(true)
       } catch (err) {
         if (extractionRunIdRef.current !== runId) return
         if (err instanceof ExtractionCancelledError) {
@@ -352,11 +464,15 @@ export function StudentCertificationsSkillsSection({
         setOcrError(message)
       }
     },
-    [],
+    [setFieldValueByKey],
   )
 
   const handleFileSelected = useCallback(
     (file: File) => {
+      // Cancel any in-flight OCR from a previous file and clear stale machine values
+      extractionRunIdRef.current += 1
+      ocrWorkerManager.cancelActive()
+      clearMachineGeneratedFields()
       setSelectedFile(file)
       setReusedDocMeta(null)
       setAckWithoutEvidence(false)
@@ -364,7 +480,7 @@ export function StudentCertificationsSkillsSection({
         void runExtraction(file, ocrLanguage)
       }
     },
-    [entryMode, ocrLanguage, runExtraction],
+    [clearMachineGeneratedFields, entryMode, ocrLanguage, runExtraction],
   )
 
   const handleExistingDocSelected = useCallback(
@@ -377,6 +493,7 @@ export function StudentCertificationsSkillsSection({
     }) => {
       extractionRunIdRef.current += 1
       ocrWorkerManager.cancelActive()
+      clearMachineGeneratedFields()
       setSelectedFile(null)
       setReusedDocMeta(doc)
       setAckWithoutEvidence(false)
@@ -384,7 +501,7 @@ export function StudentCertificationsSkillsSection({
       setOcrStage('idle')
       setOcrProgress(null)
       setOcrError(null)
-      setShowReview(false)
+      setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
 
       if (entryMode === 'auto') {
         try {
@@ -405,12 +522,13 @@ export function StudentCertificationsSkillsSection({
         }
       }
     },
-    [entryMode, ocrLanguage, runExtraction],
+    [clearMachineGeneratedFields, entryMode, ocrLanguage, runExtraction],
   )
 
   const handleFileCleared = useCallback(() => {
     extractionRunIdRef.current += 1
     ocrWorkerManager.cancelActive()
+    clearMachineGeneratedFields()
     setSelectedFile(null)
     setReusedDocMeta(null)
     setAckWithoutEvidence(false)
@@ -420,8 +538,7 @@ export function StudentCertificationsSkillsSection({
     setOcrProgress(null)
     setOcrError(null)
     setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
-    setShowReview(false)
-  }, [])
+  }, [clearMachineGeneratedFields])
 
   const handleCancelExtraction = useCallback(() => {
     extractionRunIdRef.current += 1
@@ -429,18 +546,6 @@ export function StudentCertificationsSkillsSection({
     setOcrStage('cancelled')
     setOcrProgress({ stage: 'cancelled', message: 'Reading cancelled' })
     setOcrError('Reading stopped. You can retry or enter details manually.')
-  }, [])
-
-  const handleApplySuggestions = useCallback((values: AppliedCertificationValues) => {
-    if (values.name !== undefined) setDraftCertName(values.name)
-    if (values.issuer !== undefined) setCertIssuer(values.issuer)
-    if (values.credentialId !== undefined) setCertCredentialId(values.credentialId)
-    if (values.credentialUrl !== undefined) setCertCredentialUrl(values.credentialUrl)
-    if (values.duration !== undefined) setCertDuration(values.duration)
-    if (values.skillsEarned !== undefined) setCertSkills(values.skillsEarned)
-    if (values.issuedAt !== undefined) setCertIssuedAt(values.issuedAt)
-    if (values.expiresAt !== undefined) setCertExpiresAt(values.expiresAt)
-    setShowReview(false)
   }, [])
 
   const methodLabel = useMemo(() => {
@@ -483,10 +588,23 @@ export function StudentCertificationsSkillsSection({
   const needsReviewCount = useMemo(() => {
     if (!ocrOutput) return 0
     const f = ocrOutput.fields
-    return [f.name, f.issuer, f.credentialId, f.credentialUrl, f.issuedAt, f.expiresAt, f.duration, f.skillsEarned].filter(
-      (c) => c && c.state === 'needs-review',
-    ).length
-  }, [ocrOutput])
+    const entries: Array<[CertFieldKey, { state?: string } | undefined]> = [
+      ['name', f.name],
+      ['issuer', f.issuer],
+      ['credentialId', f.credentialId],
+      ['credentialUrl', f.credentialUrl],
+      ['issuedAt', f.issuedAt],
+      ['expiresAt', f.expiresAt],
+      ['duration', f.duration],
+      ['skillsEarned', f.skillsEarned],
+    ]
+    return entries.filter(([key, cand]) => {
+      if (!cand || cand.state !== 'needs-review') return false
+      if (dismissedSuggestions[key]) return false
+      const origin = fieldOrigins[key]
+      return origin === 'empty' || origin === 'auto-extracted'
+    }).length
+  }, [ocrOutput, dismissedSuggestions, fieldOrigins])
 
   const submitBlockedByUpload =
     uploadSnapshot.status === 'UPLOADING' ||
@@ -772,7 +890,7 @@ export function StudentCertificationsSkillsSection({
               fileName={selectedFile?.name}
               durationMs={ocrOutput?.processingMs}
               resultTone={ocrSummary.tone}
-              canImproveScan={Boolean(selectedFile && activeDocMime.startsWith('image/'))}
+              canImproveScan={Boolean(selectedFile && (activeDocMime.startsWith('image/') || activeDocMime === 'application/pdf'))}
               onLanguageChange={(nextLang) => {
                 setOcrLanguage(nextLang)
                 if (selectedFile && entryMode === 'auto') {
@@ -788,29 +906,17 @@ export function StudentCertificationsSkillsSection({
               }}
               onEnterManually={() => {
                 setEntryMode('manual')
-                setShowReview(false)
               }}
             />
 
-            {showReview && ocrOutput && (
-              <ExtractionReview
+            {ocrOutput && (
+              <ExtractionDetailsDisclosure
                 candidates={ocrOutput.fields}
                 methodLabel={methodLabel}
-                existingValues={{
-                  name: draftCertName,
-                  issuer: certIssuer,
-                  credentialId: certCredentialId,
-                  credentialUrl: certCredentialUrl,
-                  duration: certDuration,
-                  skillsEarned: certSkills,
-                  issuedAt: certIssuedAt,
-                  expiresAt: certExpiresAt,
-                }}
+                durationMs={ocrOutput.processingMs}
+                totalPages={ocrOutput.document.totalPages}
                 expectedStudentName={session?.user?.name}
-                sourcePreviewUrl={previewUrl}
-                sourceIsImage={activeDocMime.startsWith('image/')}
-                onApply={handleApplySuggestions}
-                onDismiss={() => setShowReview(false)}
+                confidence={ocrOutput.document.confidence}
               />
             )}
           </div>
@@ -821,26 +927,45 @@ export function StudentCertificationsSkillsSection({
             clearWhenSuccess={certAddState.status === 'success'}
           />
           <div>
-            <label htmlFor="cert-name" className={studentLabelClass}>Certificate Name</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-name" className={studentLabelClass + ' mb-0'}>Certificate Name</label>
+              <FieldOriginPill
+                origin={fieldOrigins.name}
+                needsReview={Boolean(ocrOutput?.fields.name?.state === 'needs-review' && !dismissedSuggestions.name && (fieldOrigins.name === 'empty' || fieldOrigins.name === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-name"
               name="name"
               required
               value={draftCertName}
-              onChange={(e) => setDraftCertName(e.target.value)}
+              onChange={(e) => handleFieldManualChange('name', e.target.value)}
               className={studentFieldClass}
               placeholder="AWS Certified Cloud Practitioner"
+            />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.name}
+              displayValue={ocrOutput?.fields.name?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.name || fieldOrigins.name === 'manual' || fieldOrigins.name === 'manual-corrected' || fieldOrigins.name === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('name', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, name: true }))}
             />
           </div>
           <DuplicateRecordSuggestionBanner type="CERTIFICATION" title={draftCertName} />
           <div>
-            <label htmlFor="cert-issuer" className={studentLabelClass}>Issuing Organization</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-issuer" className={studentLabelClass + ' mb-0'}>Issuing Organization</label>
+              <FieldOriginPill
+                origin={fieldOrigins.issuer}
+                needsReview={Boolean(ocrOutput?.fields.issuer?.state === 'needs-review' && !dismissedSuggestions.issuer && (fieldOrigins.issuer === 'empty' || fieldOrigins.issuer === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-issuer"
               name="issuer"
               list="cert-issuer-suggestions"
               value={certIssuer}
-              onChange={(e) => setCertIssuer(e.target.value)}
+              onChange={(e) => handleFieldManualChange('issuer', e.target.value)}
               className={studentFieldClass}
               placeholder="Amazon Web Services (free text allowed)"
             />
@@ -849,72 +974,160 @@ export function StudentCertificationsSkillsSection({
                 <option key={issuer} value={issuer} />
               ))}
             </datalist>
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.issuer}
+              displayValue={ocrOutput?.fields.issuer?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.issuer || fieldOrigins.issuer === 'manual' || fieldOrigins.issuer === 'manual-corrected' || fieldOrigins.issuer === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('issuer', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, issuer: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="cert-cred-id" className={studentLabelClass}>Credential ID</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-cred-id" className={studentLabelClass + ' mb-0'}>Credential ID</label>
+              <FieldOriginPill
+                origin={fieldOrigins.credentialId}
+                needsReview={Boolean(ocrOutput?.fields.credentialId?.state === 'needs-review' && !dismissedSuggestions.credentialId && (fieldOrigins.credentialId === 'empty' || fieldOrigins.credentialId === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-cred-id"
               name="credentialId"
               value={certCredentialId}
-              onChange={(e) => setCertCredentialId(e.target.value)}
+              onChange={(e) => handleFieldManualChange('credentialId', e.target.value)}
               className={studentFieldClass}
               placeholder="AWS-CP-12345"
             />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.credentialId}
+              displayValue={ocrOutput?.fields.credentialId?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.credentialId || fieldOrigins.credentialId === 'manual' || fieldOrigins.credentialId === 'manual-corrected' || fieldOrigins.credentialId === 'accepted-suggestion')}
+              sourcePreviewUrl={previewUrl}
+              sourceIsImage={activeDocMime.startsWith('image/')}
+              showRegionPreview
+              onAccept={(v) => handleAcceptSuggestion('credentialId', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, credentialId: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="cert-cred-url" className={studentLabelClass}>Verification URL</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-cred-url" className={studentLabelClass + ' mb-0'}>Verification URL</label>
+              <FieldOriginPill
+                origin={fieldOrigins.credentialUrl}
+                needsReview={Boolean(ocrOutput?.fields.credentialUrl?.state === 'needs-review' && !dismissedSuggestions.credentialUrl && (fieldOrigins.credentialUrl === 'empty' || fieldOrigins.credentialUrl === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-cred-url"
               name="credentialUrl"
               type="url"
               value={certCredentialUrl}
-              onChange={(e) => setCertCredentialUrl(e.target.value)}
+              onChange={(e) => handleFieldManualChange('credentialUrl', e.target.value)}
               className={studentFieldClass}
               placeholder="https://..."
             />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.credentialUrl}
+              displayValue={ocrOutput?.fields.credentialUrl?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.credentialUrl || fieldOrigins.credentialUrl === 'manual' || fieldOrigins.credentialUrl === 'manual-corrected' || fieldOrigins.credentialUrl === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('credentialUrl', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, credentialUrl: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="cert-duration" className={studentLabelClass}>Duration</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-duration" className={studentLabelClass + ' mb-0'}>Duration</label>
+              <FieldOriginPill
+                origin={fieldOrigins.duration}
+                needsReview={Boolean(ocrOutput?.fields.duration?.state === 'needs-review' && !dismissedSuggestions.duration && (fieldOrigins.duration === 'empty' || fieldOrigins.duration === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-duration"
               name="duration"
               value={certDuration}
-              onChange={(e) => setCertDuration(e.target.value)}
+              onChange={(e) => handleFieldManualChange('duration', e.target.value)}
               className={studentFieldClass}
               placeholder="e.g. 6 weeks / 40 hours"
             />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.duration}
+              displayValue={ocrOutput?.fields.duration?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.duration || fieldOrigins.duration === 'manual' || fieldOrigins.duration === 'manual-corrected' || fieldOrigins.duration === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('duration', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, duration: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="cert-skills" className={studentLabelClass}>Skills Earned (comma-separated)</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-skills" className={studentLabelClass + ' mb-0'}>Skills Earned (comma-separated)</label>
+              <FieldOriginPill
+                origin={fieldOrigins.skillsEarned}
+                needsReview={Boolean(ocrOutput?.fields.skillsEarned?.state === 'needs-review' && !dismissedSuggestions.skillsEarned && (fieldOrigins.skillsEarned === 'empty' || fieldOrigins.skillsEarned === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-skills"
               name="skillsEarned"
               value={certSkills}
-              onChange={(e) => setCertSkills(e.target.value)}
+              onChange={(e) => handleFieldManualChange('skillsEarned', e.target.value)}
               className={studentFieldClass}
               placeholder="Cloud, IAM, S3"
             />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.skillsEarned}
+              displayValue={ocrOutput?.fields.skillsEarned?.value?.join(', ') ?? ''}
+              dismissed={Boolean(dismissedSuggestions.skillsEarned || fieldOrigins.skillsEarned === 'manual' || fieldOrigins.skillsEarned === 'manual-corrected' || fieldOrigins.skillsEarned === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('skillsEarned', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, skillsEarned: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="cert-issued" className={studentLabelClass}>Issue Date</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-issued" className={studentLabelClass + ' mb-0'}>Issue Date</label>
+              <FieldOriginPill
+                origin={fieldOrigins.issuedAt}
+                needsReview={Boolean(ocrOutput?.fields.issuedAt?.state === 'needs-review' && !dismissedSuggestions.issuedAt && (fieldOrigins.issuedAt === 'empty' || fieldOrigins.issuedAt === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-issued"
               name="issuedAt"
               type="date"
               value={certIssuedAt}
-              onChange={(e) => setCertIssuedAt(e.target.value)}
+              onChange={(e) => handleFieldManualChange('issuedAt', e.target.value)}
               className={studentFieldClass}
+            />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.issuedAt}
+              displayValue={ocrOutput?.fields.issuedAt?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.issuedAt || fieldOrigins.issuedAt === 'manual' || fieldOrigins.issuedAt === 'manual-corrected' || fieldOrigins.issuedAt === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('issuedAt', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, issuedAt: true }))}
             />
           </div>
           <div>
-            <label htmlFor="cert-expires" className={studentLabelClass}>Expiry Date (Optional)</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="cert-expires" className={studentLabelClass + ' mb-0'}>Expiry Date (Optional)</label>
+              <FieldOriginPill
+                origin={fieldOrigins.expiresAt}
+                needsReview={Boolean(ocrOutput?.fields.expiresAt?.state === 'needs-review' && !dismissedSuggestions.expiresAt && (fieldOrigins.expiresAt === 'empty' || fieldOrigins.expiresAt === 'auto-extracted'))}
+              />
+            </div>
             <input
               id="cert-expires"
               name="expiresAt"
               type="date"
               value={certExpiresAt}
-              onChange={(e) => setCertExpiresAt(e.target.value)}
+              onChange={(e) => handleFieldManualChange('expiresAt', e.target.value)}
               className={studentFieldClass}
+            />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.expiresAt}
+              displayValue={ocrOutput?.fields.expiresAt?.value ?? ''}
+              dismissed={Boolean(dismissedSuggestions.expiresAt || fieldOrigins.expiresAt === 'manual' || fieldOrigins.expiresAt === 'manual-corrected' || fieldOrigins.expiresAt === 'accepted-suggestion')}
+              onAccept={(v) => handleAcceptSuggestion('expiresAt', v)}
+              onDismiss={() => setDismissedSuggestions((p) => ({ ...p, expiresAt: true }))}
             />
           </div>
           <div>
