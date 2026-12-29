@@ -19,7 +19,6 @@ const P03_SELECT_UPDATE = ['Institution']
 const P03_NO_DELETE = [
   'Department',
   'User',
-  'Document',
   'ExportJob',
   'ImportJob',
   'ImportJobRow',
@@ -48,6 +47,7 @@ const P03_FULL_DML = [
   'GitHubOAuthTransaction',
   'GitHubContributionCache',
   'AchievementDraft',
+  'Document',
   'StudentProfile',
   'StudentEducation',
   'Achievement',

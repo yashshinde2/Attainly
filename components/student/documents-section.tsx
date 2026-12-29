@@ -36,13 +36,17 @@ export function StudentDocumentsSection({
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [replaceMessage, setReplaceMessage] = useState('')
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<Document | null>(null)
+  const [confirmBulkOpen, setConfirmBulkOpen] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [removedIds, setRemovedIds] = useState<string[]>([])
+  const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const [deleteSuccess, setDeleteSuccess] = useState('')
 
   const handleDelete = async (doc: Document) => {
-    setDeletingId(doc.id)
+    if (deleting) return
+    setDeleting(true)
     setDeleteError('')
     setDeleteSuccess('')
     try {
@@ -50,27 +54,69 @@ export function StudentDocumentsSection({
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setDeleteError(data.error || 'Could not delete document.')
-        setConfirmDeleteId(null)
+        setConfirmDeleteDoc(null)
         return
       }
-      setConfirmDeleteId(null)
+      setRemovedIds((prev) => [...prev, doc.id])
+      setSelectedIds((prev) => prev.filter((id) => id !== doc.id))
+      setConfirmDeleteDoc(null)
       setDeleteSuccess(`Deleted "${doc.originalFilename}".`)
       router.refresh()
     } catch {
       setDeleteError('Network error while deleting document. Please retry.')
-      setConfirmDeleteId(null)
+      setConfirmDeleteDoc(null)
     } finally {
-      setDeletingId(null)
+      setDeleting(false)
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (deleting || selectedIds.length === 0) return
+    setDeleting(true)
+    setDeleteError('')
+    setDeleteSuccess('')
+    try {
+      const res = await fetch('/api/documents/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documentIds: selectedIds }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        deletedIds?: string[]
+        skipped?: Array<{ originalFilename: string; reason: string }>
+        summary?: string
+        error?: string
+      }
+      const deletedIds = data.deletedIds ?? []
+      if (deletedIds.length > 0) {
+        setRemovedIds((prev) => [...prev, ...deletedIds])
+        setSelectedIds([])
+        setDeleteSuccess(data.summary || `${deletedIds.length} document(s) deleted.`)
+        router.refresh()
+      }
+      if (!res.ok && deletedIds.length === 0) {
+        const firstReason = data.skipped?.[0]?.reason
+        setDeleteError(firstReason || data.summary || data.error || 'Could not delete selected documents.')
+      } else if (data.skipped && data.skipped.length > 0) {
+        setDeleteError(data.skipped.map((s) => `${s.originalFilename}: ${s.reason}`).join(' '))
+      }
+      setConfirmBulkOpen(false)
+    } catch {
+      setDeleteError('Network error while deleting documents. Please retry.')
+      setConfirmBulkOpen(false)
+    } finally {
+      setDeleting(false)
     }
   }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
   const filteredItems = useMemo(() => {
-    if (mimeFilter === 'ALL') return items
-    if (mimeFilter === 'PDF') return items.filter((d) => d.mimeType === 'application/pdf')
-    return items.filter((d) => d.mimeType.startsWith('image/'))
-  }, [items, mimeFilter])
+    const visible = items.filter((d) => !removedIds.includes(d.id))
+    if (mimeFilter === 'ALL') return visible
+    if (mimeFilter === 'PDF') return visible.filter((d) => d.mimeType === 'application/pdf')
+    return visible.filter((d) => d.mimeType.startsWith('image/'))
+  }, [items, mimeFilter, removedIds])
 
   const openVersionModal = async (doc: Document) => {
     setVersionModalDoc(doc)
@@ -216,9 +262,53 @@ export function StudentDocumentsSection({
               {deleteSuccess}
             </p>
           )}
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 pb-2 text-xs">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={filteredItems.length > 0 && filteredItems.every((d) => selectedIds.includes(d.id))}
+                onChange={(e) =>
+                  setSelectedIds(e.target.checked ? filteredItems.map((d) => d.id) : [])
+                }
+                className="h-3.5 w-3.5 rounded border-input"
+              />
+              <span>Select all visible ({filteredItems.length})</span>
+            </label>
+            {selectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-foreground">{selectedIds.length} selected</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkOpen(true)}
+                  disabled={deleting}
+                  className="inline-flex items-center gap-1 rounded-lg bg-destructive px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                >
+                  <Trash2 size={12} /> Delete selected
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
           {filteredItems.map((doc) => (
             <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${doc.originalFilename}`}
+                  checked={selectedIds.includes(doc.id)}
+                  onChange={(e) =>
+                    setSelectedIds((prev) =>
+                      e.target.checked ? [...prev, doc.id] : prev.filter((id) => id !== doc.id),
+                    )
+                  }
+                  className="h-4 w-4 shrink-0 rounded border-input"
+                />
                 <span className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
                   <FileText size={16} />
                 </span>
@@ -257,43 +347,69 @@ export function StudentDocumentsSection({
                 >
                   <Download size={13} /> Download
                 </a>
-                {confirmDeleteId === doc.id ? (
-                  <span className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={deletingId === doc.id}
-                      onClick={() => void handleDelete(doc)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-destructive px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                    >
-                      {deletingId === doc.id && <Loader2 size={12} className="animate-spin" />}
-                      {deletingId === doc.id ? 'Deleting…' : 'Confirm'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === doc.id}
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={deletingId !== null}
-                    onClick={() => {
-                      setDeleteError('')
-                      setDeleteSuccess('')
-                      setConfirmDeleteId(doc.id)
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                  >
-                    <Trash2 size={13} /> Delete
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => {
+                    setDeleteError('')
+                    setDeleteSuccess('')
+                    setConfirmDeleteDoc(doc)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {(confirmDeleteDoc || confirmBulkOpen) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete document confirmation"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
+            <h3 className="text-base font-bold text-foreground">
+              {confirmBulkOpen
+                ? `Delete ${selectedIds.length} document${selectedIds.length === 1 ? '' : 's'}?`
+                : 'Delete document?'}
+            </h3>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {confirmBulkOpen
+                ? `Are you sure you want to delete ${selectedIds.length} selected document${selectedIds.length === 1 ? '' : 's'}? Attached or protected documents will be retained safely.`
+                : `Are you sure you want to delete "${confirmDeleteDoc?.originalFilename}"? This action cannot be undone.`}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setConfirmDeleteDoc(null)
+                  setConfirmBulkOpen(false)
+                }}
+                className="rounded-lg border border-border px-4 py-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() =>
+                  confirmBulkOpen
+                    ? void handleBulkDelete()
+                    : confirmDeleteDoc && void handleDelete(confirmDeleteDoc)
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-destructive px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+              >
+                {deleting && <Loader2 size={13} className="animate-spin" />}
+                {deleting ? 'Deleting…' : confirmBulkOpen ? 'Delete selected' : 'Delete document'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

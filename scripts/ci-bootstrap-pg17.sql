@@ -89,7 +89,7 @@ DECLARE
   ];
   select_update_tables text[] := ARRAY['Institution'];
   no_delete_tables text[] := ARRAY[
-    'Department', 'User', 'Document', 'ExportJob', 'ImportJob', 'ImportJobRow',
+    'Department', 'User', 'ExportJob', 'ImportJob', 'ImportJobRow',
     'DataCollectionRequest', 'EventCategoryConfig', 'AchievementCategoryConfig',
     'AcademicYear', 'VerificationAssignment', 'LifecycleTransitionBatch',
     'AdminReminderRule', 'InstitutionConfig', 'CustomFieldDefinition', 'CustomFieldValue',
@@ -107,7 +107,7 @@ DECLARE
     'FacultyTeachingLoad', 'CanonicalPublication', 'PublicationContributor',
     'FacultyResearchGrant', 'FacultyConsultancy', 'FacultyContribution',
     'ReviewerAssignmentRule', 'DataCollectionTemplate', 'RateLimitBucket', 'AuthSession',
-    'FacultyProject', 'GitHubOAuthTransaction', 'GitHubContributionCache', 'AchievementDraft'
+    'FacultyProject', 'GitHubOAuthTransaction', 'GitHubContributionCache', 'AchievementDraft', 'Document'
   ];
   all_app_tables text[];
   all_expected_tables text[];

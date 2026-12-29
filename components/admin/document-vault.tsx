@@ -41,14 +41,17 @@ export function DocumentVaultClient({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
   const [previewDoc, setPreviewDoc] = useState<VaultItem | null>(null)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<VaultItem | null>(null)
+  const [confirmBulkOpen, setConfirmBulkOpen] = useState(false)
+  const [removedIds, setRemovedIds] = useState<string[]>([])
+  const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const [deleteSuccess, setDeleteSuccess] = useState('')
   const [isPending, startTransition] = useTransition()
 
   const handleDelete = async (doc: VaultItem) => {
-    setDeletingId(doc.id)
+    if (deleting) return
+    setDeleting(true)
     setDeleteError('')
     setDeleteSuccess('')
     try {
@@ -56,17 +59,57 @@ export function DocumentVaultClient({
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setDeleteError(data.error || 'Could not delete document.')
-        setConfirmDeleteId(null)
+        setConfirmDeleteDoc(null)
         return
       }
-      setConfirmDeleteId(null)
+      setRemovedIds((prev) => [...prev, doc.id])
+      setSelectedIds((prev) => prev.filter((id) => id !== doc.id))
+      setConfirmDeleteDoc(null)
       setDeleteSuccess(`Deleted "${doc.originalFilename}".`)
       router.refresh()
     } catch {
       setDeleteError('Network error while deleting document. Please retry.')
-      setConfirmDeleteId(null)
+      setConfirmDeleteDoc(null)
     } finally {
-      setDeletingId(null)
+      setDeleting(false)
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (deleting || selectedIds.length === 0) return
+    setDeleting(true)
+    setDeleteError('')
+    setDeleteSuccess('')
+    try {
+      const res = await fetch('/api/documents/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documentIds: selectedIds }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        deletedIds?: string[]
+        skipped?: Array<{ originalFilename: string; reason: string }>
+        summary?: string
+        error?: string
+      }
+      const deletedIds = data.deletedIds ?? []
+      if (deletedIds.length > 0) {
+        setRemovedIds((prev) => [...prev, ...deletedIds])
+        setSelectedIds([])
+        setDeleteSuccess(data.summary || `${deletedIds.length} document(s) deleted.`)
+        router.refresh()
+      }
+      if (!res.ok && deletedIds.length === 0) {
+        setDeleteError(data.skipped?.[0]?.reason || data.summary || data.error || 'Could not delete selected documents.')
+      } else if (data.skipped && data.skipped.length > 0) {
+        setDeleteError(data.skipped.map((s) => `${s.originalFilename}: ${s.reason}`).join(' '))
+      }
+      setConfirmBulkOpen(false)
+    } catch {
+      setDeleteError('Network error while deleting documents. Please retry.')
+      setConfirmBulkOpen(false)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -141,6 +184,17 @@ export function DocumentVaultClient({
           <Download size={13} />
           Export {selectedIds.length ? `Selected (${selectedIds.length})` : 'Current Page'} CSV
         </button>
+        {selectedIds.length > 0 && (
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setConfirmBulkOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-destructive px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+          >
+            <Trash2 size={13} />
+            Delete Selected ({selectedIds.length})
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-[20px] border border-[var(--stroke)] bg-[var(--surface)] p-4">
@@ -249,7 +303,7 @@ export function DocumentVaultClient({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {vault.items.map((doc) => (
+                  {vault.items.filter((d) => !removedIds.includes(d.id)).map((doc) => (
                     <tr key={doc.id} className="hover:bg-muted/40">
                       <td className="py-3 pr-3">
                         <input
@@ -299,41 +353,19 @@ export function DocumentVaultClient({
                           >
                             <ExternalLink size={12} />
                           </a>
-                          {confirmDeleteId === doc.id ? (
-                            <span className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={deletingId === doc.id}
-                                onClick={() => void handleDelete(doc)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-destructive px-2 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                              >
-                                {deletingId === doc.id && <Loader2 size={11} className="animate-spin" />}
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                disabled={deletingId === doc.id}
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="rounded-lg border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
-                              >
-                                Cancel
-                              </button>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={deletingId !== null}
-                              onClick={() => {
-                                setDeleteError('')
-                                setDeleteSuccess('')
-                                setConfirmDeleteId(doc.id)
-                              }}
-                              aria-label={`Delete ${doc.originalFilename}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                            >
-                              <Trash2 size={12} /> Delete
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            disabled={deleting}
+                            onClick={() => {
+                              setDeleteError('')
+                              setDeleteSuccess('')
+                              setConfirmDeleteDoc(doc)
+                            }}
+                            aria-label={`Delete ${doc.originalFilename}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                          >
+                            <Trash2 size={12} /> Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -405,39 +437,18 @@ export function DocumentVaultClient({
                       >
                         <Eye size={12} /> Preview
                       </button>
-                      {confirmDeleteId === doc.id ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={deletingId === doc.id}
-                            onClick={() => void handleDelete(doc)}
-                            className="rounded-lg bg-destructive px-2 py-1 text-[11px] font-semibold text-primary-foreground"
-                          >
-                            Confirm
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deletingId === doc.id}
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="rounded-lg border border-border px-2 py-1 text-[11px]"
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={deletingId !== null}
-                          onClick={() => {
-                            setDeleteError('')
-                            setDeleteSuccess('')
-                            setConfirmDeleteId(doc.id)
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
-                        >
-                          <Trash2 size={12} /> Delete
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => {
+                          setDeleteError('')
+                          setDeleteSuccess('')
+                          setConfirmDeleteDoc(doc)
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10"
+                      >
+                        <Trash2 size={12} /> Delete
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -446,6 +457,54 @@ export function DocumentVaultClient({
           </>
         )}
       </section>
+
+      {(confirmDeleteDoc || confirmBulkOpen) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete document confirmation"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
+            <h3 className="text-base font-bold text-foreground">
+              {confirmBulkOpen
+                ? `Delete ${selectedIds.length} document${selectedIds.length === 1 ? '' : 's'}?`
+                : 'Delete document?'}
+            </h3>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {confirmBulkOpen
+                ? `Are you sure you want to delete ${selectedIds.length} selected document${selectedIds.length === 1 ? '' : 's'}? Attached or protected documents will be retained safely.`
+                : `Are you sure you want to delete "${confirmDeleteDoc?.originalFilename}"? This action cannot be undone.`}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setConfirmDeleteDoc(null)
+                  setConfirmBulkOpen(false)
+                }}
+                className="rounded-lg border border-border px-4 py-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() =>
+                  confirmBulkOpen
+                    ? void handleBulkDelete()
+                    : confirmDeleteDoc && void handleDelete(confirmDeleteDoc)
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-destructive px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+              >
+                {deleting && <Loader2 size={13} className="animate-spin" />}
+                {deleting ? 'Deleting…' : confirmBulkOpen ? 'Delete selected' : 'Delete document'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <DocumentPreviewDrawer
         open={Boolean(previewDoc)}
