@@ -69,6 +69,13 @@ const nextConfig = {
   },
   headers: async () => [
     {
+      source: '/ocr/v1/:path*',
+      headers: [
+        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+      ],
+    },
+    {
       source: '/verify/:path*',
       headers: [
         { key: 'Cache-Control', value: 'private, no-store, no-cache, must-revalidate, max-age=0' },

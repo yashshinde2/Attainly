@@ -36,7 +36,7 @@ interface DuplicateMatch {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024
-const ALLOWED_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg'])
+const ALLOWED_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp'])
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -62,9 +62,36 @@ function validateFileClient(file: File): string | null {
     return 'File must be between 1 byte and 10 MB.'
   }
   if (!ALLOWED_MIMES.has(file.type)) {
-    return 'Only PDF, PNG, and JPG/JPEG files are supported.'
+    return 'Only PDF, PNG, JPG/JPEG, and WebP files are supported.'
   }
   return null
+}
+
+export type EvidenceUploadStatus =
+  | 'IDLE'
+  | 'UPLOADING'
+  | 'DUPLICATE_REVIEW'
+  | 'UPLOADED'
+  | 'FAILED'
+  | 'CANCELLED'
+
+export interface EvidenceUploadSnapshot {
+  status: EvidenceUploadStatus
+  fileUrl: string
+  fileName?: string
+  fileSize?: number
+  mimeType?: string
+  progress: number
+  error: string
+  duplicateMatch: { id: string; pathname: string; originalFilename: string; version: number } | null
+}
+
+export interface SmartUploadActionHandle {
+  retry: () => void
+  cancel: () => void
+  clear: () => void
+  openPicker: () => void
+  openFileChooser: () => void
 }
 
 function uploadWithXhr(
@@ -81,6 +108,7 @@ function uploadWithXhr(
     const xhr = new XMLHttpRequest()
     xhrRef.current = xhr
     xhr.open('POST', '/api/documents')
+    xhr.timeout = 45_000
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -106,6 +134,11 @@ function uploadWithXhr(
     xhr.onerror = () => {
       xhrRef.current = null
       reject(new Error('Network error during upload. Check your connection and retry.'))
+    }
+
+    xhr.ontimeout = () => {
+      xhrRef.current = null
+      reject(new Error('Upload timed out after 45 seconds. Check your connection and retry.'))
     }
 
     xhr.onabort = () => {
@@ -263,15 +296,31 @@ export function DocumentHistoryPickerModal({
 export function SmartSingleDocumentField({
   id,
   name,
-  label = 'Supporting Document (PDF / PNG / JPG)',
+  label = 'Supporting Document (PDF / PNG / JPG / WebP)',
   defaultValue = '',
+  buttonLabel,
+  hideChrome = false,
+  actionRef,
+  onFileSelected,
+  onFileCleared,
+  onStatusChange,
+  onExistingDocumentSelected,
 }: {
   id: string
   name: string
   label?: string
   defaultValue?: string
+  buttonLabel?: string
+  /** When true, hides default upload bar/messages so parent can render a unified document card. */
+  hideChrome?: boolean
+  actionRef?: { current: SmartUploadActionHandle | null }
+  onFileSelected?: (file: File) => void
+  onFileCleared?: () => void
+  onStatusChange?: (snapshot: EvidenceUploadSnapshot) => void
+  onExistingDocumentSelected?: (doc: RecentDocumentItem) => void
 }) {
   const [fileUrl, setFileUrl] = useState(defaultValue)
+  const [uploadStatus, setUploadStatus] = useState<EvidenceUploadStatus>(defaultValue ? 'UPLOADED' : 'IDLE')
   const [uploading, setUploading] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
@@ -280,73 +329,176 @@ export function SmartSingleDocumentField({
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [duplicateMatch, setDuplicateMatch] = useState<DuplicateMatch | null>(null)
   const xhrRef = useRef<XMLHttpRequest | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const uploadGenRef = useRef(0)
 
-  const processFile = async (file: File, allowDuplicate = false) => {
-    const clientErr = validateFileClient(file)
-    if (clientErr) {
-      setError(clientErr)
-      return
-    }
-    setPendingFile(file)
+  const emitSnapshot = useCallback(
+    (next: Partial<EvidenceUploadSnapshot> & { status: EvidenceUploadStatus }) => {
+      setUploadStatus(next.status)
+      onStatusChange?.({
+        status: next.status,
+        fileUrl: next.fileUrl ?? fileUrl,
+        fileName: next.fileName ?? pendingFile?.name,
+        fileSize: next.fileSize ?? pendingFile?.size,
+        mimeType: next.mimeType ?? pendingFile?.type,
+        progress: next.progress ?? progress,
+        error: next.error ?? error,
+        duplicateMatch: next.duplicateMatch !== undefined ? next.duplicateMatch : duplicateMatch,
+      })
+    },
+    [onStatusChange, fileUrl, pendingFile, progress, error, duplicateMatch],
+  )
+
+  const clearSelection = useCallback(() => {
+    uploadGenRef.current += 1
+    xhrRef.current?.abort()
+    xhrRef.current = null
+    setFileUrl('')
+    setUploading(false)
+    setProgress(0)
     setError('')
+    setPendingFile(null)
     setDuplicateMatch(null)
-    setUploading(true)
-    setProgress(8)
+    emitSnapshot({ status: 'IDLE', fileUrl: '', fileName: undefined, fileSize: undefined, mimeType: undefined, progress: 0, error: '', duplicateMatch: null })
+    onFileCleared?.()
+  }, [emitSnapshot, onFileCleared])
 
-    try {
-      if (!allowDuplicate) {
-        const sha256 = await computeFileSha256(file)
-        if (sha256) {
-          const chk = await fetch('/api/documents/check-checksum', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sha256 }),
-          })
-          if (chk.ok) {
-            const { match } = (await chk.json()) as { match: DuplicateMatch | null }
-            if (match) {
-              setDuplicateMatch(match)
-              setUploading(false)
-              setProgress(0)
-              return
+  const processFile = useCallback(
+    async (file: File, opts?: { allowDuplicate?: boolean; isRetry?: boolean }) => {
+      const allowDuplicate = opts?.allowDuplicate === true
+      const isRetry = opts?.isRetry === true
+      const clientErr = validateFileClient(file)
+      if (clientErr) {
+        setError(clientErr)
+        emitSnapshot({ status: 'FAILED', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 0, error: clientErr, duplicateMatch: null })
+        return
+      }
+
+      const gen = ++uploadGenRef.current
+      if (xhrRef.current) {
+        xhrRef.current.abort()
+        xhrRef.current = null
+      }
+
+      setPendingFile(file)
+      setFileUrl('')
+      setError('')
+      setDuplicateMatch(null)
+      if (!allowDuplicate && !isRetry) {
+        onFileSelected?.(file)
+      }
+      setUploading(true)
+      setProgress(8)
+      emitSnapshot({ status: 'UPLOADING', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 8, error: '', duplicateMatch: null })
+
+      try {
+        if (!allowDuplicate) {
+          const sha256 = await computeFileSha256(file)
+          if (uploadGenRef.current !== gen) return
+          if (sha256) {
+            const chk = await fetch('/api/documents/check-checksum', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sha256 }),
+            })
+            if (uploadGenRef.current !== gen) return
+            if (chk.ok) {
+              const { match } = (await chk.json()) as { match: DuplicateMatch | null }
+              if (match) {
+                setDuplicateMatch(match)
+                setUploading(false)
+                setProgress(0)
+                emitSnapshot({ status: 'DUPLICATE_REVIEW', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 0, error: '', duplicateMatch: match })
+                return
+              }
             }
           }
         }
-      }
 
-      const res = await uploadWithXhr(file, allowDuplicate, setProgress, xhrRef)
-      if (res.duplicateDetected && res.existingDocument) {
-        setDuplicateMatch({
-          id: res.existingDocument.id,
-          pathname: res.existingDocument.fileUrl,
-          originalFilename: res.existingDocument.originalFilename,
-          version: res.existingDocument.version,
-        })
+        const res = await uploadWithXhr(
+          file,
+          allowDuplicate,
+          (pct) => {
+            if (uploadGenRef.current !== gen) return
+            setProgress(pct)
+          },
+          xhrRef,
+        )
+        if (uploadGenRef.current !== gen) return
+
+        if (res.duplicateDetected && res.existingDocument) {
+          const match: DuplicateMatch = {
+            id: res.existingDocument.id,
+            pathname: res.existingDocument.fileUrl,
+            originalFilename: res.existingDocument.originalFilename,
+            version: res.existingDocument.version,
+          }
+          setDuplicateMatch(match)
+          setProgress(0)
+          emitSnapshot({ status: 'DUPLICATE_REVIEW', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 0, error: '', duplicateMatch: match })
+          return
+        }
+        if (res.fileUrl) {
+          setFileUrl(res.fileUrl)
+          emitSnapshot({ status: 'UPLOADED', fileUrl: res.fileUrl, fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 100, error: '', duplicateMatch: null })
+        } else {
+          const fallbackErr = 'Upload completed without returning a file reference. Please retry.'
+          setError(fallbackErr)
+          setProgress(0)
+          emitSnapshot({ status: 'FAILED', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 0, error: fallbackErr, duplicateMatch: null })
+        }
+      } catch (err) {
+        if (uploadGenRef.current !== gen) return
+        const msg = err instanceof Error ? err.message : 'Upload failed'
+        if (msg === 'UPLOAD_CANCELLED') {
+          setError('Upload cancelled.')
+          emitSnapshot({ status: 'CANCELLED', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 0, error: 'Upload cancelled.', duplicateMatch: null })
+        } else {
+          setError(msg)
+          emitSnapshot({ status: 'FAILED', fileUrl: '', fileName: file.name, fileSize: file.size, mimeType: file.type, progress: 0, error: msg, duplicateMatch: null })
+        }
         setProgress(0)
-        return
+      } finally {
+        if (uploadGenRef.current === gen) {
+          setUploading(false)
+        }
       }
-      if (res.fileUrl) {
-        setFileUrl(res.fileUrl)
-        setPendingFile(null)
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Upload failed'
-      if (msg === 'UPLOAD_CANCELLED') {
-        setError('Upload cancelled.')
-      } else {
-        setError(msg)
-      }
-      setProgress(0)
-    } finally {
-      setUploading(false)
+    },
+    [emitSnapshot, onFileSelected],
+  )
+
+  useEffect(() => {
+    if (!actionRef) return
+    actionRef.current = {
+      retry: () => {
+        if (pendingFile) void processFile(pendingFile, { isRetry: true })
+      },
+      cancel: () => {
+        xhrRef.current?.abort()
+      },
+      clear: clearSelection,
+      openPicker: () => setPickerOpen(true),
+      openFileChooser: () => fileInputRef.current?.click(),
     }
-  }
+    return () => {
+      actionRef.current = null
+    }
+  }, [actionRef, pendingFile, processFile, clearSelection])
+
+  // Keep hidden input synced with defaultValue when parent clears form after save
+  useEffect(() => {
+    if (!defaultValue && uploadStatus === 'UPLOADED' && !pendingFile && !fileUrl) {
+      setUploadStatus('IDLE')
+    }
+  }, [defaultValue, uploadStatus, pendingFile, fileUrl])
 
   return (
     <div className="space-y-2">
-      <label htmlFor={id} className={studentLabelClass}>
-        {label}
-      </label>
+      {!hideChrome && (
+        <label htmlFor={id} className={studentLabelClass}>
+          {label}
+        </label>
+      )}
       <input type="hidden" name={name} value={fileUrl} />
 
       <div
@@ -362,9 +514,13 @@ export function SmartSingleDocumentField({
           const f = e.dataTransfer.files?.[0]
           if (f) void processFile(f)
         }}
-        className={`rounded-xl border border-dashed p-3 transition focus-within:ring-2 focus-within:ring-ring ${
-          dragActive ? 'border-primary bg-primary/5' : 'border-border bg-background/60'
-        }`}
+        className={
+          hideChrome
+            ? 'sr-only'
+            : `rounded-xl border border-dashed p-3 transition focus-within:ring-2 focus-within:ring-ring ${
+                dragActive ? 'border-primary bg-primary/5' : 'border-border bg-background/60'
+              }`
+        }
       >
         <div className="flex flex-wrap items-center gap-2">
           <label
@@ -372,13 +528,14 @@ export function SmartSingleDocumentField({
             className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
           >
             {uploading ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
-            {uploading ? 'Uploading…' : fileUrl ? 'Replace file' : 'Drop or choose PDF / Image'}
+            {uploading ? 'Uploading…' : fileUrl ? 'Replace file' : (buttonLabel ?? 'Drop or choose PDF / Image')}
           </label>
           <input
+            ref={fileInputRef}
             id={id}
             type="file"
             disabled={uploading}
-            accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
             onChange={(e) => {
               const f = e.target.files?.[0]
               if (f) void processFile(f)
@@ -400,11 +557,7 @@ export function SmartSingleDocumentField({
           {fileUrl && (
             <button
               type="button"
-              onClick={() => {
-                setFileUrl('')
-                setProgress(0)
-                setError('')
-              }}
+              onClick={clearSelection}
               className="text-xs font-medium text-muted-foreground hover:text-destructive"
             >
               Remove
@@ -413,7 +566,7 @@ export function SmartSingleDocumentField({
         </div>
       </div>
 
-      {uploading && (
+      {!hideChrome && uploading && (
         <div className="flex items-center gap-3">
           <div className="flex-1 max-w-xs">
             <ProgressBar value={progress} label={`Uploading (${progress}%)…`} />
@@ -439,7 +592,14 @@ export function SmartSingleDocumentField({
               onClick={() => {
                 setFileUrl(duplicateMatch.pathname)
                 setDuplicateMatch(null)
-                setPendingFile(null)
+                emitSnapshot({
+                  status: 'UPLOADED',
+                  fileUrl: duplicateMatch.pathname,
+                  fileName: duplicateMatch.originalFilename,
+                  progress: 100,
+                  error: '',
+                  duplicateMatch: null,
+                })
               }}
               className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground"
             >
@@ -448,7 +608,7 @@ export function SmartSingleDocumentField({
             {pendingFile && (
               <button
                 type="button"
-                onClick={() => void processFile(pendingFile, true)}
+                onClick={() => void processFile(pendingFile, { allowDuplicate: true })}
                 className="rounded-lg border border-border bg-background px-2.5 py-1 font-medium"
               >
                 Upload New Copy
@@ -458,13 +618,13 @@ export function SmartSingleDocumentField({
         </div>
       )}
 
-      {error && (
+      {!hideChrome && error && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--status-rejected)]">
           <span>{error}</span>
           {pendingFile && !uploading && (
             <button
               type="button"
-              onClick={() => void processFile(pendingFile)}
+              onClick={() => void processFile(pendingFile, { isRetry: true })}
               className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-foreground hover:bg-muted"
             >
               <RefreshCw size={11} /> Retry
@@ -478,7 +638,20 @@ export function SmartSingleDocumentField({
         onClose={() => setPickerOpen(false)}
         onSelect={(doc) => {
           setFileUrl(doc.pathname)
+          setPendingFile(null)
+          setDuplicateMatch(null)
           setError('')
+          emitSnapshot({
+            status: 'UPLOADED',
+            fileUrl: doc.pathname,
+            fileName: doc.originalFilename,
+            fileSize: doc.sizeBytes,
+            mimeType: doc.mimeType,
+            progress: 100,
+            error: '',
+            duplicateMatch: null,
+          })
+          onExistingDocumentSelected?.(doc)
         }}
       />
     </div>

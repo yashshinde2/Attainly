@@ -1,0 +1,11 @@
+# Exclude private local test certificates and sensitive artifacts from Vercel uploads
+cert/
+backups/
+*.dump
+*.bak
+*.key
+*.p12
+*.pfx
+*.jks
+supabase-*.sql
+.env*
