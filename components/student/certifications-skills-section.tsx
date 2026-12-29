@@ -210,8 +210,43 @@ export function StudentCertificationsSkillsSection({
         })
         if (extractionRunIdRef.current !== runId) return
         setOcrOutput(output)
+
+        // Immediately auto-fill EMPTY form fields without ever overwriting manual input.
+        // The review panel stays open so "Needs review" fields (e.g. Credential ID) and
+        // original-image crop previews remain clearly visible for verification before saving.
+        const f = output.fields
+        if (f.name?.value) setDraftCertName((prev) => (prev.trim() ? prev : f.name!.value))
+        if (f.issuer?.value) setCertIssuer((prev) => (prev.trim() ? prev : f.issuer!.value))
+        if (f.credentialId?.value) setCertCredentialId((prev) => (prev.trim() ? prev : f.credentialId!.value))
+        if (f.credentialUrl?.value) setCertCredentialUrl((prev) => (prev.trim() ? prev : f.credentialUrl!.value))
+        if (f.duration?.value) setCertDuration((prev) => (prev.trim() ? prev : f.duration!.value))
+        if (f.skillsEarned?.value?.length) {
+          const joined = f.skillsEarned.value.join(', ')
+          setCertSkills((prev) => (prev.trim() ? prev : joined))
+        }
+        if (f.issuedAt?.value) setCertIssuedAt((prev) => (prev.trim() ? prev : f.issuedAt!.value))
+        if (f.expiresAt?.value) setCertExpiresAt((prev) => (prev.trim() ? prev : f.expiresAt!.value))
+
+        const totalCandidates = [
+          f.name?.value,
+          f.issuer?.value,
+          f.credentialId?.value,
+          f.credentialUrl?.value,
+          f.duration?.value,
+          f.skillsEarned?.value?.length ? 'ok' : '',
+          f.issuedAt?.value,
+          f.expiresAt?.value,
+        ].filter(Boolean).length
+
         setOcrStage('ready')
-        setOcrProgress({ stage: 'ready', message: 'Ready for review', ratio: 1 })
+        setOcrProgress({
+          stage: 'ready',
+          message:
+            totalCandidates > 0
+              ? `Auto-filled ${totalCandidates} field${totalCandidates === 1 ? '' : 's'} — review details before saving`
+              : 'Ready for review — enter details manually below',
+          ratio: 1,
+        })
         setShowReview(true)
       } catch (err) {
         if (extractionRunIdRef.current !== runId) return
