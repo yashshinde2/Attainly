@@ -166,27 +166,37 @@ export function FacultyDevelopmentSection({
       const f = out.fields
       let filled = 0
       const nextOrigins: Record<string, FieldOrigin> = { ...fdpOrigins }
-      if (f.programType?.state === 'extracted' && !nextOrigins.programType) {
+      if (f.programType?.value && !nextOrigins.programType) {
         setSelectedProgramType(f.programType.value)
         nextOrigins.programType = 'auto-extracted'
         filled += 1
       }
-      if (f.title?.state === 'extracted' && !fdpTitle.trim()) {
+      if (f.title?.value && !fdpTitle.trim()) {
         setFdpTitle(f.title.value)
         nextOrigins.title = 'auto-extracted'
         filled += 1
       }
-      if (f.organizer?.state === 'extracted' && !fdpOrganizer.trim()) {
+      if (f.organizer?.value && !fdpOrganizer.trim()) {
         setFdpOrganizer(f.organizer.value)
         nextOrigins.organizer = 'auto-extracted'
         filled += 1
       }
-      if (f.startDate?.state === 'extracted' && !fdpStart) {
+      if (f.mode?.value && !nextOrigins.mode) {
+        setFdpMode(f.mode.value)
+        nextOrigins.mode = 'auto-extracted'
+        filled += 1
+      }
+      if (f.durationDays?.value && !fdpDays.trim()) {
+        setFdpDays(String(f.durationDays.value))
+        nextOrigins.durationDays = 'auto-extracted'
+        filled += 1
+      }
+      if (f.startDate?.value && !fdpStart) {
         setFdpStart(f.startDate.value)
         nextOrigins.startDate = 'auto-extracted'
         filled += 1
       }
-      if (f.endDate?.state === 'extracted' && !fdpEnd) {
+      if (f.endDate?.value && !fdpEnd) {
         setFdpEnd(f.endDate.value)
         nextOrigins.endDate = 'auto-extracted'
         filled += 1
@@ -237,17 +247,17 @@ export function FacultyDevelopmentSection({
       const f = out.fields
       let filled = 0
       const nextOrigins: Record<string, FieldOrigin> = { ...fcOrigins }
-      if (f.name?.state === 'extracted' && !fcName.trim()) {
+      if (f.name?.value && !fcName.trim()) {
         setFcName(f.name.value)
         nextOrigins.name = 'auto-extracted'
         filled += 1
       }
-      if (f.issuer?.state === 'extracted' && !fcIssuer.trim()) {
+      if (f.issuer?.value && !fcIssuer.trim()) {
         setFcIssuer(f.issuer.value)
         nextOrigins.issuer = 'auto-extracted'
         filled += 1
       }
-      if (f.issuedAt?.state === 'extracted' && !fcIssuedAt) {
+      if (f.issuedAt?.value && !fcIssuedAt) {
         setFcIssuedAt(f.issuedAt.value)
         nextOrigins.issuedAt = 'auto-extracted'
         filled += 1
@@ -338,6 +348,7 @@ export function FacultyDevelopmentSection({
               recentScopeKey="faculty:fdp-program-type"
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.programType}
               displayValue={fdpOcrOut?.fields.programType?.value ?? ''}
               dismissed={Boolean(fdpDismissed.programType)}
@@ -352,6 +363,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fdp-title" name="title" required value={fdpTitle} onChange={(e) => { setFdpTitle(e.target.value); setFdpOrigins((p) => ({ ...p, title: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} placeholder="AI & Pedagogy in Higher Education" />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.title}
               displayValue={fdpOcrOut?.fields.title?.value ?? ''}
               dismissed={Boolean(fdpDismissed.title)}
@@ -366,6 +378,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fdp-org" name="organizer" required value={fdpOrganizer} onChange={(e) => { setFdpOrganizer(e.target.value); setFdpOrigins((p) => ({ ...p, organizer: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} placeholder="AICTE / IIT Bombay" />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.organizer}
               displayValue={fdpOcrOut?.fields.organizer?.value ?? ''}
               dismissed={Boolean(fdpDismissed.organizer)}
@@ -389,6 +402,7 @@ export function FacultyDevelopmentSection({
               ))}
             </select>
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.mode}
               displayValue={fdpOcrOut?.fields.mode?.value ?? ''}
               dismissed={Boolean(fdpDismissed.mode)}
@@ -403,6 +417,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fdp-days" name="durationDays" type="number" min={1} max={365} value={fdpDays} onChange={(e) => { setFdpDays(e.target.value); setFdpOrigins((p) => ({ ...p, durationDays: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} placeholder="5" />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.durationDays ? { ...fdpOcrOut.fields.durationDays, value: String(fdpOcrOut.fields.durationDays.value) } : undefined}
               displayValue={fdpOcrOut?.fields.durationDays ? String(fdpOcrOut.fields.durationDays.value) : ''}
               dismissed={Boolean(fdpDismissed.durationDays)}
@@ -417,6 +432,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fdp-start" name="startDate" type="date" required value={fdpStart} onChange={(e) => { setFdpStart(e.target.value); setFdpOrigins((p) => ({ ...p, startDate: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.startDate}
               displayValue={fdpOcrOut?.fields.startDate?.value ?? ''}
               dismissed={Boolean(fdpDismissed.startDate)}
@@ -431,6 +447,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fdp-end" name="endDate" type="date" required value={fdpEnd} onChange={(e) => { setFdpEnd(e.target.value); setFdpOrigins((p) => ({ ...p, endDate: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fdpOcrOut?.fields.endDate}
               displayValue={fdpOcrOut?.fields.endDate?.value ?? ''}
               dismissed={Boolean(fdpDismissed.endDate)}
@@ -578,6 +595,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fc-name" name="name" required value={fcName} onChange={(e) => { setFcName(e.target.value); setFcOrigins((p) => ({ ...p, name: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fcOcrOut?.fields.name}
               displayValue={fcOcrOut?.fields.name?.value ?? ''}
               dismissed={Boolean(fcDismissed.name)}
@@ -592,6 +610,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fc-issuer" name="issuer" value={fcIssuer} onChange={(e) => { setFcIssuer(e.target.value); setFcOrigins((p) => ({ ...p, issuer: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fcOcrOut?.fields.issuer}
               displayValue={fcOcrOut?.fields.issuer?.value ?? ''}
               dismissed={Boolean(fcDismissed.issuer)}
@@ -606,6 +625,7 @@ export function FacultyDevelopmentSection({
             </div>
             <input id="fc-date" name="issuedAt" type="date" value={fcIssuedAt} onChange={(e) => { setFcIssuedAt(e.target.value); setFcOrigins((p) => ({ ...p, issuedAt: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={fcOcrOut?.fields.issuedAt}
               displayValue={fcOcrOut?.fields.issuedAt?.value ?? ''}
               dismissed={Boolean(fcDismissed.issuedAt)}

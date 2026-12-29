@@ -14,6 +14,7 @@ import {
 } from '../field-validators'
 import type { ExtractionRegion } from '../types'
 import { scoreExtractedCandidate } from '../candidate-scoring'
+import { extractSkillsFromText } from './skills'
 
 const KNOWN_VERIFICATION_PROVIDER_RE =
   /^https:\/\/(?:www\.)?(?:credly\.com\/badges\/|coursera\.org\/verify\/|aws\.amazon\.com\/verification\/|ude\.my\/UC-|learn\.microsoft\.com\/.*\/credentials\/|catalog-education\.oracle\.com\/|certificates\.cs50\.io\/|credential\.net\/)/i
@@ -60,16 +61,29 @@ function cleanLine(line: string): string {
 
 function isBoilerplateLine(line: string): boolean {
   const cleaned = line.replace(/[:.\-–—]+$/g, '').trim()
-  if (/^(?:certificate|e-?certificate|certifications?)$/i.test(cleaned)) return true
-  return /^(?:certificate\s+of\s+(?:completion|achievement|participation|appreciation|excellence|recognition|merit|attendance)|this\s+is\s+to\s+certify|this\s+certifies\s+that|hereby\s+certif(?:y|ied|ies)|awarded\s+to|presented\s+to|issued\s+by|issued\s+on|credential\s+id|certificate\s+id|verify\s+at|verification\s+url|date|date\s+of\s+issue|signature|director|instructor|dean|principal|coordinator|hod|head\s+of\s+department|authorized\s+signatory|valid\s+(?:until|through|thru)|expires?\s+on|expiration\s+date|page\s+\d+|scan\s+to\s+verify)$/i.test(
+  if (/^(?:certificate|e-?certificate|certifications?|statement\s+of\s+accomplishment|digital\s+certificate|professional\s+certificate|skill\s+certificate|course\s+completion\s+certificate)$/i.test(cleaned)) {
+    return true
+  }
+  return /^(?:certificat(?:e|ion)\s+of\s+(?:successful\s+)?(?:accomplishment|completion|achievement|participation|appreciation|excellence|recognition|proficiency|competency|attendance|training|merit)|this\s+is\s+to\s+certify|this\s+certifies\s+that|hereby\s+certif(?:y|ied|ies)|awarded\s+to|presented\s+to|issued\s+by|issued\s+on|credential\s+id|certificate\s+id|verify\s+at|verification\s+url|date|date\s+of\s+issue|earned\s+on|signature|director|instructor|dean|principal|coordinator|hod|head\s+of\s+department|authorized\s+signatory|valid\s+(?:until|through|thru)|expires?\s+on|expiration\s+date|page\s+\d+|scan\s+to\s+verify)$/i.test(
     cleaned,
   )
 }
 
 function isCertificateHeadingLine(line: string): boolean {
   const cleaned = line.replace(/[:.\-–—]+$/g, '').trim()
-  return /^(?:(?:e-?)?certificate(?:\s+of\s+(?:completion|achievement|participation|appreciation|excellence|recognition|merit|attendance))?)$/i.test(
+  return /^(?:(?:e-?)?certificat(?:e|ion)(?:\s+of\s+(?:successful\s+)?(?:accomplishment|completion|achievement|participation|appreciation|excellence|recognition|proficiency|competency|attendance|training|merit))?|statement\s+of\s+accomplishment|professional\s+certificate|skill\s+certificate|course\s+completion\s+certificate|digital\s+certificate)$/i.test(
     cleaned,
+  )
+}
+
+/**
+ * Rejects full explanatory/boilerplate sentences (e.g. "The bearer of this
+ * certificate has passed the ... skill certification test") from ever being
+ * selected verbatim as a certificate name.
+ */
+function isExplanatorySentenceLine(line: string): boolean {
+  return /^(?:the\s+bearer\s+of\s+this\s+certificate|this\s+certificate\s+(?:is\s+awarded|is\s+presented|certifies|acknowledges|confirms)|this\s+is\s+to\s+certify\s+that|the\s+above[\-\s]named\s+candidate|has\s+(?:successfully\s+)?(?:passed|fulfilled\s+the\s+requirements|demonstrated\s+proficiency)|in\s+recognition\s+of\s+(?:successful|the\s+successful))/i.test(
+    line.trim(),
   )
 }
 
@@ -158,21 +172,46 @@ function extractCertificateName(
     }
   }
 
-  // 3. Prominent quoted or year-bearing title directly below a CERTIFICATE heading
+  // 3. Short skill/proficiency titles (e.g. "Python (Basic)", "SQL (Advanced)", "Problem Solving (Intermediate)", "REST API (Basic)")
+  // Works even when the certificate heading wasn't recognized or sits far above a dark banner!
+  const skillTitleRe = /^[A-Za-z][A-Za-z0-9+#.\-/ ]{1,42}\(\s*(?:basic|intermediate|advanced|beginner|expert|foundation|foundations|fundamentals)\s*\)$/i
+  for (const line of lines) {
+    const cleaned = cleanLine(line).replace(/^["“]|["”]$/g, '')
+    if (
+      skillTitleRe.test(cleaned) &&
+      !isBoilerplateLine(cleaned) &&
+      !isExplanatorySentenceLine(cleaned)
+    ) {
+      const region = findRegionForMatch(doc, cleaned)
+      return {
+        value: cleaned,
+        state: 'extracted',
+        source: 'skill-banner',
+        confidence: region?.confidence ?? confidence ?? 86,
+        rawMatch: line,
+        region,
+      }
+    }
+  }
+
+  // 4. Prominent quoted, skill, or year-bearing title directly below a CERTIFICATE heading
   for (let i = 0; i < lines.length; i += 1) {
     if (!isCertificateHeadingLine(lines[i])) continue
-    for (let j = i + 1; j <= Math.min(i + 3, lines.length - 1); j += 1) {
+    for (let j = i + 1; j <= Math.min(i + 4, lines.length - 1); j += 1) {
       const next = cleanLine(lines[j]).replace(/^["“]|["”]$/g, '')
       if (
-        next.length < 4 ||
+        next.length < 2 ||
         next.length > 140 ||
         isBoilerplateLine(next) ||
+        isExplanatorySentenceLine(next) ||
         isLikelyAddressOrFooterLine(next) ||
         /^(?:this\s+is|awarded\s+to|presented\s+to|mr\.?|ms\.?|mrs\.?|prof\.?|dr\.?)/i.test(next)
       ) {
         continue
       }
+      const hasKnownSkills = extractSkillsFromText(next).length > 0
       if (
+        hasKnownSkills ||
         /\b(?:20\d{2}|19\d{2}|workshop|hackathon|bootcamp|seminar|symposium|conference|competition|course|program(?:me)?|training|certification|certified|fundamentals|foundations|olympiad|quiz|fest|techfest|challenge|event)\b/i.test(
           next,
         ) ||
@@ -180,26 +219,27 @@ function extractCertificateName(
       ) {
         return {
           value: next,
-          state: 'needs-review',
+          state: hasKnownSkills ? 'extracted' : 'needs-review',
           source: 'heading-subline',
-          confidence,
-          warning: 'Please confirm the extracted certificate title.',
+          confidence: confidence ?? 82,
+          warning: hasKnownSkills ? undefined : 'Please confirm the extracted certificate title.',
           rawMatch: lines[j],
         }
       }
     }
   }
 
-  // 4. Fallback: prominent title containing cert keywords
+  // 5. Fallback: prominent title containing cert keywords (strictly reject boilerplate sentences!)
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
     if (/\b(?:certified|certification|practitioner|associate|specialist|professional|developer|architect|fundamentals|foundations|bootcamp|hackathon|symposium|webinar)\b/i.test(line)) {
       if (
         line.length >= 6 &&
-        line.length <= 140 &&
+        line.length <= 100 &&
         !/this\s+is\s+to\s+certify/i.test(line) &&
         !/credential/i.test(line) &&
         !isBoilerplateLine(line) &&
+        !isExplanatorySentenceLine(line) &&
         !isLikelyAddressOrFooterLine(line)
       ) {
         return {
@@ -747,8 +787,10 @@ function extractDuration(
 
 function extractSkills(
   lines: string[],
+  certificateTitle?: string,
   confidence?: number,
 ): ExtractedFieldCandidate<string[]> | undefined {
+  // 1. Explicit Skills label
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
     const labeled = line.match(
@@ -767,6 +809,21 @@ function extractSkills(
       }
     }
   }
+
+  // 2. Derived strictly from the extracted certificate title (e.g. "Python (Basic)" -> ["Python"])
+  if (certificateTitle) {
+    const derived = extractSkillsFromText(certificateTitle)
+    if (derived.length > 0) {
+      return {
+        value: derived,
+        state: 'extracted',
+        source: 'title-skills',
+        confidence: confidence ?? 85,
+        rawMatch: certificateTitle,
+      }
+    }
+  }
+
   return undefined
 }
 
@@ -894,7 +951,7 @@ export function extractCertificationFields(
   }
 
   const duration = extractDuration(lines, confidence)
-  const skillsEarned = extractSkills(lines, confidence)
+  const skillsEarned = extractSkills(lines, name?.value, confidence)
 
   if (typeof confidence === 'number' && confidence < 65) {
     warnings.push('Low text recognition quality detected. Please review all fields carefully or enter them manually.')

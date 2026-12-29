@@ -398,10 +398,12 @@ export function StudentCertificationsSkillsSection({
             origin === 'manual-corrected' ||
             origin === 'accepted-suggestion'
 
-          if (entry.state === 'extracted' && hasValue) {
+          if (hasValue) {
             const isEmpty = !currentValues[entry.key].trim()
             const canUpgradeAuto =
               origin === 'auto-extracted' && entry.confidence > (currentConfs[entry.key] ?? 0)
+            // Direct auto-fill: populate EVERY usable extracted value into empty inputs immediately
+            // (no individual Accept click required!). Keep amber warning/crop on uncertain fields.
             if (!isProtectedManual && (isEmpty || canUpgradeAuto)) {
               setFieldValueByKey(entry.key, entry.value)
               nextOrigins[entry.key] = 'auto-extracted'
@@ -410,8 +412,7 @@ export function StudentCertificationsSkillsSection({
             } else if (origin === 'auto-extracted') {
               filledCount += 1
             }
-          } else if (entry.state === 'needs-review') {
-            if (!isProtectedManual) {
+            if (entry.state === 'needs-review' && !isProtectedManual) {
               reviewCount += 1
             }
           }
@@ -944,6 +945,7 @@ export function StudentCertificationsSkillsSection({
               placeholder="AWS Certified Cloud Practitioner"
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.name}
               displayValue={ocrOutput?.fields.name?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.name || fieldOrigins.name === 'manual' || fieldOrigins.name === 'manual-corrected' || fieldOrigins.name === 'accepted-suggestion')}
@@ -975,6 +977,7 @@ export function StudentCertificationsSkillsSection({
               ))}
             </datalist>
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.issuer}
               displayValue={ocrOutput?.fields.issuer?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.issuer || fieldOrigins.issuer === 'manual' || fieldOrigins.issuer === 'manual-corrected' || fieldOrigins.issuer === 'accepted-suggestion')}
@@ -999,6 +1002,7 @@ export function StudentCertificationsSkillsSection({
               placeholder="AWS-CP-12345"
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.credentialId}
               displayValue={ocrOutput?.fields.credentialId?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.credentialId || fieldOrigins.credentialId === 'manual' || fieldOrigins.credentialId === 'manual-corrected' || fieldOrigins.credentialId === 'accepted-suggestion')}
@@ -1027,6 +1031,7 @@ export function StudentCertificationsSkillsSection({
               placeholder="https://..."
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.credentialUrl}
               displayValue={ocrOutput?.fields.credentialUrl?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.credentialUrl || fieldOrigins.credentialUrl === 'manual' || fieldOrigins.credentialUrl === 'manual-corrected' || fieldOrigins.credentialUrl === 'accepted-suggestion')}
@@ -1051,6 +1056,7 @@ export function StudentCertificationsSkillsSection({
               placeholder="e.g. 6 weeks / 40 hours"
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.duration}
               displayValue={ocrOutput?.fields.duration?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.duration || fieldOrigins.duration === 'manual' || fieldOrigins.duration === 'manual-corrected' || fieldOrigins.duration === 'accepted-suggestion')}
@@ -1075,6 +1081,7 @@ export function StudentCertificationsSkillsSection({
               placeholder="Cloud, IAM, S3"
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.skillsEarned}
               displayValue={ocrOutput?.fields.skillsEarned?.value?.join(', ') ?? ''}
               dismissed={Boolean(dismissedSuggestions.skillsEarned || fieldOrigins.skillsEarned === 'manual' || fieldOrigins.skillsEarned === 'manual-corrected' || fieldOrigins.skillsEarned === 'accepted-suggestion')}
@@ -1099,6 +1106,7 @@ export function StudentCertificationsSkillsSection({
               className={studentFieldClass}
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.issuedAt}
               displayValue={ocrOutput?.fields.issuedAt?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.issuedAt || fieldOrigins.issuedAt === 'manual' || fieldOrigins.issuedAt === 'manual-corrected' || fieldOrigins.issuedAt === 'accepted-suggestion')}
@@ -1123,6 +1131,7 @@ export function StudentCertificationsSkillsSection({
               className={studentFieldClass}
             />
             <InlineFieldSuggestion
+              autoFillDirect
               candidate={ocrOutput?.fields.expiresAt}
               displayValue={ocrOutput?.fields.expiresAt?.value ?? ''}
               dismissed={Boolean(dismissedSuggestions.expiresAt || fieldOrigins.expiresAt === 'manual' || fieldOrigins.expiresAt === 'manual-corrected' || fieldOrigins.expiresAt === 'accepted-suggestion')}

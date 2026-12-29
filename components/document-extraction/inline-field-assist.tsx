@@ -100,6 +100,7 @@ export function InlineFieldSuggestion({
   sourcePreviewUrl,
   sourceIsImage,
   showRegionPreview,
+  autoFillDirect = false,
   onAccept,
   onDismiss,
 }: {
@@ -109,6 +110,8 @@ export function InlineFieldSuggestion({
   sourcePreviewUrl?: string | null
   sourceIsImage?: boolean
   showRegionPreview?: boolean
+  /** When true, the field is already auto-filled directly; hide Accept/Dismiss buttons and show only subtle hint/crop/alternatives. */
+  autoFillDirect?: boolean
   onAccept: (value: string) => void
   onDismiss: () => void
 }) {
@@ -122,7 +125,7 @@ export function InlineFieldSuggestion({
     <div className="mt-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-950 dark:text-amber-100">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
-          {hasValue && (
+          {!autoFillDirect && hasValue && (
             <p className="break-words font-medium">
               Suggested: <span className="font-semibold">{displayValue}</span>
             </p>
@@ -133,25 +136,27 @@ export function InlineFieldSuggestion({
             </p>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {hasValue && (
+        {!autoFillDirect && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {hasValue && (
+              <button
+                type="button"
+                onClick={() => onAccept(displayValue)}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Check size={11} aria-hidden="true" /> Accept
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onAccept(displayValue)}
-              className="inline-flex min-h-7 items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
+              onClick={onDismiss}
+              aria-label="Dismiss suggestion"
+              className="inline-flex min-h-7 items-center justify-center rounded-md border border-amber-500/30 bg-[var(--surface)] px-1.5 text-[var(--subtle)] hover:text-[var(--ink)]"
             >
-              <Check size={11} aria-hidden="true" /> Accept
+              <X size={11} aria-hidden="true" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss suggestion"
-            className="inline-flex min-h-7 items-center justify-center rounded-md border border-amber-500/30 bg-[var(--surface)] px-1.5 text-[var(--subtle)] hover:text-[var(--ink)]"
-          >
-            <X size={11} aria-hidden="true" />
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {alternatives.length > 0 && (

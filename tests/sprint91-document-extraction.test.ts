@@ -11,6 +11,7 @@ import { extractCertificationFields } from '../lib/document-extraction/extractor
 import { isEmbeddedTextUsable } from '../lib/document-extraction/pdf-extractor'
 import { computeBoundedImageDimensions } from '../lib/document-extraction/image-processor'
 import { extractRegionsFromTesseractBlocks } from '../lib/document-extraction/tesseract-engine'
+import { extractSkillsFromText } from '../lib/document-extraction/extractors/skills'
 import type { DocumentExtractionResult } from '../lib/document-extraction/types'
 
 function makeDoc(text: string, overrides: Partial<DocumentExtractionResult> = {}): DocumentExtractionResult {
@@ -605,5 +606,45 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
     assert.equal(conflictQr.credentialUrl?.source, 'qr-code')
     assert.equal(conflictQr.credentialUrl?.state, 'needs-review')
     assert.match(conflictQr.credentialUrl?.warning ?? '', /differs/i)
+  })
+
+  it('Sprint 9.4.1 — extracts short skill-banner title, rejects boilerplate sentences, and derives exact skills', () => {
+    const res = extractCertificationFields(
+      makeDoc(
+        [
+          'HackerRank',
+          'Certificate of Accomplishment',
+          'Python (Basic)',
+          'The bearer of this certificate has passed the HackerRank skill certification test',
+          'Earned on 11 June 2025',
+        ].join('\n'),
+        { method: 'ocr-image', confidence: 86 },
+      ),
+    )
+
+    assert.equal(res.name?.value, 'Python (Basic)')
+    assert.equal(res.name?.state, 'extracted')
+    assert.equal(res.issuer?.value, 'HackerRank')
+    assert.equal(res.issuedAt?.value, '2025-06-11')
+    assert.deepEqual(res.skillsEarned?.value, ['Python'])
+    assert.equal(res.credentialUrl, undefined)
+    assert.equal(res.duration, undefined)
+    assert.equal(res.expiresAt, undefined)
+  })
+
+  it('Sprint 9.4.1 — distinguishes similar technologies and never invents unrelated skills', () => {
+    assert.deepEqual(extractSkillsFromText('Python (Basic)'), ['Python'])
+    assert.deepEqual(extractSkillsFromText('Java (Intermediate)'), ['Java'])
+    assert.deepEqual(extractSkillsFromText('JavaScript (Basic)'), ['JavaScript'])
+    assert.deepEqual(extractSkillsFromText('SQL (Advanced)'), ['SQL'])
+    assert.deepEqual(extractSkillsFromText('NoSQL Databases'), ['NoSQL'])
+    assert.deepEqual(extractSkillsFromText('C++ Programming'), ['C++'])
+    assert.deepEqual(extractSkillsFromText('C# Fundamentals'), ['C#'])
+    assert.deepEqual(extractSkillsFromText('Problem Solving (Intermediate)'), ['Problem Solving'])
+    assert.deepEqual(extractSkillsFromText('Machine Learning with Python'), ['Python', 'Machine Learning'])
+    assert.deepEqual(extractSkillsFromText('Docker and Kubernetes Fundamentals'), ['Docker', 'Kubernetes'])
+    assert.deepEqual(extractSkillsFromText('HTML, CSS and JavaScript'), ['JavaScript', 'HTML', 'CSS'])
+    assert.deepEqual(extractSkillsFromText('Microsoft Excel Essentials'), ['Microsoft Excel'])
+    assert.deepEqual(extractSkillsFromText('Power BI Fundamentals'), ['Power BI'])
   })
 })

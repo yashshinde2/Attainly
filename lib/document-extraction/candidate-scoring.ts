@@ -44,6 +44,7 @@ const BASE_SOURCE_SCORES: Record<string, number> = {
   'label-expiry': 88,
   'pdf-link': 82,
   'known-issuer': 86,
+  'skill-banner': 86,
   'context': 78,
   'url': 78,
   'heading-subline': 68,
