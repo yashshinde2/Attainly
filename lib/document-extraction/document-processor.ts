@@ -14,6 +14,11 @@ import { ocrWorkerManager } from './worker-manager'
 import { prepareImageForOcr } from './image-processor'
 import { extractPdfDocument } from './pdf-extractor'
 import { extractCertificationFields } from './extractors/certification'
+import {
+  extractAchievementFields,
+  type AchievementExtractionOutput,
+} from './extractors/achievement'
+import type { AchievementCategoryConfigLike } from '@/lib/classifications/catalog'
 import { normalizeExtractedText } from './ocr-engine'
 import { detectQrVerificationUrls } from './qr-extractor'
 
@@ -229,6 +234,46 @@ export async function extractCertificationFromFile(
     })
 
     const fields = extractCertificationFields(document)
+
+    options.onProgress?.({
+      stage: 'ready',
+      message: 'Ready for review',
+      ratio: 1,
+    })
+
+    return {
+      document,
+      fields,
+      processingMs: Math.round(performance.now() - start),
+    }
+  } finally {
+    if (controller) {
+      ocrWorkerManager.endOperation(controller)
+    }
+  }
+}
+
+export async function extractAchievementFromFile(
+  options: ProcessDocumentOptions & {
+    categories?: readonly AchievementCategoryConfigLike[]
+  },
+): Promise<AchievementExtractionOutput> {
+  const controller = options.signal ? null : ocrWorkerManager.beginOperation()
+  const activeSignal = options.signal ?? controller?.signal
+
+  try {
+    const start = performance.now()
+    const document = await processDocumentFile({
+      ...options,
+      signal: activeSignal,
+    })
+
+    options.onProgress?.({
+      stage: 'identifying-fields',
+      message: 'Identifying achievement details…',
+    })
+
+    const fields = extractAchievementFields(document, options.categories ?? [])
 
     options.onProgress?.({
       stage: 'ready',

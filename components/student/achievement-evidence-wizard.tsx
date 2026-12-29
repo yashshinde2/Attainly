@@ -1,8 +1,10 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSession } from 'next-auth/react'
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -19,6 +21,20 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { ExtractionProgress } from '@/components/document-extraction/extraction-progress'
+import {
+  FieldOriginPill,
+  InlineFieldSuggestion,
+} from '@/components/document-extraction/inline-field-assist'
+import {
+  ExtractionCancelledError,
+  type ExtractionLanguageMode,
+  type ExtractionProgressEvent,
+  type ExtractionStage,
+  type FieldOrigin,
+} from '@/lib/document-extraction/types'
+import type { AchievementExtractionOutput } from '@/lib/document-extraction/extractors/achievement'
+import { ocrWorkerManager } from '@/lib/document-extraction/worker-manager'
 import { mapConfigToLegacyCategory } from '@/lib/classification'
 import {
   ACHIEVEMENT_DISCOVERY_GROUPS,
@@ -216,6 +232,7 @@ export function AchievementEvidenceWizard({
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const router = useRouter()
+  const { data: session } = useSession()
   const clientDraftIdRef = useRef<string>(
     initialHydratedDraft?.id ??
       (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -307,6 +324,244 @@ export function AchievementEvidenceWizard({
   const [notice, setNotice] = useState<string | null>(
     initialHydratedDraft ? `Resumed draft: ${initialHydratedDraft.title || 'Untitled draft'}` : null,
   )
+
+  // Lazy Achievement OCR state (independent from upload & draft locks)
+  type AchFieldKey =
+    | 'title'
+    | 'categoryCode'
+    | 'subcategory'
+    | 'organizer'
+    | 'awardedAt'
+    | 'status'
+    | 'participationLevel'
+    | 'teamType'
+    | 'teamName'
+    | 'result'
+    | 'description'
+  const emptyOrigins: Record<AchFieldKey, FieldOrigin> = {
+    title: initialHydratedDraft?.title ? 'manual' : 'empty',
+    categoryCode: initialHydratedDraft?.categoryCode ? 'manual' : 'empty',
+    subcategory: initialHydratedDraft?.subcategory ? 'manual' : 'empty',
+    organizer: initialHydratedDraft?.organizer ? 'manual' : 'empty',
+    awardedAt: initialHydratedDraft?.awardedAt ? 'manual' : 'empty',
+    status: initialHydratedDraft?.status ? 'manual' : 'empty',
+    participationLevel: initialHydratedDraft?.participationLevel ? 'manual' : 'empty',
+    teamType: initialHydratedDraft?.teamType ? 'manual' : 'empty',
+    teamName: initialHydratedDraft?.teamName ? 'manual' : 'empty',
+    result: initialHydratedDraft?.result ? 'manual' : 'empty',
+    description: initialHydratedDraft?.description ? 'manual' : 'empty',
+  }
+  const [ocrFile, setOcrFile] = useState<File | null>(null)
+  const [ocrLanguage, setOcrLanguage] = useState<ExtractionLanguageMode>('eng')
+  const [ocrStage, setOcrStage] = useState<ExtractionStage>('idle')
+  const [ocrProgress, setOcrProgress] = useState<ExtractionProgressEvent | null>(null)
+  const [ocrError, setOcrError] = useState<string | null>(null)
+  const [ocrOutput, setOcrOutput] = useState<AchievementExtractionOutput | null>(null)
+  const [ocrTone, setOcrTone] = useState<'success' | 'warning' | 'neutral'>('neutral')
+  const [fieldOrigins, setFieldOrigins] = useState<Record<AchFieldKey, FieldOrigin>>(emptyOrigins)
+  const [fieldConfidences, setFieldConfidences] = useState<Partial<Record<AchFieldKey, number>>>({})
+  const [dismissedSug, setDismissedSug] = useState<Partial<Record<AchFieldKey, boolean>>>({})
+  const ocrRunIdRef = useRef(0)
+  const originsRef = useRef(fieldOrigins)
+  const confsRef = useRef(fieldConfidences)
+  const valuesRef = useRef({
+    title,
+    categoryCode,
+    subcategory,
+    organizer,
+    awardedAt,
+    status,
+    participationLevel,
+    teamType,
+    teamName,
+    result,
+    description,
+  })
+  useEffect(() => { originsRef.current = fieldOrigins }, [fieldOrigins])
+  useEffect(() => { confsRef.current = fieldConfidences }, [fieldConfidences])
+  useEffect(() => {
+    valuesRef.current = {
+      title,
+      categoryCode,
+      subcategory,
+      organizer,
+      awardedAt,
+      status,
+      participationLevel,
+      teamType,
+      teamName,
+      result,
+      description,
+    }
+  }, [title, categoryCode, subcategory, organizer, awardedAt, status, participationLevel, teamType, teamName, result, description])
+
+  useEffect(() => {
+    return () => {
+      ocrRunIdRef.current += 1
+      ocrWorkerManager.cancelActive()
+    }
+  }, [])
+
+  const applyFieldValue = useCallback((key: AchFieldKey, value: string) => {
+    switch (key) {
+      case 'title': setTitle(value); break
+      case 'categoryCode': setCategoryCode(value); break
+      case 'subcategory': setSubcategory(value); break
+      case 'organizer': setOrganizer(value); break
+      case 'awardedAt': setAwardedAt(value); break
+      case 'status': setStatus(value === 'WINNER' ? 'WINNER' : 'PARTICIPATION'); break
+      case 'participationLevel': setParticipationLevel(value); break
+      case 'teamType': setTeamType(value === 'TEAM' ? 'TEAM' : 'INDIVIDUAL'); break
+      case 'teamName': setTeamName(value); break
+      case 'result': setResult(value); break
+      case 'description': setDescription(value); break
+    }
+  }, [])
+
+  const markManual = useCallback((key: AchFieldKey, val: string) => {
+    setFieldOrigins((prev) => {
+      const cur = prev[key]
+      if (!val.trim()) return { ...prev, [key]: 'empty' }
+      if (cur === 'auto-extracted' || cur === 'accepted-suggestion') return { ...prev, [key]: 'manual-corrected' }
+      if (cur === 'empty') return { ...prev, [key]: 'manual' }
+      return prev
+    })
+  }, [])
+
+  const acceptSuggestion = useCallback((key: AchFieldKey, value: string) => {
+    if (key === 'categoryCode') {
+      const nextCat = categoryOptions.find((c) => c.code === value)
+      setCategoryCode(value)
+      if (subcategory && !(nextCat?.subcategories ?? []).some((s) => s.toLowerCase() === subcategory.toLowerCase())) {
+        setSubcategory('')
+      }
+    } else if (key === 'subcategory' && ocrOutput?.fields.categoryCode?.value) {
+      // Ensure parent category is selected before applying child subcategory
+      const parentCode = ocrOutput.fields.categoryCode.value
+      setCategoryCode(parentCode)
+      setFieldOrigins((prev) => ({ ...prev, categoryCode: 'accepted-suggestion' }))
+      setDismissedSug((prev) => ({ ...prev, categoryCode: true }))
+      setSubcategory(value)
+    } else {
+      applyFieldValue(key, value)
+    }
+    setFieldOrigins((prev) => ({ ...prev, [key]: 'accepted-suggestion' }))
+    setDismissedSug((prev) => ({ ...prev, [key]: true }))
+  }, [applyFieldValue, categoryOptions, ocrOutput, subcategory])
+
+  const clearMachineFields = useCallback(() => {
+    const origins = originsRef.current
+    const nextOrigins = { ...origins }
+    const nextConfs = { ...confsRef.current }
+    for (const k of Object.keys(origins) as AchFieldKey[]) {
+      if (origins[k] === 'auto-extracted' || origins[k] === 'accepted-suggestion') {
+        if (k !== 'categoryCode' && k !== 'status' && k !== 'teamType') {
+          applyFieldValue(k, '')
+        }
+        nextOrigins[k] = 'empty'
+        delete nextConfs[k]
+      }
+    }
+    setFieldOrigins(nextOrigins)
+    setFieldConfidences(nextConfs)
+    setDismissedSug({})
+  }, [applyFieldValue])
+
+  const runAchievementOcr = useCallback(async (file: File, lang: ExtractionLanguageMode, opts?: { enhanceScan?: boolean }) => {
+    const runId = ++ocrRunIdRef.current
+    setOcrError(null)
+    setOcrOutput(null)
+    setDismissedSug({})
+    setOcrStage('preparing')
+    setOcrProgress({ stage: 'preparing', message: opts?.enhanceScan ? 'Enhancing scan contrast…' : 'Preparing certificate…' })
+
+    try {
+      const { extractAchievementFromFile } = await import('@/lib/document-extraction/document-processor')
+      const out = await extractAchievementFromFile({
+        file,
+        language: lang,
+        enhanceScan: opts?.enhanceScan,
+        categories,
+        onProgress: (ev) => {
+          if (ocrRunIdRef.current !== runId) return
+          setOcrStage(ev.stage)
+          setOcrProgress(ev)
+        },
+      })
+      if (ocrRunIdRef.current !== runId) return
+      setOcrOutput(out)
+
+      const f = out.fields
+      const curOrigins = originsRef.current
+      const curConfs = confsRef.current
+      const curVals = valuesRef.current
+      const nextOrigins = { ...curOrigins }
+      const nextConfs = { ...curConfs }
+
+      const entries: Array<{ key: AchFieldKey; val: string; state: 'extracted' | 'needs-review' | 'manual'; conf: number }> = [
+        { key: 'title', val: f.title?.value ?? '', state: f.title?.state ?? 'manual', conf: f.title?.confidence ?? out.document.confidence ?? 0 },
+        { key: 'organizer', val: f.organizer?.value ?? '', state: f.organizer?.state ?? 'manual', conf: f.organizer?.confidence ?? out.document.confidence ?? 0 },
+        { key: 'awardedAt', val: f.awardedAt?.value ?? '', state: f.awardedAt?.state ?? 'manual', conf: f.awardedAt?.confidence ?? out.document.confidence ?? 0 },
+        { key: 'status', val: f.status?.value ?? '', state: f.status?.state ?? 'manual', conf: f.status?.confidence ?? out.document.confidence ?? 0 },
+        { key: 'categoryCode', val: f.categoryCode?.value ?? '', state: f.categoryCode?.state ?? 'manual', conf: f.categoryCode?.confidence ?? 0 },
+        { key: 'subcategory', val: f.subcategory?.value ?? '', state: f.subcategory?.state ?? 'manual', conf: f.subcategory?.confidence ?? 0 },
+        { key: 'participationLevel', val: f.participationLevel?.value ?? '', state: f.participationLevel?.state ?? 'manual', conf: f.participationLevel?.confidence ?? 0 },
+        { key: 'teamType', val: f.teamType?.value ?? '', state: f.teamType?.state ?? 'manual', conf: f.teamType?.confidence ?? 0 },
+        { key: 'teamName', val: f.teamName?.value ?? '', state: f.teamName?.state ?? 'manual', conf: f.teamName?.confidence ?? 0 },
+        { key: 'result', val: f.result?.value ?? '', state: f.result?.state ?? 'manual', conf: f.result?.confidence ?? 0 },
+        { key: 'description', val: f.description?.value ?? '', state: f.description?.state ?? 'manual', conf: f.description?.confidence ?? 0 },
+      ]
+
+      let filled = 0
+      let review = 0
+      for (const e of entries) {
+        if (!e.val.trim()) continue
+        const origin = curOrigins[e.key]
+        const isProtected = origin === 'manual' || origin === 'manual-corrected' || origin === 'accepted-suggestion'
+        if (e.state === 'extracted') {
+          const isEmptyOrDefault = !curVals[e.key].trim() || (origin === 'empty' && (e.key === 'status' || e.key === 'teamType'))
+          const canUpgrade = origin === 'auto-extracted' && e.conf > (curConfs[e.key] ?? 0)
+          if (!isProtected && (isEmptyOrDefault || canUpgrade)) {
+            applyFieldValue(e.key, e.val)
+            nextOrigins[e.key] = 'auto-extracted'
+            nextConfs[e.key] = e.conf
+            filled += 1
+          }
+        } else if (e.state === 'needs-review' && !isProtected) {
+          review += 1
+        }
+      }
+      setFieldOrigins(nextOrigins)
+      setFieldConfidences(nextConfs)
+
+      const tone = filled === 0 && review === 0 ? 'warning' : review > 0 ? 'warning' : 'success'
+      setOcrTone(tone)
+      setOcrStage('ready')
+      setOcrProgress({
+        stage: 'ready',
+        ratio: 1,
+        message:
+          filled === 0 && review === 0
+            ? 'Could not confidently extract achievement details — enter manually in Step 2'
+            : filled > 0 && review > 0
+              ? `${filled} field${filled === 1 ? '' : 's'} filled automatically · ${review} suggestion${review === 1 ? '' : 's'} ${review === 1 ? 'needs' : 'need'} review`
+              : filled > 0
+                ? `${filled} field${filled === 1 ? '' : 's'} filled automatically — review details before submitting`
+                : `${review} suggestion${review === 1 ? '' : 's'} ${review === 1 ? 'needs' : 'need'} review in Step 2`,
+      })
+    } catch (err) {
+      if (ocrRunIdRef.current !== runId) return
+      if (err instanceof ExtractionCancelledError) {
+        setOcrStage('cancelled')
+        setOcrProgress({ stage: 'cancelled', message: 'Reading cancelled' })
+        setOcrError('You can retry reading or enter achievement details manually.')
+        return
+      }
+      setOcrStage('error')
+      setOcrProgress({ stage: 'error', message: 'Unable to read certificate' })
+      setOcrError(err instanceof Error ? err.message : 'Unable to read certificate.')
+    }
+  }, [applyFieldValue, categories])
   const isBusy = uploadingCert || uploadingPhoto || saving || submitting
   const isDirty =
     saveState !== 'saved' &&
@@ -334,6 +589,13 @@ export function AchievementEvidenceWizard({
 
   async function handleCertFile(file: File | undefined) {
     if (!file || operationLockRef.current) return
+    // Start local OCR independently of upload so evidence upload never blocks reading
+    ocrRunIdRef.current += 1
+    ocrWorkerManager.cancelActive()
+    clearMachineFields()
+    setOcrFile(file)
+    void runAchievementOcr(file, ocrLanguage)
+
     operationLockRef.current = true
     setUploadingCert(true)
     setError(null)
@@ -685,6 +947,35 @@ export function AchievementEvidenceWizard({
             </button>
           </div>
 
+          <ExtractionProgress
+            stage={ocrStage}
+            progress={ocrProgress}
+            language={ocrLanguage}
+            errorMessage={ocrError}
+            fileName={ocrFile?.name ?? certDoc?.originalFilename}
+            durationMs={ocrOutput?.processingMs}
+            resultTone={ocrTone}
+            canImproveScan={Boolean(ocrFile)}
+            onLanguageChange={(nextLang) => {
+              setOcrLanguage(nextLang)
+              if (ocrFile) void runAchievementOcr(ocrFile, nextLang)
+            }}
+            onCancel={() => {
+              ocrRunIdRef.current += 1
+              ocrWorkerManager.cancelActive()
+              setOcrStage('cancelled')
+              setOcrProgress({ stage: 'cancelled', message: 'Reading cancelled' })
+              setOcrError('You can retry or enter achievement details manually.')
+            }}
+            onRetry={() => {
+              if (ocrFile) void runAchievementOcr(ocrFile, ocrLanguage)
+            }}
+            onImproveScan={() => {
+              if (ocrFile) void runAchievementOcr(ocrFile, ocrLanguage, { enhanceScan: true })
+            }}
+            onEnterManually={() => setStep(2)}
+          />
+
           {certDoc && certUrl && (
             <div className="rounded-xl border border-border bg-background p-3 space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -739,7 +1030,17 @@ export function AchievementEvidenceWizard({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCertDoc(null)}
+                    onClick={() => {
+                      ocrRunIdRef.current += 1
+                      ocrWorkerManager.cancelActive()
+                      clearMachineFields()
+                      setOcrFile(null)
+                      setOcrOutput(null)
+                      setOcrStage('idle')
+                      setOcrProgress(null)
+                      setOcrError(null)
+                      setCertDoc(null)
+                    }}
                     className="rounded-lg border border-destructive/30 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
                   >
                     Remove
@@ -795,9 +1096,24 @@ export function AchievementEvidenceWizard({
                       key={d.id}
                       type="button"
                       onClick={() => {
+                        ocrRunIdRef.current += 1
+                        ocrWorkerManager.cancelActive()
+                        clearMachineFields()
                         setCertDoc(d)
                         setPreviewRotation(0)
                         setShowDocPicker(false)
+                        void (async () => {
+                          try {
+                            const res = await fetch(inlineDocUrl(d.pathname), { credentials: 'same-origin', cache: 'no-store' })
+                            if (!res.ok) return
+                            const blob = await res.blob()
+                            const file = new File([blob], d.originalFilename, { type: d.mimeType || blob.type })
+                            setOcrFile(file)
+                            void runAchievementOcr(file, ocrLanguage)
+                          } catch {
+                            // Keep manual entry available if OCR byte fetch fails
+                          }
+                        })()
                       }}
                       className="flex w-full items-center justify-between px-2 py-2 text-left text-xs hover:bg-muted/50"
                     >
@@ -815,12 +1131,54 @@ export function AchievementEvidenceWizard({
       {/* STEP 2 — DETAILS */}
       {step === 2 && (
         <div className="grid gap-3 sm:grid-cols-2 text-xs">
+          {ocrOutput?.fields.recipientName?.value &&
+            session?.user?.name &&
+            !ocrOutput.fields.recipientName.value
+              .toLowerCase()
+              .split(/\s+/)
+              .filter((t) => t.length > 2)
+              .some((tok) => session.user!.name!.toLowerCase().includes(tok)) && (
+              <div
+                role="alert"
+                className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+              >
+                <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Certificate recipient appears to be <strong>{ocrOutput.fields.recipientName.value}</strong>, which differs from your account name ({session.user.name}). Verify this achievement belongs to you or your team.
+                </span>
+              </div>
+            )}
           <div className="sm:col-span-2">
-            <label htmlFor="wiz-title" className="block text-[11px] font-medium text-muted-foreground mb-1">Achievement Title *</label>
-            <input id="wiz-title" value={title} onChange={(e) => setTitle(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Smart India Hackathon Finalist" />
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-title" className="block text-[11px] font-medium text-muted-foreground">Achievement Title *</label>
+              <FieldOriginPill
+                origin={fieldOrigins.title}
+                needsReview={Boolean(ocrOutput?.fields.title?.state === 'needs-review' && !dismissedSug.title && (fieldOrigins.title === 'empty' || fieldOrigins.title === 'auto-extracted'))}
+              />
+            </div>
+            <input
+              id="wiz-title"
+              value={title}
+              onChange={(e) => { setTitle(e.target.value); markManual('title', e.target.value) }}
+              className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs"
+              placeholder="Smart India Hackathon Finalist"
+            />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.title}
+              displayValue={ocrOutput?.fields.title?.value ?? ''}
+              dismissed={Boolean(dismissedSug.title || fieldOrigins.title === 'manual' || fieldOrigins.title === 'manual-corrected' || fieldOrigins.title === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('title', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, title: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-cat-code" className="block text-[11px] font-medium text-muted-foreground mb-1">Category *</label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-cat-code" className="block text-[11px] font-medium text-muted-foreground">Category *</label>
+              <FieldOriginPill
+                origin={fieldOrigins.categoryCode}
+                needsReview={Boolean(ocrOutput?.fields.categoryCode?.state === 'needs-review' && !dismissedSug.categoryCode && fieldOrigins.categoryCode === 'empty')}
+              />
+            </div>
             <SmartSelect
               id="wiz-cat-code"
               name="categoryCode"
@@ -832,11 +1190,14 @@ export function AchievementEvidenceWizard({
                 if (pathMatch?.targetCategoryCode && pathMatch?.targetSubcategory) {
                   setCategoryCode(pathMatch.targetCategoryCode)
                   setSubcategory(pathMatch.targetSubcategory)
+                  markManual('categoryCode', pathMatch.targetCategoryCode)
+                  markManual('subcategory', pathMatch.targetSubcategory)
                   setError(null)
                   return
                 }
                 const nextCat = categoryOptions.find((c) => c.code === nextCode)
                 setCategoryCode(nextCode)
+                markManual('categoryCode', nextCode)
                 setError(null)
                 if (
                   subcategory &&
@@ -850,11 +1211,24 @@ export function AchievementEvidenceWizard({
               placeholder="Select category…"
               searchPlaceholder="Search category or subcategory…"
             />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.categoryCode}
+              displayValue={ocrOutput?.fields.categoryCode?.value ?? ''}
+              dismissed={Boolean(dismissedSug.categoryCode || fieldOrigins.categoryCode === 'manual' || fieldOrigins.categoryCode === 'manual-corrected' || fieldOrigins.categoryCode === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('categoryCode', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, categoryCode: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-subcat" className="block text-[11px] font-medium text-muted-foreground mb-1">
-              Subcategory (optional)
-            </label>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-subcat" className="block text-[11px] font-medium text-muted-foreground">
+                Subcategory (optional)
+              </label>
+              <FieldOriginPill
+                origin={fieldOrigins.subcategory}
+                needsReview={Boolean(ocrOutput?.fields.subcategory?.state === 'needs-review' && !dismissedSug.subcategory && fieldOrigins.subcategory === 'empty')}
+              />
+            </div>
             {subcategoryOptions.length > 0 ? (
               <SmartSelect
                 id="wiz-subcat"
@@ -863,6 +1237,7 @@ export function AchievementEvidenceWizard({
                 value={subcategory}
                 onChange={(val) => {
                   setSubcategory(val)
+                  markManual('subcategory', val)
                   setError(null)
                 }}
                 options={subcategoryOptions}
@@ -874,58 +1249,169 @@ export function AchievementEvidenceWizard({
               <input
                 id="wiz-subcat"
                 value={subcategory}
-                onChange={(e) => setSubcategory(e.target.value)}
+                onChange={(e) => { setSubcategory(e.target.value); markManual('subcategory', e.target.value) }}
                 className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs"
                 placeholder="Optional specific type"
               />
             )}
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.subcategory}
+              displayValue={ocrOutput?.fields.subcategory?.value ?? ''}
+              dismissed={Boolean(dismissedSug.subcategory || fieldOrigins.subcategory === 'manual' || fieldOrigins.subcategory === 'manual-corrected' || fieldOrigins.subcategory === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('subcategory', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, subcategory: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-org" className="block text-[11px] font-medium text-muted-foreground mb-1">Organizer *</label>
-            <input id="wiz-org" value={organizer} onChange={(e) => setOrganizer(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Ministry of Education / IEEE" />
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-org" className="block text-[11px] font-medium text-muted-foreground">Organizer *</label>
+              <FieldOriginPill
+                origin={fieldOrigins.organizer}
+                needsReview={Boolean(ocrOutput?.fields.organizer?.state === 'needs-review' && !dismissedSug.organizer && (fieldOrigins.organizer === 'empty' || fieldOrigins.organizer === 'auto-extracted'))}
+              />
+            </div>
+            <input id="wiz-org" value={organizer} onChange={(e) => { setOrganizer(e.target.value); markManual('organizer', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="Ministry of Education / IEEE" />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.organizer}
+              displayValue={ocrOutput?.fields.organizer?.value ?? ''}
+              dismissed={Boolean(dismissedSug.organizer || fieldOrigins.organizer === 'manual' || fieldOrigins.organizer === 'manual-corrected' || fieldOrigins.organizer === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('organizer', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, organizer: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-date" className="block text-[11px] font-medium text-muted-foreground mb-1">Achievement Date *</label>
-            <input id="wiz-date" type="date" value={awardedAt} onChange={(e) => setAwardedAt(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-date" className="block text-[11px] font-medium text-muted-foreground">Achievement Date *</label>
+              <FieldOriginPill
+                origin={fieldOrigins.awardedAt}
+                needsReview={Boolean(ocrOutput?.fields.awardedAt?.state === 'needs-review' && !dismissedSug.awardedAt && (fieldOrigins.awardedAt === 'empty' || fieldOrigins.awardedAt === 'auto-extracted'))}
+              />
+            </div>
+            <input id="wiz-date" type="date" value={awardedAt} onChange={(e) => { setAwardedAt(e.target.value); markManual('awardedAt', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.awardedAt}
+              displayValue={ocrOutput?.fields.awardedAt?.value ?? ''}
+              dismissed={Boolean(dismissedSug.awardedAt || fieldOrigins.awardedAt === 'manual' || fieldOrigins.awardedAt === 'manual-corrected' || fieldOrigins.awardedAt === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('awardedAt', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, awardedAt: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-status" className="block text-[11px] font-medium text-muted-foreground mb-1">Status *</label>
-            <select id="wiz-status" value={status} onChange={(e) => setStatus(e.target.value === 'WINNER' ? 'WINNER' : 'PARTICIPATION')} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-status" className="block text-[11px] font-medium text-muted-foreground">Status *</label>
+              <FieldOriginPill
+                origin={fieldOrigins.status}
+                needsReview={Boolean(ocrOutput?.fields.status?.state === 'needs-review' && !dismissedSug.status && (fieldOrigins.status === 'empty' || fieldOrigins.status === 'auto-extracted'))}
+              />
+            </div>
+            <select id="wiz-status" value={status} onChange={(e) => { const v = e.target.value === 'WINNER' ? 'WINNER' : 'PARTICIPATION'; setStatus(v); markManual('status', v) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
               <option value="PARTICIPATION">Participation</option>
               <option value="WINNER">Winner</option>
             </select>
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.status}
+              displayValue={ocrOutput?.fields.status?.value ?? ''}
+              dismissed={Boolean(dismissedSug.status || fieldOrigins.status === 'manual' || fieldOrigins.status === 'manual-corrected' || fieldOrigins.status === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('status', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, status: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-level" className="block text-[11px] font-medium text-muted-foreground mb-1">Participation Level</label>
-            <select id="wiz-level" value={participationLevel} onChange={(e) => setParticipationLevel(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-level" className="block text-[11px] font-medium text-muted-foreground">Participation Level</label>
+              <FieldOriginPill
+                origin={fieldOrigins.participationLevel}
+                needsReview={Boolean(ocrOutput?.fields.participationLevel?.state === 'needs-review' && !dismissedSug.participationLevel && fieldOrigins.participationLevel === 'empty')}
+              />
+            </div>
+            <select id="wiz-level" value={participationLevel} onChange={(e) => { setParticipationLevel(e.target.value); markManual('participationLevel', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
               <option value="">Select level</option>
               {PARTICIPATION_LEVEL_OPTIONS.map((o) => (
                 <option key={o.code} value={o.code}>{o.label}</option>
               ))}
             </select>
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.participationLevel}
+              displayValue={ocrOutput?.fields.participationLevel?.value ?? ''}
+              dismissed={Boolean(dismissedSug.participationLevel || fieldOrigins.participationLevel === 'manual' || fieldOrigins.participationLevel === 'manual-corrected' || fieldOrigins.participationLevel === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('participationLevel', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, participationLevel: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="wiz-team-type" className="block text-[11px] font-medium text-muted-foreground mb-1">Participation Type</label>
-            <select id="wiz-team-type" value={teamType} onChange={(e) => setTeamType(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-team-type" className="block text-[11px] font-medium text-muted-foreground">Participation Type</label>
+              <FieldOriginPill
+                origin={fieldOrigins.teamType}
+                needsReview={Boolean(ocrOutput?.fields.teamType?.state === 'needs-review' && !dismissedSug.teamType && fieldOrigins.teamType === 'empty')}
+              />
+            </div>
+            <select id="wiz-team-type" value={teamType} onChange={(e) => { setTeamType(e.target.value); markManual('teamType', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
               <option value="INDIVIDUAL">Individual</option>
               <option value="TEAM">Team</option>
             </select>
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.teamType}
+              displayValue={ocrOutput?.fields.teamType?.value ?? ''}
+              dismissed={Boolean(dismissedSug.teamType || fieldOrigins.teamType === 'manual' || fieldOrigins.teamType === 'manual-corrected' || fieldOrigins.teamType === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('teamType', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, teamType: true }))}
+            />
           </div>
           {teamType === 'TEAM' && (
             <div>
-              <label htmlFor="wiz-team-name" className="block text-[11px] font-medium text-muted-foreground mb-1">Team Name</label>
-              <input id="wiz-team-name" value={teamName} onChange={(e) => setTeamName(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+                <label htmlFor="wiz-team-name" className="block text-[11px] font-medium text-muted-foreground">Team Name</label>
+                <FieldOriginPill
+                  origin={fieldOrigins.teamName}
+                  needsReview={Boolean(ocrOutput?.fields.teamName?.state === 'needs-review' && !dismissedSug.teamName && fieldOrigins.teamName === 'empty')}
+                />
+              </div>
+              <input id="wiz-team-name" value={teamName} onChange={(e) => { setTeamName(e.target.value); markManual('teamName', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" />
+              <InlineFieldSuggestion
+                candidate={ocrOutput?.fields.teamName}
+                displayValue={ocrOutput?.fields.teamName?.value ?? ''}
+                dismissed={Boolean(dismissedSug.teamName || fieldOrigins.teamName === 'manual' || fieldOrigins.teamName === 'manual-corrected' || fieldOrigins.teamName === 'accepted-suggestion')}
+                onAccept={(v) => acceptSuggestion('teamName', v)}
+                onDismiss={() => setDismissedSug((p) => ({ ...p, teamName: true }))}
+              />
             </div>
           )}
           {status === 'WINNER' && (
             <div>
-              <label htmlFor="wiz-result" className="block text-[11px] font-medium text-muted-foreground mb-1">Position / Result</label>
-              <input id="wiz-result" value={result} onChange={(e) => setResult(e.target.value)} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="First Place / Gold Medal" />
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+                <label htmlFor="wiz-result" className="block text-[11px] font-medium text-muted-foreground">Position / Result</label>
+                <FieldOriginPill
+                  origin={fieldOrigins.result}
+                  needsReview={Boolean(ocrOutput?.fields.result?.state === 'needs-review' && !dismissedSug.result && fieldOrigins.result === 'empty')}
+                />
+              </div>
+              <input id="wiz-result" value={result} onChange={(e) => { setResult(e.target.value); markManual('result', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs" placeholder="First Place / Gold Medal" />
+              <InlineFieldSuggestion
+                candidate={ocrOutput?.fields.result}
+                displayValue={ocrOutput?.fields.result?.value ?? ''}
+                dismissed={Boolean(dismissedSug.result || fieldOrigins.result === 'manual' || fieldOrigins.result === 'manual-corrected' || fieldOrigins.result === 'accepted-suggestion')}
+                onAccept={(v) => acceptSuggestion('result', v)}
+                onDismiss={() => setDismissedSug((p) => ({ ...p, result: true }))}
+              />
             </div>
           )}
           <div className="sm:col-span-2">
-            <label htmlFor="wiz-desc" className="block text-[11px] font-medium text-muted-foreground mb-1">Description</label>
-            <textarea id="wiz-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <label htmlFor="wiz-desc" className="block text-[11px] font-medium text-muted-foreground">Description</label>
+              <FieldOriginPill
+                origin={fieldOrigins.description}
+                needsReview={Boolean(ocrOutput?.fields.description?.state === 'needs-review' && !dismissedSug.description && fieldOrigins.description === 'empty')}
+              />
+            </div>
+            <textarea id="wiz-desc" rows={2} value={description} onChange={(e) => { setDescription(e.target.value); markManual('description', e.target.value) }} className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs" />
+            <InlineFieldSuggestion
+              candidate={ocrOutput?.fields.description}
+              displayValue={ocrOutput?.fields.description?.value ?? ''}
+              dismissed={Boolean(dismissedSug.description || fieldOrigins.description === 'manual' || fieldOrigins.description === 'manual-corrected' || fieldOrigins.description === 'accepted-suggestion')}
+              onAccept={(v) => acceptSuggestion('description', v)}
+              onDismiss={() => setDismissedSug((p) => ({ ...p, description: true }))}
+            />
           </div>
         </div>
       )}

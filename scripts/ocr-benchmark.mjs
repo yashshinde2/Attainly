@@ -290,7 +290,8 @@ async function main() {
       incorrectAuto: 0,
       correctReview: 0,
       incorrectReview: 0,
-      fpAbsent: 0,
+      fpAutoAbsent: 0,
+      fpReviewAbsent: 0,
       missing: 0,
       absent: 0,
       unannotated: 0,
@@ -321,7 +322,10 @@ async function main() {
         const state = r.fields?.[f]?.state || 'missing'
         if (!expVal) {
           gtStats[f].absent += 1
-          if (predVal) gtStats[f].fpAbsent += 1
+          if (predVal) {
+            if (state === 'extracted') gtStats[f].fpAutoAbsent += 1
+            else gtStats[f].fpReviewAbsent += 1
+          }
           continue
         }
         if (!predVal) {
@@ -341,10 +345,11 @@ async function main() {
     for (const f of fieldNames) {
       const s = gtStats[f]
       const tp = s.correctAuto + s.correctReview
-      const fp = s.incorrectAuto + s.incorrectReview + s.fpAbsent
-      const fn = s.missing + s.processingFailed
-      const totalExpected = tp + s.incorrectAuto + s.incorrectReview + fn
-      const autoTotal = s.correctAuto + s.incorrectAuto
+      // An incorrect prediction for a present single-value field counts as BOTH FP and FN for exact-match P/R
+      const fp = s.incorrectAuto + s.incorrectReview + s.fpAutoAbsent + s.fpReviewAbsent
+      const fn = s.missing + s.processingFailed + s.incorrectAuto + s.incorrectReview
+      const totalExpected = tp + fn
+      const autoTotal = s.correctAuto + s.incorrectAuto + s.fpAutoAbsent
       s.precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : null
       s.recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : null
       s.f1 = s.precision !== null && s.recall !== null && s.precision + s.recall > 0
