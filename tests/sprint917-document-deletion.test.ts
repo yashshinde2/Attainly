@@ -101,6 +101,21 @@ describe('Sprint 9.1.7 — Safe Document Deletion under attainly_runtime', () =>
         assert.equal(otherRes.status, 403)
       }
 
+      // 3b. Reviewer with record:verify ALONE must NEVER be allowed to delete another user's document (403)
+      if (otherUser) {
+        const reviewerRes = await deleteSingleDocumentForPrincipal(
+          {
+            userId: otherUser.id,
+            institutionId: student.institutionId,
+            roleId: 'role_coordinator',
+            permissions: ['record:verify', 'document:read_own', 'document:upload'],
+          },
+          d1.id,
+        )
+        assert.equal(reviewerRes.ok, false)
+        assert.equal(reviewerRes.status, 403)
+      }
+
       // 4. Deleting d1 removes ONLY d1, preserving d2 and d3
       const del1 = await deleteSingleDocumentForPrincipal(ownerPrincipal, d1.id)
       assert.equal(del1.ok, true)

@@ -48,6 +48,46 @@ export function canAccessDocument(input: {
   return true
 }
 
+/**
+ * Pure authorization check for document deletion:
+ * - Same institution is ALWAYS required.
+ * - Own document: allowed when the user can upload/manage own documents (document:upload or document:read_own).
+ * - Another user's document: requires explicit administrative permission (institution:manage or user:manage)
+ *   and matching department scope if restricted. `record:verify` alone NEVER authorizes deletion.
+ */
+export function canDeleteDocument(input: {
+  principal: AuthenticatedPrincipal
+  docInstitutionId: string
+  docOwnerUserId: string
+  allowedDepartmentIds?: string[] | null
+  docDepartmentId?: string | null
+}): boolean {
+  if (input.principal.institutionId !== input.docInstitutionId) {
+    return false
+  }
+
+  const isOwner = input.principal.userId === input.docOwnerUserId
+  if (isOwner) {
+    return (
+      input.principal.permissions.includes('document:upload') ||
+      input.principal.permissions.includes('document:read_own')
+    )
+  }
+
+  const hasAdminDeleteAuthority =
+    input.principal.permissions.includes('institution:manage') ||
+    input.principal.permissions.includes('user:manage')
+  if (!hasAdminDeleteAuthority) {
+    return false
+  }
+
+  if (Array.isArray(input.allowedDepartmentIds)) {
+    return Boolean(input.docDepartmentId && input.allowedDepartmentIds.includes(input.docDepartmentId))
+  }
+
+  return true
+}
+
 export class PrismaDocumentRepository {
   async createDocument(input: CreateDocumentInput): Promise<Document> {
     return prisma.document.create({

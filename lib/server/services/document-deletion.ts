@@ -1,7 +1,7 @@
 import 'server-only'
 import { prisma } from '@/lib/server/db'
 import type { AuthenticatedPrincipal } from '@/lib/server/authorization'
-import { canAccessDocument } from '@/lib/server/repositories/document-repository'
+import { canDeleteDocument } from '@/lib/server/repositories/document-repository'
 import { VercelBlobDocumentStorage } from '@/lib/server/repositories/blob-document-storage'
 import { resolveDepartmentScope } from '@/lib/server/services/admin-command'
 
@@ -212,7 +212,7 @@ export async function deleteSingleDocumentForPrincipal(
   }
 
   if (
-    !canAccessDocument({
+    !canDeleteDocument({
       principal,
       docInstitutionId: docRecord.institutionId,
       docOwnerUserId: docRecord.ownerUserId,
