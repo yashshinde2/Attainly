@@ -250,7 +250,15 @@ export function AchievementEvidenceWizard({
   const [certDoc, setCertDoc] = useState<OwnedDocItem | null>(
     initialHydratedDraft?.primaryCertificate ?? null,
   )
-  const [previousCertDoc, setPreviousCertDoc] = useState<OwnedDocItem | null>(null)
+  const [previousSnapshot, setPreviousSnapshot] = useState<{
+    certDoc: OwnedDocItem
+    ocrFile: File | null
+    ocrOutput: AchievementExtractionOutput | null
+    values: Record<string, string>
+    origins: Record<string, FieldOrigin>
+    confidences: Partial<Record<string, number>>
+    dismissed: Partial<Record<string, boolean>>
+  } | null>(null)
   const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null)
   const [replacementUploadFailed, setReplacementUploadFailed] = useState(false)
   const uploadRunIdRef = useRef(0)
@@ -264,7 +272,7 @@ export function AchievementEvidenceWizard({
   // Step 2: Details
   const categoryOptions = buildAchievementCategoryOptions(categories, { forNewRecord: true })
   const pathOptions = buildHierarchicalCategoryPathOptions(categoryOptions)
-  const rawInitCat = initialHydratedDraft?.categoryCode ?? categories[0]?.code ?? 'TECHNICAL'
+  const rawInitCat = initialHydratedDraft?.categoryCode ?? ''
   const rawInitSub = initialHydratedDraft?.subcategory?.trim() ?? ''
   const isRecognizedHackathonPair =
     rawInitCat.toUpperCase() === 'TECHNICAL' &&
@@ -477,12 +485,11 @@ export function AchievementEvidenceWizard({
     const origins = originsRef.current
     const nextOrigins: Record<AchFieldKey, FieldOrigin> = { ...origins }
     const nextConfs: Partial<Record<AchFieldKey, number>> = { ...confsRef.current }
-    const defaultCategory = categories[0]?.code ?? 'TECHNICAL'
 
     for (const k of Object.keys(origins) as AchFieldKey[]) {
       if (origins[k] === 'auto-extracted' || origins[k] === 'accepted-suggestion') {
         if (k === 'categoryCode') {
-          setCategoryCode(defaultCategory)
+          setCategoryCode('')
         } else if (k === 'status') {
           setStatus('PARTICIPATION')
         } else if (k === 'teamType') {
@@ -498,7 +505,7 @@ export function AchievementEvidenceWizard({
     setFieldConfidences(nextConfs)
     setDismissedSug({})
     setOcrOutput(null)
-  }, [applyFieldValue, categories])
+  }, [applyFieldValue])
 
   const runAchievementOcr = useCallback(async (file: File, lang: ExtractionLanguageMode, opts?: { enhanceScan?: boolean }) => {
     const runId = ++ocrRunIdRef.current
@@ -630,7 +637,7 @@ export function AchievementEvidenceWizard({
       const { doc, reusedDuplicate } = await uploadDocumentFile(file)
       if (uploadRunIdRef.current !== uploadRunId) return
       setCertDoc(doc)
-      setPreviousCertDoc(null)
+      setPreviousSnapshot(null)
       setPendingUploadFile(null)
       setReplacementUploadFailed(false)
       setPreviewRotation(0)
@@ -662,7 +669,15 @@ export function AchievementEvidenceWizard({
     existingDocFetchIdRef.current += 1
     existingDocAbortRef.current?.abort()
     if (certDoc && !replacementUploadFailed) {
-      setPreviousCertDoc(certDoc)
+      setPreviousSnapshot({
+        certDoc,
+        ocrFile,
+        ocrOutput,
+        values: { ...valuesRef.current },
+        origins: { ...originsRef.current },
+        confidences: { ...confsRef.current },
+        dismissed: { ...dismissedSug },
+      })
     }
     // Start local OCR independently of upload so evidence upload never blocks reading
     ocrRunIdRef.current += 1
@@ -679,17 +694,37 @@ export function AchievementEvidenceWizard({
     existingDocAbortRef.current?.abort()
     ocrRunIdRef.current += 1
     ocrWorkerManager.cancelActive()
-    clearMachineFields()
-    setCertDoc(previousCertDoc)
-    setPreviousCertDoc(null)
+    if (previousSnapshot) {
+      // Atomically restore previous evidence + form state while preserving deliberate manual edits
+      const currentOrigins = originsRef.current
+      const restoredOrigins = { ...previousSnapshot.origins } as Record<AchFieldKey, FieldOrigin>
+      for (const k of Object.keys(previousSnapshot.values) as AchFieldKey[]) {
+        const curOrigin = currentOrigins[k]
+        if (curOrigin === 'manual' || curOrigin === 'manual-corrected') {
+          restoredOrigins[k] = curOrigin
+          continue
+        }
+        applyFieldValue(k, previousSnapshot.values[k] ?? '')
+      }
+      setCertDoc(previousSnapshot.certDoc)
+      setOcrFile(previousSnapshot.ocrFile)
+      setOcrOutput(previousSnapshot.ocrOutput)
+      setFieldOrigins(restoredOrigins)
+      setFieldConfidences(previousSnapshot.confidences)
+      setDismissedSug(previousSnapshot.dismissed)
+      setNotice(`Restored previous certificate: ${previousSnapshot.certDoc.originalFilename}`)
+    } else {
+      clearMachineFields()
+      setOcrFile(null)
+      setNotice('Replacement cancelled.')
+    }
+    setPreviousSnapshot(null)
     setPendingUploadFile(null)
     setReplacementUploadFailed(false)
-    setOcrFile(null)
     setOcrStage('idle')
     setOcrProgress(null)
     setOcrError(null)
     setError(null)
-    setNotice(previousCertDoc ? `Restored previous certificate: ${previousCertDoc.originalFilename}` : 'Replacement cancelled.')
   }
 
   async function openExistingDocs() {
@@ -866,6 +901,7 @@ export function AchievementEvidenceWizard({
     setError(null)
     if (replacementUploadFailed) { setError('Certificate replacement upload failed. Retry upload or restore the previous certificate before submitting.'); setStep(1); return }
     if (!title.trim()) { setError('Achievement title is required.'); setStep(2); return }
+    if (!categoryCode.trim()) { setError('Achievement category is required.'); setStep(2); return }
     if (!organizer.trim()) { setError('Organizer is required.'); setStep(2); return }
     if (!awardedAt) { setError('Achievement date is required.'); setStep(2); return }
     if (!certDoc) { setError('A valid primary certificate is required before submitting.'); setStep(1); return }
@@ -994,7 +1030,7 @@ export function AchievementEvidenceWizard({
                 onClick={restorePreviousCertificate}
                 className="rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
               >
-                {previousCertDoc ? 'Restore Previous Certificate' : 'Cancel Replacement'}
+                {previousSnapshot ? 'Restore Previous Certificate' : 'Cancel Replacement'}
               </button>
             </div>
           )}
@@ -1053,7 +1089,7 @@ export function AchievementEvidenceWizard({
             fileName={ocrFile?.name ?? certDoc?.originalFilename}
             durationMs={ocrOutput?.processingMs}
             resultTone={ocrTone}
-            canImproveScan={Boolean(ocrFile)}
+            canImproveScan={Boolean(ocrFile || certDoc)}
             onLanguageChange={(nextLang) => {
               setOcrLanguage(nextLang)
               if (ocrFile) void runAchievementOcr(ocrFile, nextLang)
@@ -1066,7 +1102,37 @@ export function AchievementEvidenceWizard({
               setOcrError('You can retry or enter achievement details manually.')
             }}
             onRetry={() => {
-              if (ocrFile) void runAchievementOcr(ocrFile, ocrLanguage)
+              if (ocrFile) {
+                void runAchievementOcr(ocrFile, ocrLanguage)
+              } else if (certDoc) {
+                const fetchId = ++existingDocFetchIdRef.current
+                existingDocAbortRef.current?.abort()
+                const controller = new AbortController()
+                existingDocAbortRef.current = controller
+                setOcrStage('preparing')
+                setOcrProgress({ stage: 'preparing', message: 'Reloading certificate…' })
+                void (async () => {
+                  try {
+                    const res = await fetch(inlineDocUrl(certDoc.pathname), {
+                      credentials: 'same-origin',
+                      cache: 'no-store',
+                      signal: controller.signal,
+                    })
+                    if (existingDocFetchIdRef.current !== fetchId) return
+                    if (!res.ok) throw new Error('Could not reload document.')
+                    const blob = await res.blob()
+                    if (existingDocFetchIdRef.current !== fetchId) return
+                    const file = new File([blob], certDoc.originalFilename, { type: certDoc.mimeType || blob.type })
+                    setOcrFile(file)
+                    void runAchievementOcr(file, ocrLanguage)
+                  } catch (err) {
+                    if (err instanceof Error && err.name === 'AbortError') return
+                    if (existingDocFetchIdRef.current !== fetchId) return
+                    setOcrStage('error')
+                    setOcrError('Could not reload document bytes for reading. Enter details manually.')
+                  }
+                })()
+              }
             }}
             onImproveScan={() => {
               if (ocrFile) void runAchievementOcr(ocrFile, ocrLanguage, { enhanceScan: true })
@@ -1135,7 +1201,7 @@ export function AchievementEvidenceWizard({
                       ocrRunIdRef.current += 1
                       ocrWorkerManager.cancelActive()
                       clearMachineFields()
-                      setPreviousCertDoc(null)
+                      setPreviousSnapshot(null)
                       setPendingUploadFile(null)
                       setReplacementUploadFailed(false)
                       setOcrFile(null)
@@ -1208,7 +1274,9 @@ export function AchievementEvidenceWizard({
                         ocrRunIdRef.current += 1
                         ocrWorkerManager.cancelActive()
                         clearMachineFields()
-                        setPreviousCertDoc(null)
+                        // Immediately clear previous OCR file so failed retrieval can NEVER rerun stale file!
+                        setOcrFile(null)
+                        setPreviousSnapshot(null)
                         setPendingUploadFile(null)
                         setReplacementUploadFailed(false)
                         setCertDoc(d)

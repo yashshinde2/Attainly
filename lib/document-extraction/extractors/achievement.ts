@@ -570,17 +570,17 @@ function matchInstitutionalCategory(
       return {
         categoryCode: {
           value: matchedOpt.code,
-          state: 'needs-review',
+          state: 'extracted',
           source: 'taxonomy-match',
-          warning: `Matched "${m[0]}" to active category "${matchedOpt.label}". Please confirm.`,
+          confidence: 84,
           rawMatch: m[0],
         },
         subcategory: matchedSub
           ? {
               value: matchedSub,
-              state: 'needs-review',
+              state: 'extracted',
               source: 'taxonomy-subcategory',
-              warning: `Suggested subcategory for "${matchedOpt.label}".`,
+              confidence: 82,
               rawMatch: m[0],
             }
           : undefined,
