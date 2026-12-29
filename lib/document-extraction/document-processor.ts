@@ -18,6 +18,10 @@ import {
   extractAchievementFields,
   type AchievementExtractionOutput,
 } from './extractors/achievement'
+import {
+  extractFacultyDevelopmentFields,
+  type FacultyDevelopmentExtractionOutput,
+} from './extractors/faculty'
 import type { AchievementCategoryConfigLike } from '@/lib/classifications/catalog'
 import { normalizeExtractedText } from './ocr-engine'
 import { detectQrVerificationUrls } from './qr-extractor'
@@ -274,6 +278,44 @@ export async function extractAchievementFromFile(
     })
 
     const fields = extractAchievementFields(document, options.categories ?? [])
+
+    options.onProgress?.({
+      stage: 'ready',
+      message: 'Ready for review',
+      ratio: 1,
+    })
+
+    return {
+      document,
+      fields,
+      processingMs: Math.round(performance.now() - start),
+    }
+  } finally {
+    if (controller) {
+      ocrWorkerManager.endOperation(controller)
+    }
+  }
+}
+
+export async function extractFacultyDevelopmentFromFile(
+  options: ProcessDocumentOptions,
+): Promise<FacultyDevelopmentExtractionOutput> {
+  const controller = options.signal ? null : ocrWorkerManager.beginOperation()
+  const activeSignal = options.signal ?? controller?.signal
+
+  try {
+    const start = performance.now()
+    const document = await processDocumentFile({
+      ...options,
+      signal: activeSignal,
+    })
+
+    options.onProgress?.({
+      stage: 'identifying-fields',
+      message: 'Identifying program details…',
+    })
+
+    const fields = extractFacultyDevelopmentFields(document)
 
     options.onProgress?.({
       stage: 'ready',

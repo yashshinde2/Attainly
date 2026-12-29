@@ -1,8 +1,23 @@
 'use client'
 
-import { useActionState, useState } from 'react'
+import { useActionState, useCallback, useEffect, useRef, useState } from 'react'
 import { Edit3, Plus, Share2 } from 'lucide-react'
 import { RecordShareDialog } from '@/components/shared/record-share-dialog'
+import { ExtractionProgress } from '@/components/document-extraction/extraction-progress'
+import {
+  FieldOriginPill,
+  InlineFieldSuggestion,
+} from '@/components/document-extraction/inline-field-assist'
+import {
+  ExtractionCancelledError,
+  type CertificationExtractionOutput,
+  type ExtractionLanguageMode,
+  type ExtractionProgressEvent,
+  type ExtractionStage,
+  type FieldOrigin,
+} from '@/lib/document-extraction/types'
+import type { FacultyDevelopmentExtractionOutput } from '@/lib/document-extraction/extractors/faculty'
+import { ocrWorkerManager } from '@/lib/document-extraction/worker-manager'
 import type { PublicVerificationRecordType } from '@/lib/public-verification/contracts'
 import {
   addFacultyCertification,
@@ -57,6 +72,207 @@ export function FacultyDevelopmentSection({
     verificationStatus: string
   } | null>(null)
   const [selectedProgramType, setSelectedProgramType] = useState<string>('FDP')
+  const [fdpTitle, setFdpTitle] = useState('')
+  const [fdpOrganizer, setFdpOrganizer] = useState('')
+  const [fdpMode, setFdpMode] = useState('ONLINE')
+  const [fdpDays, setFdpDays] = useState('')
+  const [fdpStart, setFdpStart] = useState('')
+  const [fdpEnd, setFdpEnd] = useState('')
+
+  const [fdpFile, setFdpFile] = useState<File | null>(null)
+  const [fdpLang, setFdpLang] = useState<ExtractionLanguageMode>('eng')
+  const [fdpStage, setFdpStage] = useState<ExtractionStage>('idle')
+  const [fdpProgress, setFdpProgress] = useState<ExtractionProgressEvent | null>(null)
+  const [fdpOcrErr, setFdpOcrErr] = useState<string | null>(null)
+  const [fdpOcrOut, setFdpOcrOut] = useState<FacultyDevelopmentExtractionOutput | null>(null)
+  const [fdpOrigins, setFdpOrigins] = useState<Record<string, FieldOrigin>>({})
+  const [fdpDismissed, setFdpDismissed] = useState<Record<string, boolean>>({})
+  const fdpRunIdRef = useRef(0)
+
+  const [fcName, setFcName] = useState('')
+  const [fcIssuer, setFcIssuer] = useState('')
+  const [fcIssuedAt, setFcIssuedAt] = useState('')
+  const [fcFile, setFcFile] = useState<File | null>(null)
+  const [fcLang, setFcLang] = useState<ExtractionLanguageMode>('eng')
+  const [fcStage, setFcStage] = useState<ExtractionStage>('idle')
+  const [fcProgress, setFcProgress] = useState<ExtractionProgressEvent | null>(null)
+  const [fcOcrErr, setFcOcrErr] = useState<string | null>(null)
+  const [fcOcrOut, setFcOcrOut] = useState<CertificationExtractionOutput | null>(null)
+  const [fcOrigins, setFcOrigins] = useState<Record<string, FieldOrigin>>({})
+  const [fcDismissed, setFcDismissed] = useState<Record<string, boolean>>({})
+  const fcRunIdRef = useRef(0)
+
+  useEffect(() => {
+    return () => {
+      fdpRunIdRef.current += 1
+      fcRunIdRef.current += 1
+      ocrWorkerManager.cancelActive()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (fdpAddState.status === 'success') {
+      setFdpTitle('')
+      setFdpOrganizer('')
+      setFdpDays('')
+      setFdpStart('')
+      setFdpEnd('')
+      setFdpFile(null)
+      setFdpOcrOut(null)
+      setFdpStage('idle')
+      setFdpProgress(null)
+      setFdpOcrErr(null)
+      setFdpOrigins({})
+      setFdpDismissed({})
+    }
+  }, [fdpAddState])
+
+  useEffect(() => {
+    if (certAddState.status === 'success') {
+      setFcName('')
+      setFcIssuer('')
+      setFcIssuedAt('')
+      setFcFile(null)
+      setFcOcrOut(null)
+      setFcStage('idle')
+      setFcProgress(null)
+      setFcOcrErr(null)
+      setFcOrigins({})
+      setFcDismissed({})
+    }
+  }, [certAddState])
+
+  const runFdpOcr = useCallback(async (file: File, lang: ExtractionLanguageMode, enhanceScan = false) => {
+    const runId = ++fdpRunIdRef.current
+    setFdpOcrErr(null)
+    setFdpOcrOut(null)
+    setFdpDismissed({})
+    setFdpStage('preparing')
+    setFdpProgress({ stage: 'preparing', message: enhanceScan ? 'Enhancing scan contrast…' : 'Preparing certificate…' })
+    try {
+      const { extractFacultyDevelopmentFromFile } = await import('@/lib/document-extraction/document-processor')
+      const out = await extractFacultyDevelopmentFromFile({
+        file,
+        language: lang,
+        enhanceScan,
+        onProgress: (ev) => {
+          if (fdpRunIdRef.current !== runId) return
+          setFdpStage(ev.stage)
+          setFdpProgress(ev)
+        },
+      })
+      if (fdpRunIdRef.current !== runId) return
+      setFdpOcrOut(out)
+      const f = out.fields
+      let filled = 0
+      const nextOrigins: Record<string, FieldOrigin> = { ...fdpOrigins }
+      if (f.programType?.state === 'extracted' && !nextOrigins.programType) {
+        setSelectedProgramType(f.programType.value)
+        nextOrigins.programType = 'auto-extracted'
+        filled += 1
+      }
+      if (f.title?.state === 'extracted' && !fdpTitle.trim()) {
+        setFdpTitle(f.title.value)
+        nextOrigins.title = 'auto-extracted'
+        filled += 1
+      }
+      if (f.organizer?.state === 'extracted' && !fdpOrganizer.trim()) {
+        setFdpOrganizer(f.organizer.value)
+        nextOrigins.organizer = 'auto-extracted'
+        filled += 1
+      }
+      if (f.startDate?.state === 'extracted' && !fdpStart) {
+        setFdpStart(f.startDate.value)
+        nextOrigins.startDate = 'auto-extracted'
+        filled += 1
+      }
+      if (f.endDate?.state === 'extracted' && !fdpEnd) {
+        setFdpEnd(f.endDate.value)
+        nextOrigins.endDate = 'auto-extracted'
+        filled += 1
+      }
+      setFdpOrigins(nextOrigins)
+      setFdpStage('ready')
+      setFdpProgress({
+        stage: 'ready',
+        ratio: 1,
+        message: filled > 0
+          ? `${filled} field${filled === 1 ? '' : 's'} filled automatically — review suggestions below`
+          : 'Ready for review — confirm suggestions or enter manually',
+      })
+    } catch (err) {
+      if (fdpRunIdRef.current !== runId) return
+      if (err instanceof ExtractionCancelledError) {
+        setFdpStage('cancelled')
+        setFdpProgress({ stage: 'cancelled', message: 'Reading cancelled' })
+        return
+      }
+      setFdpStage('error')
+      setFdpProgress({ stage: 'error', message: 'Unable to read certificate' })
+      setFdpOcrErr(err instanceof Error ? err.message : 'Unable to read certificate.')
+    }
+  }, [fdpEnd, fdpOrganizer, fdpOrigins, fdpStart, fdpTitle])
+
+  const runFcOcr = useCallback(async (file: File, lang: ExtractionLanguageMode, enhanceScan = false) => {
+    const runId = ++fcRunIdRef.current
+    setFcOcrErr(null)
+    setFcOcrOut(null)
+    setFcDismissed({})
+    setFcStage('preparing')
+    setFcProgress({ stage: 'preparing', message: enhanceScan ? 'Enhancing scan contrast…' : 'Preparing certificate…' })
+    try {
+      const { extractCertificationFromFile } = await import('@/lib/document-extraction/document-processor')
+      const out = await extractCertificationFromFile({
+        file,
+        language: lang,
+        enhanceScan,
+        onProgress: (ev) => {
+          if (fcRunIdRef.current !== runId) return
+          setFcStage(ev.stage)
+          setFcProgress(ev)
+        },
+      })
+      if (fcRunIdRef.current !== runId) return
+      setFcOcrOut(out)
+      const f = out.fields
+      let filled = 0
+      const nextOrigins: Record<string, FieldOrigin> = { ...fcOrigins }
+      if (f.name?.state === 'extracted' && !fcName.trim()) {
+        setFcName(f.name.value)
+        nextOrigins.name = 'auto-extracted'
+        filled += 1
+      }
+      if (f.issuer?.state === 'extracted' && !fcIssuer.trim()) {
+        setFcIssuer(f.issuer.value)
+        nextOrigins.issuer = 'auto-extracted'
+        filled += 1
+      }
+      if (f.issuedAt?.state === 'extracted' && !fcIssuedAt) {
+        setFcIssuedAt(f.issuedAt.value)
+        nextOrigins.issuedAt = 'auto-extracted'
+        filled += 1
+      }
+      setFcOrigins(nextOrigins)
+      setFcStage('ready')
+      setFcProgress({
+        stage: 'ready',
+        ratio: 1,
+        message: filled > 0
+          ? `${filled} field${filled === 1 ? '' : 's'} filled automatically — review suggestions below`
+          : 'Ready for review — confirm suggestions or enter manually',
+      })
+    } catch (err) {
+      if (fcRunIdRef.current !== runId) return
+      if (err instanceof ExtractionCancelledError) {
+        setFcStage('cancelled')
+        setFcProgress({ stage: 'cancelled', message: 'Reading cancelled' })
+        return
+      }
+      setFcStage('error')
+      setFcProgress({ stage: 'error', message: 'Unable to read certificate' })
+      setFcOcrErr(err instanceof Error ? err.message : 'Unable to read certificate.')
+    }
+  }, [fcIssuedAt, fcIssuer, fcName, fcOrigins])
 
   return (
     <div className="mt-6 flex flex-col gap-6">
@@ -69,49 +285,158 @@ export function FacultyDevelopmentSection({
         />
 
         <form action={fdpAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-3">
+          <div className="sm:col-span-3 space-y-2">
+            <SingleDocumentUploadField
+              id="fdp-doc"
+              name="documentUrl"
+              label="Completion Certificate"
+              onFileSelected={(file) => { setFdpFile(file); void runFdpOcr(file, fdpLang) }}
+              onFileCleared={() => {
+                fdpRunIdRef.current += 1
+                ocrWorkerManager.cancelActive()
+                setFdpFile(null)
+                setFdpOcrOut(null)
+                setFdpStage('idle')
+                setFdpProgress(null)
+                setFdpOcrErr(null)
+              }}
+            />
+            <ExtractionProgress
+              stage={fdpStage}
+              progress={fdpProgress}
+              language={fdpLang}
+              errorMessage={fdpOcrErr}
+              fileName={fdpFile?.name}
+              durationMs={fdpOcrOut?.processingMs}
+              canImproveScan={Boolean(fdpFile)}
+              onLanguageChange={(next) => { setFdpLang(next); if (fdpFile) void runFdpOcr(fdpFile, next) }}
+              onCancel={() => { fdpRunIdRef.current += 1; ocrWorkerManager.cancelActive(); setFdpStage('cancelled') }}
+              onRetry={() => { if (fdpFile) void runFdpOcr(fdpFile, fdpLang) }}
+              onImproveScan={() => { if (fdpFile) void runFdpOcr(fdpFile, fdpLang, true) }}
+              onEnterManually={() => setFdpStage('idle')}
+            />
+          </div>
           <div>
-            <label htmlFor="fdp-type" className={studentLabelClass}>Program Type</label>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-type" className={studentLabelClass + ' mb-0'}>Program Type</label>
+              <FieldOriginPill origin={fdpOrigins.programType ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.programType?.state === 'needs-review' && !fdpDismissed.programType)} />
+            </div>
             <SmartSelect
               id="fdp-type"
               name="programType"
               ariaLabel="Program Type"
               value={selectedProgramType}
               onChange={(next) => {
-                if (next) setSelectedProgramType(next)
+                if (next) {
+                  setSelectedProgramType(next)
+                  setFdpOrigins((p) => ({ ...p, programType: 'manual-corrected' }))
+                }
               }}
               options={FACULTY_FDP_PROGRAM_TYPE_OPTIONS}
               placeholder="Select program type…"
               searchPlaceholder="Search program type (e.g. FDP, STTP)…"
               recentScopeKey="faculty:fdp-program-type"
             />
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.programType}
+              displayValue={fdpOcrOut?.fields.programType?.value ?? ''}
+              dismissed={Boolean(fdpDismissed.programType)}
+              onAccept={(v) => { setSelectedProgramType(v); setFdpOrigins((p) => ({ ...p, programType: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, programType: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, programType: true }))}
+            />
           </div>
           <div className="sm:col-span-2">
-            <label htmlFor="fdp-title" className={studentLabelClass}>Title</label>
-            <input id="fdp-title" name="title" required className={studentFieldClass} placeholder="AI & Pedagogy in Higher Education" />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-title" className={studentLabelClass + ' mb-0'}>Title</label>
+              <FieldOriginPill origin={fdpOrigins.title ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.title?.state === 'needs-review' && !fdpDismissed.title)} />
+            </div>
+            <input id="fdp-title" name="title" required value={fdpTitle} onChange={(e) => { setFdpTitle(e.target.value); setFdpOrigins((p) => ({ ...p, title: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} placeholder="AI & Pedagogy in Higher Education" />
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.title}
+              displayValue={fdpOcrOut?.fields.title?.value ?? ''}
+              dismissed={Boolean(fdpDismissed.title)}
+              onAccept={(v) => { setFdpTitle(v); setFdpOrigins((p) => ({ ...p, title: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, title: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, title: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="fdp-org" className={studentLabelClass}>Organizer</label>
-            <input id="fdp-org" name="organizer" required className={studentFieldClass} placeholder="AICTE / IIT Bombay" />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-org" className={studentLabelClass + ' mb-0'}>Organizer</label>
+              <FieldOriginPill origin={fdpOrigins.organizer ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.organizer?.state === 'needs-review' && !fdpDismissed.organizer)} />
+            </div>
+            <input id="fdp-org" name="organizer" required value={fdpOrganizer} onChange={(e) => { setFdpOrganizer(e.target.value); setFdpOrigins((p) => ({ ...p, organizer: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} placeholder="AICTE / IIT Bombay" />
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.organizer}
+              displayValue={fdpOcrOut?.fields.organizer?.value ?? ''}
+              dismissed={Boolean(fdpDismissed.organizer)}
+              onAccept={(v) => { setFdpOrganizer(v); setFdpOrigins((p) => ({ ...p, organizer: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, organizer: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, organizer: true }))}
+            />
+            {fdpOcrOut?.fields.sponsor?.value && (
+              <p className="mt-1 text-[10px] text-muted-foreground">
+                Detected sponsor/approving body: <strong>{fdpOcrOut.fields.sponsor.value}</strong>
+              </p>
+            )}
           </div>
           <div>
-            <label htmlFor="fdp-mode" className={studentLabelClass}>Mode</label>
-            <select id="fdp-mode" name="mode" className={studentFieldClass}>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-mode" className={studentLabelClass + ' mb-0'}>Mode</label>
+              <FieldOriginPill origin={fdpOrigins.mode ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.mode?.state === 'needs-review' && !fdpDismissed.mode)} />
+            </div>
+            <select id="fdp-mode" name="mode" value={fdpMode} onChange={(e) => { setFdpMode(e.target.value); setFdpOrigins((p) => ({ ...p, mode: 'manual-corrected' })) }} className={studentFieldClass}>
               {FACULTY_FDP_MODE_OPTIONS.map((opt) => (
                 <option key={opt.code} value={opt.businessValue}>{opt.label}</option>
               ))}
             </select>
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.mode}
+              displayValue={fdpOcrOut?.fields.mode?.value ?? ''}
+              dismissed={Boolean(fdpDismissed.mode)}
+              onAccept={(v) => { setFdpMode(v); setFdpOrigins((p) => ({ ...p, mode: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, mode: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, mode: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="fdp-days" className={studentLabelClass}>Duration (Days)</label>
-            <input id="fdp-days" name="durationDays" type="number" min={1} max={365} className={studentFieldClass} placeholder="5" />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-days" className={studentLabelClass + ' mb-0'}>Duration (Days)</label>
+              <FieldOriginPill origin={fdpOrigins.durationDays ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.durationDays?.state === 'needs-review' && !fdpDismissed.durationDays)} />
+            </div>
+            <input id="fdp-days" name="durationDays" type="number" min={1} max={365} value={fdpDays} onChange={(e) => { setFdpDays(e.target.value); setFdpOrigins((p) => ({ ...p, durationDays: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} placeholder="5" />
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.durationDays ? { ...fdpOcrOut.fields.durationDays, value: String(fdpOcrOut.fields.durationDays.value) } : undefined}
+              displayValue={fdpOcrOut?.fields.durationDays ? String(fdpOcrOut.fields.durationDays.value) : ''}
+              dismissed={Boolean(fdpDismissed.durationDays)}
+              onAccept={(v) => { setFdpDays(v); setFdpOrigins((p) => ({ ...p, durationDays: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, durationDays: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, durationDays: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="fdp-start" className={studentLabelClass}>Start Date</label>
-            <input id="fdp-start" name="startDate" type="date" required className={studentFieldClass} />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-start" className={studentLabelClass + ' mb-0'}>Start Date</label>
+              <FieldOriginPill origin={fdpOrigins.startDate ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.startDate?.state === 'needs-review' && !fdpDismissed.startDate)} />
+            </div>
+            <input id="fdp-start" name="startDate" type="date" required value={fdpStart} onChange={(e) => { setFdpStart(e.target.value); setFdpOrigins((p) => ({ ...p, startDate: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.startDate}
+              displayValue={fdpOcrOut?.fields.startDate?.value ?? ''}
+              dismissed={Boolean(fdpDismissed.startDate)}
+              onAccept={(v) => { setFdpStart(v); setFdpOrigins((p) => ({ ...p, startDate: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, startDate: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, startDate: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="fdp-end" className={studentLabelClass}>End Date</label>
-            <input id="fdp-end" name="endDate" type="date" required className={studentFieldClass} />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fdp-end" className={studentLabelClass + ' mb-0'}>End Date</label>
+              <FieldOriginPill origin={fdpOrigins.endDate ?? 'empty'} needsReview={Boolean(fdpOcrOut?.fields.endDate?.state === 'needs-review' && !fdpDismissed.endDate)} />
+            </div>
+            <input id="fdp-end" name="endDate" type="date" required value={fdpEnd} onChange={(e) => { setFdpEnd(e.target.value); setFdpOrigins((p) => ({ ...p, endDate: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
+            <InlineFieldSuggestion
+              candidate={fdpOcrOut?.fields.endDate}
+              displayValue={fdpOcrOut?.fields.endDate?.value ?? ''}
+              dismissed={Boolean(fdpDismissed.endDate)}
+              onAccept={(v) => { setFdpEnd(v); setFdpOrigins((p) => ({ ...p, endDate: 'accepted-suggestion' })); setFdpDismissed((p) => ({ ...p, endDate: true })) }}
+              onDismiss={() => setFdpDismissed((p) => ({ ...p, endDate: true }))}
+            />
           </div>
           <div>
             <label htmlFor="fdp-crit" className={studentLabelClass}>Accreditation Criterion</label>
@@ -121,9 +446,6 @@ export function FacultyDevelopmentSection({
                 <option key={c.code} value={c.code}>{c.label}</option>
               ))}
             </select>
-          </div>
-          <div className="sm:col-span-3">
-            <SingleDocumentUploadField id="fdp-doc" name="documentUrl" label="Completion Certificate" />
           </div>
           <div className="sm:col-span-3 flex items-center gap-3">
             <button type="submit" disabled={fdpAddPending} className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60">
@@ -219,17 +541,77 @@ export function FacultyDevelopmentSection({
         />
 
         <form action={certAddAction} className="mb-6 grid gap-4 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="fc-name" className={studentLabelClass}>Certificate Name</label>
-            <input id="fc-name" name="name" required className={studentFieldClass} />
+          <div className="sm:col-span-2 space-y-2">
+            <SingleDocumentUploadField
+              id="fc-file"
+              name="fileUrl"
+              onFileSelected={(file) => { setFcFile(file); void runFcOcr(file, fcLang) }}
+              onFileCleared={() => {
+                fcRunIdRef.current += 1
+                ocrWorkerManager.cancelActive()
+                setFcFile(null)
+                setFcOcrOut(null)
+                setFcStage('idle')
+                setFcProgress(null)
+                setFcOcrErr(null)
+              }}
+            />
+            <ExtractionProgress
+              stage={fcStage}
+              progress={fcProgress}
+              language={fcLang}
+              errorMessage={fcOcrErr}
+              fileName={fcFile?.name}
+              durationMs={fcOcrOut?.processingMs}
+              canImproveScan={Boolean(fcFile)}
+              onLanguageChange={(next) => { setFcLang(next); if (fcFile) void runFcOcr(fcFile, next) }}
+              onCancel={() => { fcRunIdRef.current += 1; ocrWorkerManager.cancelActive(); setFcStage('cancelled') }}
+              onRetry={() => { if (fcFile) void runFcOcr(fcFile, fcLang) }}
+              onImproveScan={() => { if (fcFile) void runFcOcr(fcFile, fcLang, true) }}
+              onEnterManually={() => setFcStage('idle')}
+            />
           </div>
           <div>
-            <label htmlFor="fc-issuer" className={studentLabelClass}>Issuing Body</label>
-            <input id="fc-issuer" name="issuer" className={studentFieldClass} />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fc-name" className={studentLabelClass + ' mb-0'}>Certificate Name</label>
+              <FieldOriginPill origin={fcOrigins.name ?? 'empty'} needsReview={Boolean(fcOcrOut?.fields.name?.state === 'needs-review' && !fcDismissed.name)} />
+            </div>
+            <input id="fc-name" name="name" required value={fcName} onChange={(e) => { setFcName(e.target.value); setFcOrigins((p) => ({ ...p, name: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
+            <InlineFieldSuggestion
+              candidate={fcOcrOut?.fields.name}
+              displayValue={fcOcrOut?.fields.name?.value ?? ''}
+              dismissed={Boolean(fcDismissed.name)}
+              onAccept={(v) => { setFcName(v); setFcOrigins((p) => ({ ...p, name: 'accepted-suggestion' })); setFcDismissed((p) => ({ ...p, name: true })) }}
+              onDismiss={() => setFcDismissed((p) => ({ ...p, name: true }))}
+            />
           </div>
           <div>
-            <label htmlFor="fc-date" className={studentLabelClass}>Issue Date</label>
-            <input id="fc-date" name="issuedAt" type="date" className={studentFieldClass} />
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fc-issuer" className={studentLabelClass + ' mb-0'}>Issuing Body</label>
+              <FieldOriginPill origin={fcOrigins.issuer ?? 'empty'} needsReview={Boolean(fcOcrOut?.fields.issuer?.state === 'needs-review' && !fcDismissed.issuer)} />
+            </div>
+            <input id="fc-issuer" name="issuer" value={fcIssuer} onChange={(e) => { setFcIssuer(e.target.value); setFcOrigins((p) => ({ ...p, issuer: e.target.value.trim() ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
+            <InlineFieldSuggestion
+              candidate={fcOcrOut?.fields.issuer}
+              displayValue={fcOcrOut?.fields.issuer?.value ?? ''}
+              dismissed={Boolean(fcDismissed.issuer)}
+              onAccept={(v) => { setFcIssuer(v); setFcOrigins((p) => ({ ...p, issuer: 'accepted-suggestion' })); setFcDismissed((p) => ({ ...p, issuer: true })) }}
+              onDismiss={() => setFcDismissed((p) => ({ ...p, issuer: true }))}
+            />
+          </div>
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="fc-date" className={studentLabelClass + ' mb-0'}>Issue Date</label>
+              <FieldOriginPill origin={fcOrigins.issuedAt ?? 'empty'} needsReview={Boolean(fcOcrOut?.fields.issuedAt?.state === 'needs-review' && !fcDismissed.issuedAt)} />
+            </div>
+            <input id="fc-date" name="issuedAt" type="date" value={fcIssuedAt} onChange={(e) => { setFcIssuedAt(e.target.value); setFcOrigins((p) => ({ ...p, issuedAt: e.target.value ? 'manual-corrected' : 'empty' })) }} className={studentFieldClass} />
+            <InlineFieldSuggestion
+              candidate={fcOcrOut?.fields.issuedAt}
+              displayValue={fcOcrOut?.fields.issuedAt?.value ?? ''}
+              dismissed={Boolean(fcDismissed.issuedAt)}
+              onAccept={(v) => { setFcIssuedAt(v); setFcOrigins((p) => ({ ...p, issuedAt: 'accepted-suggestion' })); setFcDismissed((p) => ({ ...p, issuedAt: true })) }}
+              onDismiss={() => setFcDismissed((p) => ({ ...p, issuedAt: true }))}
+            />
           </div>
           <div>
             <label htmlFor="fc-crit" className={studentLabelClass}>Accreditation Criterion</label>
@@ -239,9 +621,6 @@ export function FacultyDevelopmentSection({
                 <option key={c.code} value={c.code}>{c.label}</option>
               ))}
             </select>
-          </div>
-          <div className="sm:col-span-2">
-            <SingleDocumentUploadField id="fc-file" name="fileUrl" />
           </div>
           <div className="sm:col-span-2 flex items-center gap-3">
             <button type="submit" disabled={certAddPending} className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60">

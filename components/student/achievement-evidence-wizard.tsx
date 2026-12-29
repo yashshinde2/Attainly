@@ -453,13 +453,13 @@ export function AchievementEvidenceWizard({
         setSubcategory('')
       }
     } else if (key === 'subcategory' && ocrOutput?.fields.categoryCode?.value) {
-      // Never silently overwrite a manually selected parent category when accepting a child suggestion
+      // Never silently overwrite a manual, manually corrected, OR already-accepted parent category
       const parentCode = ocrOutput.fields.categoryCode.value
       const parentOrigin = originsRef.current.categoryCode
-      const parentManuallyDifferent =
-        (parentOrigin === 'manual' || parentOrigin === 'manual-corrected') &&
+      const parentProtected =
+        (parentOrigin === 'manual' || parentOrigin === 'manual-corrected' || parentOrigin === 'accepted-suggestion') &&
         categoryCode !== parentCode
-      if (parentManuallyDifferent) {
+      if (parentProtected) {
         const parentOpt = categoryOptions.find((c) => c.code === categoryCode)
         const compatible = (parentOpt?.subcategories ?? []).some(
           (s) => s.toLowerCase() === value.toLowerCase(),
@@ -1407,9 +1407,16 @@ export function AchievementEvidenceWizard({
             />
             <InlineFieldSuggestion
               candidate={ocrOutput?.fields.categoryCode}
-              displayValue={ocrOutput?.fields.categoryCode?.value ?? ''}
+              displayValue={
+                categoryOptions.find((c) => c.code === ocrOutput?.fields.categoryCode?.value)?.label ??
+                ocrOutput?.fields.categoryCode?.value ??
+                ''
+              }
               dismissed={Boolean(dismissedSug.categoryCode || fieldOrigins.categoryCode === 'manual' || fieldOrigins.categoryCode === 'manual-corrected' || fieldOrigins.categoryCode === 'accepted-suggestion')}
-              onAccept={(v) => acceptSuggestion('categoryCode', v)}
+              onAccept={(v) => {
+                const matched = categoryOptions.find((c) => c.label === v || c.code === v)
+                acceptSuggestion('categoryCode', matched?.code ?? v)
+              }}
               onDismiss={() => setDismissedSug((p) => ({ ...p, categoryCode: true }))}
             />
           </div>
