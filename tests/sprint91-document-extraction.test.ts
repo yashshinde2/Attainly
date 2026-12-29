@@ -506,4 +506,44 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
     assert.equal(res.name?.state, 'needs-review')
     assert.equal(res.name?.source, 'layout-height')
   })
+
+  it('Sprint 9.2.1 — uses region-level OCR confidence for known issuers and gates unknown PDF links', () => {
+    const knownRes = extractCertificationFields(
+      makeDoc('AWS Certified Cloud Practitioner\nIssued by: Amazon Web Services\nIssued on: 18/08/2025', {
+        method: 'ocr-image',
+        confidence: 62, // noisy decorative footer dragged doc mean down
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'AWS Certified Cloud Practitioner\nIssued by: Amazon Web Services\nIssued on: 18/08/2025',
+            method: 'ocr',
+            confidence: 62,
+            durationMs: 120,
+            regions: [
+              { text: 'Amazon Web Services', x: 100, y: 80, width: 260, height: 24, confidence: 94 },
+            ],
+          },
+        ],
+      }),
+    )
+    assert.equal(knownRes.issuer?.value, 'Amazon Web Services')
+    assert.equal(knownRes.issuer?.state, 'extracted')
+
+    // Unknown domain containing "verify" must NOT be blindly auto-filled
+    const unknownLink = extractCertificationFields(
+      makeDoc('Certificate of Completion\nAwarded to Student', {
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'Certificate of Completion\nAwarded to Student',
+            method: 'digital',
+            links: ['https://verify.example-unknown-host.test/abc123'],
+            durationMs: 4,
+          },
+        ],
+      }),
+    )
+    assert.equal(unknownLink.credentialUrl?.state, 'needs-review')
+    assert.match(unknownLink.credentialUrl?.warning ?? '', /confirm/i)
+  })
 })

@@ -24,9 +24,16 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
-const CERT_DIR = process.argv[2] ? path.resolve(process.argv[2]) : path.join(ROOT, 'cert')
+const CERT_DIR = process.argv[2] && !process.argv[2].startsWith('--')
+  ? path.resolve(process.argv[2])
+  : path.join(ROOT, 'cert')
+const ENHANCE_SCAN = process.argv.includes('--enhance')
+const GT_ARG_INDEX = process.argv.indexOf('--ground-truth')
+const GT_FILE = GT_ARG_INDEX >= 0 && process.argv[GT_ARG_INDEX + 1]
+  ? path.resolve(process.argv[GT_ARG_INDEX + 1])
+  : null
 const PUBLIC_OCR_DIR = path.join(ROOT, 'public', 'ocr', 'v1')
-const OUT_JSON = path.join(ROOT, '.tmp-ocr-benchmark-summary.json')
+const OUT_JSON = path.join(ROOT, ENHANCE_SCAN ? '.tmp-ocr-bench-enhanced.json' : '.tmp-ocr-bench-standard.json')
 
 const require = createRequire(path.join(ROOT, 'package.json'))
 const { chromium } = require('playwright')
@@ -111,7 +118,18 @@ async function startServer(bundleBytes) {
       totalPages: out.document.totalPages,
       processedPages: out.document.processedPages,
       durationMs: Math.round(performance.now() - t0),
+      jsHeapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       warningCount: out.fields.warnings.length,
+      rawValues: window.__includeValues ? {
+        name: f.name?.value ?? '',
+        issuer: f.issuer?.value ?? '',
+        credentialId: f.credentialId?.value ?? '',
+        credentialUrl: f.credentialUrl?.value ?? '',
+        issuedAt: f.issuedAt?.value ?? '',
+        expiresAt: f.expiresAt?.value ?? '',
+        duration: f.duration?.value ?? '',
+        skillsEarned: Array.isArray(f.skillsEarned?.value) ? f.skillsEarned.value.join(', ') : '',
+      } : undefined,
       fields: {
         name: summarize(f.name),
         issuer: summarize(f.issuer),
@@ -191,6 +209,9 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForFunction(() => window.__benchReady === true, { timeout: 15000 })
+    if (GT_FILE) {
+      await page.evaluate(() => { window.__includeValues = true })
+    }
 
     for (let i = 0; i < files.length; i += 1) {
       const filePath = files[i]
@@ -199,7 +220,7 @@ async function main() {
       const sizeKB = Math.round(fs.statSync(filePath).size / 1024)
       try {
         await page.setInputFiles('#file-input', filePath)
-        const meta = await page.evaluate(() => window.__runOcr(false))
+        const meta = await page.evaluate((enh) => window.__runOcr(enh), ENHANCE_SCAN)
         results.push({ certId, ext, sizeKB, status: 'ok', ...meta })
       } catch (err) {
         results.push({
@@ -221,13 +242,15 @@ async function main() {
   const ok = results.filter((r) => r.status === 'ok')
   const methods = {}
   const fieldNames = ['name', 'issuer', 'credentialId', 'credentialUrl', 'issuedAt', 'expiresAt', 'duration', 'skillsEarned']
-  const fieldStats = Object.fromEntries(fieldNames.map((f) => [f, { present: 0, extracted: 0, needsReview: 0 }]))
+  const fieldStats = Object.fromEntries(fieldNames.map((f) => [f, { present: 0, extracted: 0, needsReview: 0, sources: {} }]))
   let emptyCount = 0
   let totalMs = 0
+  let maxHeapMB = 0
 
   for (const r of ok) {
     methods[r.method] = (methods[r.method] || 0) + 1
     totalMs += r.durationMs || 0
+    if (typeof r.jsHeapMB === 'number' && r.jsHeapMB > maxHeapMB) maxHeapMB = r.jsHeapMB
     let anyField = false
     for (const f of fieldNames) {
       const info = r.fields?.[f]
@@ -236,23 +259,72 @@ async function main() {
         fieldStats[f].present += 1
         if (info.state === 'extracted') fieldStats[f].extracted += 1
         else if (info.state === 'needs-review') fieldStats[f].needsReview += 1
+        const srcKey = `${info.source || 'unknown'}:${info.state}`
+        fieldStats[f].sources[srcKey] = (fieldStats[f].sources[srcKey] || 0) + 1
       }
     }
     if (!anyField) emptyCount += 1
   }
 
+  let groundTruthReport = null
+  if (GT_FILE && fs.existsSync(GT_FILE)) {
+    const gt = JSON.parse(fs.readFileSync(GT_FILE, 'utf8'))
+    const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ')
+    const gtStats = Object.fromEntries(fieldNames.map((f) => [f, {
+      correctAuto: 0,
+      incorrectAuto: 0,
+      correctReview: 0,
+      incorrectReview: 0,
+      missing: 0,
+      absent: 0,
+    }]))
+    let evaluatedDocs = 0
+    for (const r of ok) {
+      const expected = gt[r.certId]
+      if (!expected) continue
+      evaluatedDocs += 1
+      for (const f of fieldNames) {
+        const expVal = norm(expected[f])
+        const predVal = norm(r.rawValues?.[f])
+        const state = r.fields?.[f]?.state || 'missing'
+        if (!expVal) {
+          gtStats[f].absent += 1
+          continue
+        }
+        if (!predVal) {
+          gtStats[f].missing += 1
+          continue
+        }
+        const exact = predVal === expVal
+        if (state === 'extracted') {
+          if (exact) gtStats[f].correctAuto += 1
+          else gtStats[f].incorrectAuto += 1
+        } else {
+          if (exact) gtStats[f].correctReview += 1
+          else gtStats[f].incorrectReview += 1
+        }
+      }
+    }
+    groundTruthReport = { evaluatedDocs, gtStats }
+  }
+
   const summary = {
+    mode: ENHANCE_SCAN ? 'enhanced' : 'standard',
     totalFiles: files.length,
     processedOk: ok.length,
     errors: results.length - ok.length,
     emptyExtractions: emptyCount,
     totalWallMs: Date.now() - startedAll,
     meanDurationMs: ok.length > 0 ? Math.round(totalMs / ok.length) : 0,
+    maxJsHeapMB: maxHeapMB || null,
     methods,
     fieldStats,
+    ...(groundTruthReport ? { groundTruthReport } : {}),
   }
 
-  fs.writeFileSync(OUT_JSON, JSON.stringify({ summary, results }, null, 2))
+  // Strip rawValues before persisting anything to disk
+  const safeResults = results.map(({ rawValues: _ignored, ...rest }) => rest)
+  fs.writeFileSync(OUT_JSON, JSON.stringify({ summary, results: safeResults }, null, 2))
   console.log(JSON.stringify(summary, null, 2))
 }
 

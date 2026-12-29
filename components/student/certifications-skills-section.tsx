@@ -401,7 +401,7 @@ export function StudentCertificationsSkillsSection({
           if (entry.state === 'extracted' && hasValue) {
             const isEmpty = !currentValues[entry.key].trim()
             const canUpgradeAuto =
-              origin === 'auto-extracted' && entry.confidence >= (currentConfs[entry.key] ?? 0)
+              origin === 'auto-extracted' && entry.confidence > (currentConfs[entry.key] ?? 0)
             if (!isProtectedManual && (isEmpty || canUpgradeAuto)) {
               setFieldValueByKey(entry.key, entry.value)
               nextOrigins[entry.key] = 'auto-extracted'

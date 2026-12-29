@@ -13,6 +13,10 @@ import {
   validateVerificationUrl,
 } from '../field-validators'
 import type { ExtractionRegion } from '../types'
+import { scoreExtractedCandidate } from '../candidate-scoring'
+
+const KNOWN_VERIFICATION_PROVIDER_RE =
+  /^https:\/\/(?:www\.)?(?:credly\.com\/badges\/|coursera\.org\/verify\/|aws\.amazon\.com\/verification\/|ude\.my\/UC-|learn\.microsoft\.com\/.*\/credentials\/|catalog-education\.oracle\.com\/|certificates\.cs50\.io\/|credential\.net\/)/i
 
 const KNOWN_ISSUERS: ReadonlyArray<{ pattern: RegExp; canonical: string }> = [
   { pattern: /\bamazon\s+web\s+services\b|\baws\b/i, canonical: 'Amazon Web Services (AWS)' },
@@ -430,20 +434,31 @@ function extractVerificationUrl(
   const pdfLinks = doc.pages.flatMap((p) => p.links ?? [])
   const verificationLinkRe = /(?:credly\.com|coursera\.org\/verify|aws\.amazon\.com\/verification|verify\.|verification|badges?\/|certificates?\/|credentials?\/|ude\.my\/)/i
   const rankedLinks = [...pdfLinks].sort((a, b) => {
-    const aScore = verificationLinkRe.test(a) ? 1 : 0
-    const bScore = verificationLinkRe.test(b) ? 1 : 0
+    const aScore = KNOWN_VERIFICATION_PROVIDER_RE.test(a) ? 2 : verificationLinkRe.test(a) ? 1 : 0
+    const bScore = KNOWN_VERIFICATION_PROVIDER_RE.test(b) ? 2 : verificationLinkRe.test(b) ? 1 : 0
     return bScore - aScore
   })
   for (const raw of rankedLinks) {
     const valid = validateVerificationUrl(raw)
     if (valid && verificationLinkRe.test(valid)) {
+      const isKnownProvider = KNOWN_VERIFICATION_PROVIDER_RE.test(valid)
+      const scored = scoreExtractedCandidate({
+        field: 'credentialUrl',
+        source: 'pdf-link',
+        fromRasterOcr: false,
+        formatValid: true,
+        isKnownVerificationProvider: isKnownProvider,
+      })
       return {
         candidate: {
           value: valid,
-          state: 'extracted',
+          state: scored.state,
           source: 'pdf-link',
-          confidence: 99,
+          confidence: scored.score,
           fromRasterOcr: false,
+          warning: isKnownProvider
+            ? undefined
+            : 'Link extracted from PDF annotation. Confirm this URL belongs to the issuing authority.',
           rawMatch: raw,
         },
       }
@@ -743,8 +758,47 @@ export function extractCertificationFields(
   const warnings: string[] = [...doc.warnings]
   const confidence = doc.confidence
 
-  const name = extractCertificateName(doc, lines, confidence)
+  let name = extractCertificateName(doc, lines, confidence)
   const issuer = extractIssuer(lines, confidence)
+  const recipientName = extractRecipientName(lines, confidence)
+
+  // Upgrade field-level reliability using matched line/region OCR confidence rather than
+  // letting noisy decorative footers drag down doc-wide mean confidence.
+  if (name?.value) {
+    const normTitle = name.value.toLowerCase().replace(/\s+/g, ' ').trim()
+    const normRecipient = recipientName?.value?.toLowerCase().replace(/\s+/g, ' ').trim()
+    const normIssuer = issuer?.value?.toLowerCase().replace(/\s+/g, ' ').trim()
+    if ((normRecipient && normTitle === normRecipient) || (normIssuer && normTitle === normIssuer)) {
+      name = undefined
+    } else {
+      const region = name.region ?? findRegionForMatch(doc, name.value)
+      const scored = scoreExtractedCandidate({
+        field: 'name',
+        source: name.source,
+        regionConfidence: region?.confidence,
+        docConfidence: confidence,
+        isDirectMatch: name.source === 'label' || (name.source === 'context' && name.state === 'extracted'),
+      })
+      name = { ...name, confidence: region?.confidence ?? scored.score, state: scored.state, region }
+    }
+  }
+
+  let scoredIssuer = issuer
+  if (scoredIssuer?.value) {
+    const region = scoredIssuer.region ?? findRegionForMatch(doc, scoredIssuer.value)
+    const isDirect = scoredIssuer.source === 'label' || scoredIssuer.source === 'known-issuer'
+    const isIndirectContext = scoredIssuer.source === 'context' && scoredIssuer.state === 'needs-review'
+    const scored = scoreExtractedCandidate({
+      field: 'issuer',
+      source: scoredIssuer.source,
+      regionConfidence: region?.confidence,
+      docConfidence: confidence,
+      isDirectMatch: isDirect,
+    })
+    const finalState = isIndirectContext ? 'needs-review' : scored.state
+    scoredIssuer = { ...scoredIssuer, confidence: region?.confidence ?? scored.score, state: finalState, region }
+  }
+
   const credRes = extractCredentialId(doc, lines, confidence)
   const credentialId = credRes.candidate
   if (credRes.warning) warnings.push(credRes.warning)
@@ -787,7 +841,6 @@ export function extractCertificationFields(
 
   const duration = extractDuration(lines, confidence)
   const skillsEarned = extractSkills(lines, confidence)
-  const recipientName = extractRecipientName(lines, confidence)
 
   if (typeof confidence === 'number' && confidence < 65) {
     warnings.push('Low text recognition quality detected. Please review all fields carefully or enter them manually.')
@@ -795,7 +848,7 @@ export function extractCertificationFields(
 
   return {
     name,
-    issuer,
+    issuer: scoredIssuer,
     credentialId,
     credentialUrl,
     issuedAt,
