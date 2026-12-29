@@ -250,6 +250,12 @@ export function AchievementEvidenceWizard({
   const [certDoc, setCertDoc] = useState<OwnedDocItem | null>(
     initialHydratedDraft?.primaryCertificate ?? null,
   )
+  const [previousCertDoc, setPreviousCertDoc] = useState<OwnedDocItem | null>(null)
+  const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null)
+  const [replacementUploadFailed, setReplacementUploadFailed] = useState(false)
+  const uploadRunIdRef = useRef(0)
+  const existingDocAbortRef = useRef<AbortController | null>(null)
+  const existingDocFetchIdRef = useRef(0)
   const [existingDocs, setExistingDocs] = useState<OwnedDocItem[]>([])
   const [showDocPicker, setShowDocPicker] = useState(false)
   const [uploadingCert, setUploadingCert] = useState(false)
@@ -398,6 +404,9 @@ export function AchievementEvidenceWizard({
   useEffect(() => {
     return () => {
       ocrRunIdRef.current += 1
+      uploadRunIdRef.current += 1
+      existingDocFetchIdRef.current += 1
+      existingDocAbortRef.current?.abort()
       ocrWorkerManager.cancelActive()
     }
   }, [])
@@ -436,26 +445,49 @@ export function AchievementEvidenceWizard({
         setSubcategory('')
       }
     } else if (key === 'subcategory' && ocrOutput?.fields.categoryCode?.value) {
-      // Ensure parent category is selected before applying child subcategory
+      // Never silently overwrite a manually selected parent category when accepting a child suggestion
       const parentCode = ocrOutput.fields.categoryCode.value
-      setCategoryCode(parentCode)
-      setFieldOrigins((prev) => ({ ...prev, categoryCode: 'accepted-suggestion' }))
-      setDismissedSug((prev) => ({ ...prev, categoryCode: true }))
+      const parentOrigin = originsRef.current.categoryCode
+      const parentManuallyDifferent =
+        (parentOrigin === 'manual' || parentOrigin === 'manual-corrected') &&
+        categoryCode !== parentCode
+      if (parentManuallyDifferent) {
+        const parentOpt = categoryOptions.find((c) => c.code === categoryCode)
+        const compatible = (parentOpt?.subcategories ?? []).some(
+          (s) => s.toLowerCase() === value.toLowerCase(),
+        )
+        if (!compatible) {
+          setError(`"${value}" is not a subcategory of your selected category "${parentOpt?.label ?? categoryCode}". Change the category first if needed.`)
+          return
+        }
+      } else {
+        setCategoryCode(parentCode)
+        setFieldOrigins((prev) => ({ ...prev, categoryCode: 'accepted-suggestion' }))
+        setDismissedSug((prev) => ({ ...prev, categoryCode: true }))
+      }
       setSubcategory(value)
     } else {
       applyFieldValue(key, value)
     }
     setFieldOrigins((prev) => ({ ...prev, [key]: 'accepted-suggestion' }))
     setDismissedSug((prev) => ({ ...prev, [key]: true }))
-  }, [applyFieldValue, categoryOptions, ocrOutput, subcategory])
+  }, [applyFieldValue, categoryCode, categoryOptions, ocrOutput, subcategory])
 
   const clearMachineFields = useCallback(() => {
     const origins = originsRef.current
-    const nextOrigins = { ...origins }
-    const nextConfs = { ...confsRef.current }
+    const nextOrigins: Record<AchFieldKey, FieldOrigin> = { ...origins }
+    const nextConfs: Partial<Record<AchFieldKey, number>> = { ...confsRef.current }
+    const defaultCategory = categories[0]?.code ?? 'TECHNICAL'
+
     for (const k of Object.keys(origins) as AchFieldKey[]) {
       if (origins[k] === 'auto-extracted' || origins[k] === 'accepted-suggestion') {
-        if (k !== 'categoryCode' && k !== 'status' && k !== 'teamType') {
+        if (k === 'categoryCode') {
+          setCategoryCode(defaultCategory)
+        } else if (k === 'status') {
+          setStatus('PARTICIPATION')
+        } else if (k === 'teamType') {
+          setTeamType('INDIVIDUAL')
+        } else {
           applyFieldValue(k, '')
         }
         nextOrigins[k] = 'empty'
@@ -465,7 +497,8 @@ export function AchievementEvidenceWizard({
     setFieldOrigins(nextOrigins)
     setFieldConfidences(nextConfs)
     setDismissedSug({})
-  }, [applyFieldValue])
+    setOcrOutput(null)
+  }, [applyFieldValue, categories])
 
   const runAchievementOcr = useCallback(async (file: File, lang: ExtractionLanguageMode, opts?: { enhanceScan?: boolean }) => {
     const runId = ++ocrRunIdRef.current
@@ -587,22 +620,19 @@ export function AchievementEvidenceWizard({
     return () => onDirtyChange?.(false)
   }, [isDirty, onDirtyChange])
 
-  async function handleCertFile(file: File | undefined) {
-    if (!file || operationLockRef.current) return
-    // Start local OCR independently of upload so evidence upload never blocks reading
-    ocrRunIdRef.current += 1
-    ocrWorkerManager.cancelActive()
-    clearMachineFields()
-    setOcrFile(file)
-    void runAchievementOcr(file, ocrLanguage)
-
+  async function performCertUpload(file: File) {
+    const uploadRunId = ++uploadRunIdRef.current
     operationLockRef.current = true
     setUploadingCert(true)
     setError(null)
     setNotice(null)
     try {
       const { doc, reusedDuplicate } = await uploadDocumentFile(file)
+      if (uploadRunIdRef.current !== uploadRunId) return
       setCertDoc(doc)
+      setPreviousCertDoc(null)
+      setPendingUploadFile(null)
+      setReplacementUploadFailed(false)
       setPreviewRotation(0)
       setPreviewZoom(1)
       setPreviewFit('contain')
@@ -613,11 +643,53 @@ export function AchievementEvidenceWizard({
           : `Certificate uploaded: ${doc.originalFilename}`,
       )
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to upload certificate.')
+      if (uploadRunIdRef.current !== uploadRunId) return
+      setPendingUploadFile(file)
+      setReplacementUploadFailed(true)
+      setError(
+        `${e instanceof Error ? e.message : 'Unable to upload certificate.'} Resolve this upload before saving or submitting.`,
+      )
     } finally {
-      operationLockRef.current = false
-      setUploadingCert(false)
+      if (uploadRunIdRef.current === uploadRunId) {
+        operationLockRef.current = false
+        setUploadingCert(false)
+      }
     }
+  }
+
+  async function handleCertFile(file: File | undefined) {
+    if (!file || operationLockRef.current) return
+    existingDocFetchIdRef.current += 1
+    existingDocAbortRef.current?.abort()
+    if (certDoc && !replacementUploadFailed) {
+      setPreviousCertDoc(certDoc)
+    }
+    // Start local OCR independently of upload so evidence upload never blocks reading
+    ocrRunIdRef.current += 1
+    ocrWorkerManager.cancelActive()
+    clearMachineFields()
+    setOcrFile(file)
+    void runAchievementOcr(file, ocrLanguage)
+    await performCertUpload(file)
+  }
+
+  function restorePreviousCertificate() {
+    uploadRunIdRef.current += 1
+    existingDocFetchIdRef.current += 1
+    existingDocAbortRef.current?.abort()
+    ocrRunIdRef.current += 1
+    ocrWorkerManager.cancelActive()
+    clearMachineFields()
+    setCertDoc(previousCertDoc)
+    setPreviousCertDoc(null)
+    setPendingUploadFile(null)
+    setReplacementUploadFailed(false)
+    setOcrFile(null)
+    setOcrStage('idle')
+    setOcrProgress(null)
+    setOcrError(null)
+    setError(null)
+    setNotice(previousCertDoc ? `Restored previous certificate: ${previousCertDoc.originalFilename}` : 'Replacement cancelled.')
   }
 
   async function openExistingDocs() {
@@ -714,6 +786,11 @@ export function AchievementEvidenceWizard({
   }
 
   async function saveDraft(options: { refresh?: boolean; skipLock?: boolean } = {}): Promise<{ id: string; version: number } | null> {
+    if (replacementUploadFailed) {
+      setError('Certificate replacement upload failed. Retry the upload or restore the previous certificate before saving.')
+      setStep(1)
+      return null
+    }
     if (!options.skipLock) {
       if (operationLockRef.current) return null
       operationLockRef.current = true
@@ -787,6 +864,7 @@ export function AchievementEvidenceWizard({
   async function handleSubmit() {
     if (operationLockRef.current) return
     setError(null)
+    if (replacementUploadFailed) { setError('Certificate replacement upload failed. Retry upload or restore the previous certificate before submitting.'); setStep(1); return }
     if (!title.trim()) { setError('Achievement title is required.'); setStep(2); return }
     if (!organizer.trim()) { setError('Organizer is required.'); setStep(2); return }
     if (!awardedAt) { setError('Achievement date is required.'); setStep(2); return }
@@ -898,9 +976,29 @@ export function AchievementEvidenceWizard({
       )}
 
       {error && (
-        <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
+        <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive space-y-2">
+          <p>{error}</p>
+          {replacementUploadFailed && pendingUploadFile && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void performCertUpload(pendingUploadFile)}
+                className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                Retry Upload
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={restorePreviousCertificate}
+                className="rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                {previousCertDoc ? 'Restore Previous Certificate' : 'Cancel Replacement'}
+              </button>
+            </div>
+          )}
+        </div>
       )}
       {notice && !error && (
         <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
@@ -1031,9 +1129,15 @@ export function AchievementEvidenceWizard({
                   <button
                     type="button"
                     onClick={() => {
+                      uploadRunIdRef.current += 1
+                      existingDocFetchIdRef.current += 1
+                      existingDocAbortRef.current?.abort()
                       ocrRunIdRef.current += 1
                       ocrWorkerManager.cancelActive()
                       clearMachineFields()
+                      setPreviousCertDoc(null)
+                      setPendingUploadFile(null)
+                      setReplacementUploadFailed(false)
                       setOcrFile(null)
                       setOcrOutput(null)
                       setOcrStage('idle')
@@ -1096,22 +1200,44 @@ export function AchievementEvidenceWizard({
                       key={d.id}
                       type="button"
                       onClick={() => {
+                        uploadRunIdRef.current += 1
+                        existingDocAbortRef.current?.abort()
+                        const fetchId = ++existingDocFetchIdRef.current
+                        const controller = new AbortController()
+                        existingDocAbortRef.current = controller
                         ocrRunIdRef.current += 1
                         ocrWorkerManager.cancelActive()
                         clearMachineFields()
+                        setPreviousCertDoc(null)
+                        setPendingUploadFile(null)
+                        setReplacementUploadFailed(false)
                         setCertDoc(d)
                         setPreviewRotation(0)
                         setShowDocPicker(false)
+                        setError(null)
                         void (async () => {
                           try {
-                            const res = await fetch(inlineDocUrl(d.pathname), { credentials: 'same-origin', cache: 'no-store' })
-                            if (!res.ok) return
+                            const res = await fetch(inlineDocUrl(d.pathname), {
+                              credentials: 'same-origin',
+                              cache: 'no-store',
+                              signal: controller.signal,
+                            })
+                            if (existingDocFetchIdRef.current !== fetchId) return
+                            if (!res.ok) {
+                              setOcrStage('error')
+                              setOcrError('Could not load document bytes for reading. Evidence is attached — enter details manually.')
+                              return
+                            }
                             const blob = await res.blob()
+                            if (existingDocFetchIdRef.current !== fetchId) return
                             const file = new File([blob], d.originalFilename, { type: d.mimeType || blob.type })
                             setOcrFile(file)
                             void runAchievementOcr(file, ocrLanguage)
-                          } catch {
-                            // Keep manual entry available if OCR byte fetch fails
+                          } catch (err) {
+                            if (err instanceof Error && err.name === 'AbortError') return
+                            if (existingDocFetchIdRef.current !== fetchId) return
+                            setOcrStage('error')
+                            setOcrError('Could not read the selected document. Evidence is attached — enter details manually.')
                           }
                         })()
                       }}
@@ -1304,7 +1430,26 @@ export function AchievementEvidenceWizard({
                 needsReview={Boolean(ocrOutput?.fields.status?.state === 'needs-review' && !dismissedSug.status && (fieldOrigins.status === 'empty' || fieldOrigins.status === 'auto-extracted'))}
               />
             </div>
-            <select id="wiz-status" value={status} onChange={(e) => { const v = e.target.value === 'WINNER' ? 'WINNER' : 'PARTICIPATION'; setStatus(v); markManual('status', v) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <select
+              id="wiz-status"
+              value={status}
+              onChange={(e) => {
+                const v = e.target.value === 'WINNER' ? 'WINNER' : 'PARTICIPATION'
+                setStatus(v)
+                markManual('status', v)
+                if (v === 'PARTICIPATION') {
+                  const resOrigin = originsRef.current.result
+                  if (resOrigin === 'auto-extracted' || resOrigin === 'accepted-suggestion') {
+                    setResult('')
+                    setFieldOrigins((prev) => ({ ...prev, result: 'empty' }))
+                  }
+                  if (ocrOutput?.fields.description?.value?.startsWith('Secured ')) {
+                    setDismissedSug((prev) => ({ ...prev, description: true, result: true }))
+                  }
+                }
+              }}
+              className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs"
+            >
               <option value="PARTICIPATION">Participation</option>
               <option value="WINNER">Winner</option>
             </select>
@@ -1313,7 +1458,12 @@ export function AchievementEvidenceWizard({
               displayValue={ocrOutput?.fields.status?.value ?? ''}
               dismissed={Boolean(dismissedSug.status || fieldOrigins.status === 'manual' || fieldOrigins.status === 'manual-corrected' || fieldOrigins.status === 'accepted-suggestion')}
               onAccept={(v) => acceptSuggestion('status', v)}
-              onDismiss={() => setDismissedSug((p) => ({ ...p, status: true }))}
+              onDismiss={() => setDismissedSug((p) => ({
+                ...p,
+                status: true,
+                result: true,
+                ...(ocrOutput?.fields.description?.value?.startsWith('Secured ') ? { description: true } : {}),
+              }))}
             />
           </div>
           <div>
@@ -1346,7 +1496,24 @@ export function AchievementEvidenceWizard({
                 needsReview={Boolean(ocrOutput?.fields.teamType?.state === 'needs-review' && !dismissedSug.teamType && fieldOrigins.teamType === 'empty')}
               />
             </div>
-            <select id="wiz-team-type" value={teamType} onChange={(e) => { setTeamType(e.target.value); markManual('teamType', e.target.value) }} className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs">
+            <select
+              id="wiz-team-type"
+              value={teamType}
+              onChange={(e) => {
+                const v = e.target.value === 'TEAM' ? 'TEAM' : 'INDIVIDUAL'
+                setTeamType(v)
+                markManual('teamType', v)
+                if (v === 'INDIVIDUAL') {
+                  const tnOrigin = originsRef.current.teamName
+                  if (tnOrigin === 'auto-extracted' || tnOrigin === 'accepted-suggestion') {
+                    setTeamName('')
+                    setFieldOrigins((prev) => ({ ...prev, teamName: 'empty' }))
+                  }
+                  setDismissedSug((prev) => ({ ...prev, teamName: true }))
+                }
+              }}
+              className="w-full min-h-[38px] rounded-xl border border-input bg-background px-3 text-xs"
+            >
               <option value="INDIVIDUAL">Individual</option>
               <option value="TEAM">Team</option>
             </select>

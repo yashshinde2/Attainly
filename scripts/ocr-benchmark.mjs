@@ -29,12 +29,30 @@ const CERT_DIR = process.argv[2] && !process.argv[2].startsWith('--')
   ? path.resolve(process.argv[2])
   : path.join(ROOT, 'cert')
 const ENHANCE_SCAN = process.argv.includes('--enhance')
+const MODE_ARG_INDEX = process.argv.indexOf('--mode')
+const BENCH_MODE = MODE_ARG_INDEX >= 0 && process.argv[MODE_ARG_INDEX + 1] === 'achievement'
+  ? 'achievement'
+  : 'certification'
 const GT_ARG_INDEX = process.argv.indexOf('--ground-truth')
 const GT_FILE = GT_ARG_INDEX >= 0 && process.argv[GT_ARG_INDEX + 1]
   ? path.resolve(process.argv[GT_ARG_INDEX + 1])
   : null
 const PUBLIC_OCR_DIR = path.join(ROOT, 'public', 'ocr', 'v1')
-const OUT_JSON = path.join(ROOT, ENHANCE_SCAN ? '.tmp-ocr-bench-enhanced.json' : '.tmp-ocr-bench-standard.json')
+const OUT_JSON = path.join(
+  ROOT,
+  `.tmp-ocr-bench-${BENCH_MODE}-${ENHANCE_SCAN ? 'enhanced' : 'standard'}.json`,
+)
+
+const DEFAULT_BENCH_CATEGORIES = [
+  { code: 'HACKATHON', name: 'Hackathon', subcategories: ['Software Hackathon', 'Hardware Hackathon'], isActive: true, sortOrder: 10 },
+  { code: 'TECHNICAL', name: 'Technical', subcategories: ['Coding Competition', 'Robotics', 'Workshop'], isActive: true, sortOrder: 20 },
+  { code: 'RESEARCH', name: 'Research & Innovation', subcategories: ['Paper Presentation'], isActive: true, sortOrder: 30 },
+  { code: 'ACADEMIC', name: 'Academic', subcategories: ['Quiz'], isActive: true, sortOrder: 40 },
+  { code: 'SPORTS', name: 'Sports', subcategories: ['Cricket', 'Football'], isActive: true, sortOrder: 50 },
+  { code: 'CULTURAL', name: 'Cultural', subcategories: ['Dance', 'Singing'], isActive: true, sortOrder: 60 },
+  { code: 'ENTREPRENEURSHIP', name: 'Entrepreneurship', subcategories: ['Pitch Competition'], isActive: true, sortOrder: 70 },
+  { code: 'SOCIAL_SERVICE', name: 'Social Service', subcategories: ['NSS'], isActive: true, sortOrder: 80 },
+]
 
 const require = createRequire(path.join(ROOT, 'package.json'))
 const { chromium } = require('playwright')
@@ -109,13 +127,17 @@ async function startServer(bundleBytes) {
 <body>
 <input id="file-input" type="file" accept=".pdf,image/jpeg,image/png,image/webp" />
 <script type="module">
-  import { extractCertificationFromFile } from '/__bench/engine.js'
+  import { extractCertificationFromFile, extractAchievementFromFile } from '/__bench/engine.js'
+  const BENCH_MODE = ${JSON.stringify(BENCH_MODE)}
+  const BENCH_CATEGORIES = ${JSON.stringify(DEFAULT_BENCH_CATEGORIES)}
   window.__runOcr = async (enhanceScan = false) => {
     const input = document.getElementById('file-input')
     const file = input.files?.[0]
     if (!file) throw new Error('No file selected')
     const t0 = performance.now()
-    const out = await extractCertificationFromFile({ file, language: 'eng', enhanceScan })
+    const out = BENCH_MODE === 'achievement'
+      ? await extractAchievementFromFile({ file, language: 'eng', enhanceScan, categories: BENCH_CATEGORIES })
+      : await extractCertificationFromFile({ file, language: 'eng', enhanceScan })
     const f = out.fields
     const summarize = (cand) => {
       if (!cand) return { present: false, state: 'missing' }
@@ -128,6 +150,29 @@ async function startServer(bundleBytes) {
         hasRegion: Boolean(cand.region),
       }
     }
+    const fields = BENCH_MODE === 'achievement'
+      ? {
+          title: summarize(f.title),
+          categoryCode: summarize(f.categoryCode),
+          subcategory: summarize(f.subcategory),
+          organizer: summarize(f.organizer),
+          awardedAt: summarize(f.awardedAt),
+          status: summarize(f.status),
+          participationLevel: summarize(f.participationLevel),
+          teamType: summarize(f.teamType),
+          teamName: summarize(f.teamName),
+          result: summarize(f.result),
+        }
+      : {
+          name: summarize(f.name),
+          issuer: summarize(f.issuer),
+          credentialId: summarize(f.credentialId),
+          credentialUrl: summarize(f.credentialUrl),
+          issuedAt: summarize(f.issuedAt),
+          expiresAt: summarize(f.expiresAt),
+          duration: summarize(f.duration),
+          skillsEarned: summarize(f.skillsEarned),
+        }
     return {
       method: out.document.method,
       confidence: typeof out.document.confidence === 'number' ? Math.round(out.document.confidence) : null,
@@ -136,26 +181,13 @@ async function startServer(bundleBytes) {
       durationMs: Math.round(performance.now() - t0),
       jsHeapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       warningCount: out.fields.warnings.length,
-      rawValues: window.__includeValues ? {
-        name: f.name?.value ?? '',
-        issuer: f.issuer?.value ?? '',
-        credentialId: f.credentialId?.value ?? '',
-        credentialUrl: f.credentialUrl?.value ?? '',
-        issuedAt: f.issuedAt?.value ?? '',
-        expiresAt: f.expiresAt?.value ?? '',
-        duration: f.duration?.value ?? '',
-        skillsEarned: Array.isArray(f.skillsEarned?.value) ? f.skillsEarned.value.join(', ') : '',
-      } : undefined,
-      fields: {
-        name: summarize(f.name),
-        issuer: summarize(f.issuer),
-        credentialId: summarize(f.credentialId),
-        credentialUrl: summarize(f.credentialUrl),
-        issuedAt: summarize(f.issuedAt),
-        expiresAt: summarize(f.expiresAt),
-        duration: summarize(f.duration),
-        skillsEarned: summarize(f.skillsEarned),
-      },
+      rawValues: window.__includeValues ? Object.fromEntries(
+        Object.keys(fields).map((k) => {
+          const v = f[k]?.value
+          return [k, Array.isArray(v) ? v.join(', ') : String(v ?? '')]
+        })
+      ) : undefined,
+      fields,
     }
   }
   window.__benchReady = true
@@ -257,7 +289,9 @@ async function main() {
 
   const ok = results.filter((r) => r.status === 'ok')
   const methods = {}
-  const fieldNames = ['name', 'issuer', 'credentialId', 'credentialUrl', 'issuedAt', 'expiresAt', 'duration', 'skillsEarned']
+  const fieldNames = BENCH_MODE === 'achievement'
+    ? ['title', 'categoryCode', 'subcategory', 'organizer', 'awardedAt', 'status', 'participationLevel', 'teamType', 'teamName', 'result']
+    : ['name', 'issuer', 'credentialId', 'credentialUrl', 'issuedAt', 'expiresAt', 'duration', 'skillsEarned']
   const fieldStats = Object.fromEntries(fieldNames.map((f) => [f, { present: 0, extracted: 0, needsReview: 0, sources: {} }]))
   let emptyCount = 0
   let totalMs = 0
@@ -362,6 +396,7 @@ async function main() {
   }
 
   const summary = {
+    benchMode: BENCH_MODE,
     mode: ENHANCE_SCAN ? 'enhanced' : 'standard',
     totalFiles: files.length,
     processedOk: ok.length,
