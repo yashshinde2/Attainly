@@ -1,9 +1,9 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
-import { put } from '@vercel/blob'
+import { del, put } from '@vercel/blob'
 import { resolveBlobReadWriteToken } from '../env'
 import type { DocumentStorage } from '../services/uploads'
 
@@ -60,5 +60,27 @@ export class VercelBlobDocumentStorage implements DocumentStorage {
     )
 
     return { fileUrl: blob.pathname }
+  }
+
+  async delete(pathname: string): Promise<void> {
+    const token = resolveBlobReadWriteToken()
+    if (!token) {
+      if (!isFailClosedLocalTestStorageAllowed()) {
+        throw new Error('BLOB_READ_WRITE_TOKEN or ATTAINLY_READ_WRITE_TOKEN is required for private document storage in production.')
+      }
+      const dest = resolveLocalBlobPath(pathname)
+      try {
+        await unlink(dest)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
+      }
+      return
+    }
+    try {
+      await del(pathname, { token })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!/not\s*found/i.test(msg)) throw err
+    }
   }
 }

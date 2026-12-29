@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useMemo, useState } from 'react'
-import { Download, Eye, FileText, FileUp, History, Loader2, RefreshCw, Search, X } from 'lucide-react'
+import { Download, Eye, FileText, FileUp, History, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import type { Document } from '@/generated/prisma/client'
 import { DocumentPreviewDrawer } from '@/components/shared/attainly-ui'
 import { formatInstitutionTimestamp } from '@/lib/date-time'
@@ -36,6 +36,33 @@ export function StudentDocumentsSection({
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [replaceMessage, setReplaceMessage] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState('')
+  const [deleteSuccess, setDeleteSuccess] = useState('')
+
+  const handleDelete = async (doc: Document) => {
+    setDeletingId(doc.id)
+    setDeleteError('')
+    setDeleteSuccess('')
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, { method: 'DELETE' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setDeleteError(data.error || 'Could not delete document.')
+        setConfirmDeleteId(null)
+        return
+      }
+      setConfirmDeleteId(null)
+      setDeleteSuccess(`Deleted "${doc.originalFilename}".`)
+      router.refresh()
+    } catch {
+      setDeleteError('Network error while deleting document. Please retry.')
+      setConfirmDeleteId(null)
+    } finally {
+      setDeletingId(null)
+    }
+  }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
@@ -179,6 +206,16 @@ export function StudentDocumentsSection({
         </div>
       ) : (
         <div className="divide-y divide-border">
+          {deleteError && (
+            <p role="alert" className="mb-3 rounded-lg bg-[var(--status-rejected-bg)] px-3 py-2 text-xs font-medium text-[var(--status-rejected)]">
+              {deleteError}
+            </p>
+          )}
+          {deleteSuccess && (
+            <p role="status" className="mb-3 rounded-lg bg-[var(--status-verified-bg)] px-3 py-2 text-xs font-medium text-[var(--status-verified)]">
+              {deleteSuccess}
+            </p>
+          )}
           {filteredItems.map((doc) => (
             <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
               <div className="flex items-center gap-3">
@@ -220,6 +257,40 @@ export function StudentDocumentsSection({
                 >
                   <Download size={13} /> Download
                 </a>
+                {confirmDeleteId === doc.id ? (
+                  <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={deletingId === doc.id}
+                      onClick={() => void handleDelete(doc)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-destructive px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    >
+                      {deletingId === doc.id && <Loader2 size={12} className="animate-spin" />}
+                      {deletingId === doc.id ? 'Deleting…' : 'Confirm'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === doc.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deletingId !== null}
+                    onClick={() => {
+                      setDeleteError('')
+                      setDeleteSuccess('')
+                      setConfirmDeleteId(doc.id)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    <Trash2 size={13} /> Delete
+                  </button>
+                )}
               </div>
             </div>
           ))}
