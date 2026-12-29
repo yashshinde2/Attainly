@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertCircle, CheckCircle2, FileText, Loader2, RefreshCw, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Loader2, RefreshCw, Sparkles, X } from 'lucide-react'
 import {
   LANGUAGE_MODE_LABELS,
   STAGE_LABELS,
@@ -16,9 +16,12 @@ export interface ExtractionProgressProps {
   errorMessage?: string | null
   fileName?: string | null
   durationMs?: number | null
+  resultTone?: 'success' | 'warning' | 'neutral'
+  canImproveScan?: boolean
   onLanguageChange: (language: ExtractionLanguageMode) => void
   onCancel: () => void
   onRetry: () => void
+  onImproveScan?: () => void
   onEnterManually: () => void
   busy?: boolean
 }
@@ -30,9 +33,12 @@ export function ExtractionProgress({
   errorMessage,
   fileName,
   durationMs,
+  resultTone = 'success',
+  canImproveScan = false,
   onLanguageChange,
   onCancel,
   onRetry,
+  onImproveScan,
   onEnterManually,
   busy = false,
 }: ExtractionProgressProps) {
@@ -59,7 +65,13 @@ export function ExtractionProgress({
           {isRunning ? (
             <Loader2 size={18} className="mt-0.5 shrink-0 animate-spin text-[var(--focus)]" aria-hidden="true" />
           ) : stage === 'ready' ? (
-            <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-[var(--status-verified)]" aria-hidden="true" />
+            resultTone === 'warning' ? (
+              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[var(--status-pending)]" aria-hidden="true" />
+            ) : resultTone === 'neutral' ? (
+              <FileText size={18} className="mt-0.5 shrink-0 text-[var(--subtle)]" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-[var(--status-verified)]" aria-hidden="true" />
+            )
           ) : stage === 'error' ? (
             <AlertCircle size={18} className="mt-0.5 shrink-0 text-[var(--status-rejected)]" aria-hidden="true" />
           ) : (
@@ -104,14 +116,26 @@ export function ExtractionProgress({
               <X size={13} aria-hidden="true" /> Cancel
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onRetry}
-              disabled={busy}
-              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--input)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-muted disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/30"
-            >
-              <RefreshCw size={13} aria-hidden="true" /> Retry
-            </button>
+            <>
+              {stage === 'ready' && canImproveScan && onImproveScan && (
+                <button
+                  type="button"
+                  onClick={onImproveScan}
+                  disabled={busy}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-muted disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/30"
+                >
+                  <Sparkles size={13} aria-hidden="true" /> Improve scan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRetry}
+                disabled={busy}
+                className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--input)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-muted disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/30"
+              >
+                <RefreshCw size={13} aria-hidden="true" /> Retry
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -65,7 +65,7 @@ export function computeBoundedImageDimensions(
  * Applies selective grayscale and mild contrast stretch ONLY when the image
  * exhibits low contrast or significant color tint. Modifies only the temporary canvas.
  */
-function selectivelyEnhanceContrast(canvas: HTMLCanvasElement): boolean {
+function selectivelyEnhanceContrast(canvas: HTMLCanvasElement, forceStrong = false): boolean {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return false
 
@@ -83,24 +83,49 @@ function selectivelyEnhanceContrast(canvas: HTMLCanvasElement): boolean {
   let maxLum = 0
   let sumLum = 0
   let count = 0
+  const histogram = new Uint32Array(256)
 
   for (let p = 0; p < data.length; p += 4 * sampleStep) {
-    const lum = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]
+    const lum = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2])
     if (lum < minLum) minLum = lum
     if (lum > maxLum) maxLum = lum
     sumLum += lum
+    histogram[Math.max(0, Math.min(255, lum))] += 1
     count += 1
   }
 
   if (count === 0) return false
   const spread = maxLum - minLum
   const avgLum = sumLum / count
-  // Only enhance when contrast is narrow or overall exposure is dark/washed out
-  const needsEnhancement = spread < 150 || avgLum < 120 || avgLum > 235
+  // Only enhance automatically when contrast is narrow or overall exposure is dark/washed out
+  const needsEnhancement = forceStrong || spread < 150 || avgLum < 120 || avgLum > 235
   if (!needsEnhancement) return false
 
-  const low = Math.max(0, minLum)
-  const high = Math.max(low + 1, maxLum)
+  let low = Math.max(0, minLum)
+  let high = Math.max(low + 1, maxLum)
+
+  if (forceStrong) {
+    // Robust 1st-99th percentile stretch ignores isolated border noise
+    const lowTarget = Math.max(1, Math.floor(count * 0.01))
+    const highTarget = Math.max(lowTarget + 1, Math.floor(count * 0.99))
+    let acc = 0
+    for (let v = 0; v < 256; v += 1) {
+      acc += histogram[v]
+      if (acc >= lowTarget) {
+        low = v
+        break
+      }
+    }
+    acc = 0
+    for (let v = 0; v < 256; v += 1) {
+      acc += histogram[v]
+      if (acc >= highTarget) {
+        high = Math.max(low + 1, v)
+        break
+      }
+    }
+  }
+
   const gain = 255 / (high - low)
 
   for (let i = 0; i < data.length; i += 4) {
@@ -123,6 +148,7 @@ function selectivelyEnhanceContrast(canvas: HTMLCanvasElement): boolean {
 export async function prepareImageForOcr(
   file: File,
   limits: ExtractionLimits = DEFAULT_EXTRACTION_LIMITS,
+  options?: { enhanceScan?: boolean },
 ): Promise<PreparedCanvasResult> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     throw new ExtractionValidationError('Image processing is only available in the browser.')
@@ -162,8 +188,16 @@ export async function prepareImageForOcr(
       throw new ExtractionValidationError('The selected image has invalid dimensions.')
     }
 
+    const enhanceScan = Boolean(options?.enhanceScan)
     const bounded = computeBoundedImageDimensions(origW, origH, limits)
-    const canvas = createTempCanvas(bounded.width, bounded.height)
+    let targetW = bounded.width
+    let targetH = bounded.height
+    if (enhanceScan && !bounded.scaled && Math.max(origW, origH) < 1600) {
+      const upscale = Math.min(1.5, limits.maxImageDimension / Math.max(origW, origH))
+      targetW = Math.max(1, Math.round(origW * upscale))
+      targetH = Math.max(1, Math.round(origH * upscale))
+    }
+    const canvas = createTempCanvas(targetW, targetH)
     const ctx = canvas.getContext('2d')
     if (!ctx) {
       releaseCanvas(canvas)
@@ -171,20 +205,20 @@ export async function prepareImageForOcr(
     }
 
     ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, bounded.width, bounded.height)
+    ctx.fillRect(0, 0, targetW, targetH)
 
     if (bitmap) {
-      ctx.drawImage(bitmap, 0, 0, bounded.width, bounded.height)
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH)
     } else if (imgEl) {
-      ctx.drawImage(imgEl, 0, 0, bounded.width, bounded.height)
+      ctx.drawImage(imgEl, 0, 0, targetW, targetH)
     }
 
-    const enhanced = selectivelyEnhanceContrast(canvas)
+    const enhanced = selectivelyEnhanceContrast(canvas, enhanceScan)
 
     return {
       canvas,
-      width: bounded.width,
-      height: bounded.height,
+      width: targetW,
+      height: targetH,
       originalWidth: origW,
       originalHeight: origH,
       scaled: bounded.scaled,

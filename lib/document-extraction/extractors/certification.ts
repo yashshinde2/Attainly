@@ -55,9 +55,35 @@ function cleanLine(line: string): string {
 }
 
 function isBoilerplateLine(line: string): boolean {
-  return /^(?:certificate\s+of\s+(?:completion|achievement|participation|appreciation|excellence|recognition)|this\s+is\s+to\s+certify|this\s+certifies\s+that|hereby\s+certified|awarded\s+to|presented\s+to|issued\s+by|issued\s+on|credential\s+id|certificate\s+id|verify\s+at|verification\s+url|date|signature|director|instructor|dean|principal|authorized\s+signatory|valid\s+(?:until|through|thru)|expires?\s+on|expiration\s+date|page\s+\d+|scan\s+to\s+verify)$/i.test(
-    line.replace(/[:.\-–—]+$/g, '').trim(),
+  const cleaned = line.replace(/[:.\-–—]+$/g, '').trim()
+  if (/^(?:certificate|e-?certificate|certifications?)$/i.test(cleaned)) return true
+  return /^(?:certificate\s+of\s+(?:completion|achievement|participation|appreciation|excellence|recognition|merit|attendance)|this\s+is\s+to\s+certify|this\s+certifies\s+that|hereby\s+certif(?:y|ied|ies)|awarded\s+to|presented\s+to|issued\s+by|issued\s+on|credential\s+id|certificate\s+id|verify\s+at|verification\s+url|date|date\s+of\s+issue|signature|director|instructor|dean|principal|coordinator|hod|head\s+of\s+department|authorized\s+signatory|valid\s+(?:until|through|thru)|expires?\s+on|expiration\s+date|page\s+\d+|scan\s+to\s+verify)$/i.test(
+    cleaned,
   )
+}
+
+function isCertificateHeadingLine(line: string): boolean {
+  const cleaned = line.replace(/[:.\-–—]+$/g, '').trim()
+  return /^(?:(?:e-?)?certificate(?:\s+of\s+(?:completion|achievement|participation|appreciation|excellence|recognition|merit|attendance))?)$/i.test(
+    cleaned,
+  )
+}
+
+function isLikelyAddressOrFooterLine(line: string): boolean {
+  return /\b(?:road|street|lane|nagar|marg|highway|pin\s*[:\-]?\s*\d{6}|\d{6}|maharashtra|india|tel|phone|email|www\.|https?:\/\/|coordinator|principal|dean|director|signature|signatory)\b/i.test(
+    line,
+  )
+}
+
+function cleanIssuerClause(raw: string): string {
+  // Trim trailing sentence/clause markers without ever slicing mid-word
+  let value = cleanLine(raw)
+  value = value.replace(
+    /\s+(?:on\s+\d{1,2}\b|held\s+(?:on|at|from)\b|dated\b|issued\s+on\b|credential\s+id\b|certificate\s+(?:id|no)\b|verify\s+at\b|from\s+\d{1,2}\b|for\s+(?:successfully|completing|participating)\b|in\s+recognition\s+of\b).*$/i,
+    '',
+  )
+  value = value.replace(/[,;:.\-–—]+$/, '').trim()
+  return value
 }
 
 function extractCertificateName(
@@ -68,7 +94,7 @@ function extractCertificateName(
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
     const labeled = line.match(
-      /^(?:certificate\s+(?:name|title)|course\s+(?:name|title)|program(?:me)?\s+(?:name|title)|certification\s+(?:name|title)|completed(?:\s+the)?\s+(?:course|program))\s*[:\-–—]\s*(.+)$/i,
+      /^(?:certificate\s+(?:name|title)|course\s+(?:name|title)|program(?:me)?\s+(?:name|title)|certification\s+(?:name|title)|event\s+(?:name|title)|completed(?:\s+the)?\s+(?:course|program))\s*[:\-–—]\s*(.+)$/i,
     )
     if (labeled && labeled[1].trim().length >= 4) {
       return {
@@ -83,23 +109,42 @@ function extractCertificateName(
 
   // 2. Contextual phrases: "has successfully completed <TITLE>" / "for participating in <TITLE>"
   const fullText = lines.join('\n')
-  const completionPatterns = [
-    /(?:has\s+successfully\s+completed|successfully\s+completed|has\s+completed|completed\s+the\s+(?:online\s+)?(?:course|program|certification|training|workshop)|for\s+(?:successfully\s+)?(?:completing|participating\s+in|attending)|in\s+recognition\s+of(?:\s+completing)?)\s*[:\-–—\n]?\s*["“]?([^\n"”]{4,110})/i,
-    /(?:earned\s+the\s+(?:badge|certification|credential)\s*(?:for|:)?)\s*["“]?([^\n"”]{4,110})/i,
-    /\b((?:workshop|webinar|bootcamp|seminar|symposium|hackathon|course|training|program)\s+(?:on|in)\s+[^\n,.]{4,90})/i,
+  const completionPatterns: Array<{ pat: RegExp; defaultState: ExtractedFieldState }> = [
+    {
+      pat: /(?:has\s+successfully\s+completed|successfully\s+completed|has\s+completed|completed\s+the\s+(?:online\s+)?(?:course|program|certification|training|workshop)|in\s+recognition\s+of(?:\s+completing)?)\s*[:\-–—\n]?\s*["“]?([^\n"”]{4,160})/i,
+      defaultState: 'extracted',
+    },
+    {
+      pat: /(?:for\s+(?:successfully\s+)?(?:completing|participating\s+in|attending)|participated\s+in|actively\s+participated\s+in)\s*[:\-–—\n]?\s*["“]?([^\n"”]{4,160})/i,
+      defaultState: 'needs-review',
+    },
+    {
+      pat: /(?:earned\s+the\s+(?:badge|certification|credential)\s*(?:for|:)?)\s*["“]?([^\n"”]{4,160})/i,
+      defaultState: 'extracted',
+    },
+    {
+      pat: /\b((?:national|international|state|inter[\-\s]?collegiate)?\s*(?:level\s+)?(?:workshop|webinar|bootcamp|seminar|symposium|hackathon|competition|quiz|course|training|program(?:me)?)\s+(?:on|in|titled)\s+[^\n,.]{4,120})/i,
+      defaultState: 'needs-review',
+    },
   ]
-  for (const pat of completionPatterns) {
+  for (const { pat, defaultState } of completionPatterns) {
     const m = fullText.match(pat)
     if (m?.[1]) {
       const candidate = cleanLine(
         m[1]
-          .replace(/\b(?:offered\s+by|issued\s+by|conducted\s+by|organized\s+by|held\s+(?:on|at)|with\s+a\s+duration|on\s+\d{1,2}\b|credential\s+id|from\s+\d{1,2}\b).*$/i, '')
-          .replace(/^(?:the\s+(?:course|program|certification|online\s+course|event|workshop)\s+(?:titled|on|in)\s+)/i, ''),
+          .replace(/\s+\b(?:offered\s+by|issued\s+by|conducted\s+by|organized\s+by|organised\s+by|held\s+(?:on|at|from)|with\s+a\s+duration|on\s+\d{1,2}\b|dated\b|credential\s+id|from\s+\d{1,2}\b).*$/i, '')
+          .replace(/^(?:the\s+(?:course|program(?:me)?|certification|online\s+course|event|workshop)\s+(?:titled|on|in)\s+)/i, '')
+          .replace(/^["“]+|["”.,;:]+$/g, ''),
       )
-      if (candidate.length >= 4 && !isBoilerplateLine(candidate)) {
+      if (
+        candidate.length >= 4 &&
+        candidate.length <= 160 &&
+        !isBoilerplateLine(candidate) &&
+        !isLikelyAddressOrFooterLine(candidate)
+      ) {
         return {
           value: candidate,
-          state: stateFromConfidence(confidence, pat.source.includes('participating|attending') ? 'needs-review' : 'extracted'),
+          state: stateFromConfidence(confidence, defaultState),
           source: 'context',
           confidence,
           rawMatch: m[0],
@@ -108,11 +153,50 @@ function extractCertificateName(
     }
   }
 
-  // 3. Fallback: line immediately following "Certificate of ..." or a prominent title containing cert keywords
+  // 3. Prominent quoted or year-bearing title directly below a CERTIFICATE heading
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!isCertificateHeadingLine(lines[i])) continue
+    for (let j = i + 1; j <= Math.min(i + 3, lines.length - 1); j += 1) {
+      const next = cleanLine(lines[j]).replace(/^["“]|["”]$/g, '')
+      if (
+        next.length < 4 ||
+        next.length > 140 ||
+        isBoilerplateLine(next) ||
+        isLikelyAddressOrFooterLine(next) ||
+        /^(?:this\s+is|awarded\s+to|presented\s+to|mr\.?|ms\.?|mrs\.?|prof\.?|dr\.?)/i.test(next)
+      ) {
+        continue
+      }
+      if (
+        /\b(?:20\d{2}|19\d{2}|workshop|hackathon|bootcamp|seminar|symposium|conference|competition|course|program(?:me)?|training|certification|certified|fundamentals|foundations|olympiad|quiz|fest|techfest|challenge|event)\b/i.test(
+          next,
+        ) ||
+        /^["“].+["”]$/.test(lines[j].trim())
+      ) {
+        return {
+          value: next,
+          state: 'needs-review',
+          source: 'heading-subline',
+          confidence,
+          warning: 'Please confirm the extracted certificate title.',
+          rawMatch: lines[j],
+        }
+      }
+    }
+  }
+
+  // 4. Fallback: prominent title containing cert keywords
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
-    if (/\b(?:certified|certification|practitioner|associate|specialist|professional|developer|architect|fundamentals|foundations|bootcamp)\b/i.test(line)) {
-      if (line.length >= 6 && line.length <= 100 && !/this\s+is\s+to\s+certify/i.test(line) && !/credential/i.test(line)) {
+    if (/\b(?:certified|certification|practitioner|associate|specialist|professional|developer|architect|fundamentals|foundations|bootcamp|hackathon|symposium|webinar)\b/i.test(line)) {
+      if (
+        line.length >= 6 &&
+        line.length <= 140 &&
+        !/this\s+is\s+to\s+certify/i.test(line) &&
+        !/credential/i.test(line) &&
+        !isBoilerplateLine(line) &&
+        !isLikelyAddressOrFooterLine(line)
+      ) {
         return {
           value: cleanLine(line),
           state: 'needs-review',
@@ -132,14 +216,14 @@ function extractIssuer(
   lines: string[],
   confidence?: number,
 ): ExtractedFieldCandidate<string> | undefined {
-  // 1. Explicit label
+  // 1. Explicit label (allow up to 200 chars, never cut mid-word)
   for (const line of lines) {
     const labeled = line.match(
       /^(?:issued\s+by|issuing\s+organization|organization|issuer|offered\s+by|awarded\s+by|provided\s+by|certified\s+by)\s*[:\-–—]\s*(.+)$/i,
     )
     if (labeled?.[1]) {
-      const value = cleanLine(labeled[1])
-      if (value.length >= 2 && value.length <= 90) {
+      const value = cleanIssuerClause(labeled[1])
+      if (value.length >= 2 && value.length <= 200) {
         return {
           value,
           state: stateFromConfidence(confidence),
@@ -152,14 +236,26 @@ function extractIssuer(
   }
 
   // 2. Contextual inline "offered by <Org>" / "issued by <Org>" / "organized by <Org>"
+  // Support full institutional names up to 200 chars including Unicode/Devanagari and multi-word city suffixes
   const fullText = lines.join('\n')
-  const ctx = fullText.match(/(?:offered\s+by|issued\s+by|awarded\s+by|authorized\s+by|organized\s+by|organised\s+by|conducted\s+by|presented\s+by|in\s+association\s+with)\s+([A-Z][A-Za-z0-9&.,() \-]{2,70})/i)
+  const ctx = fullText.match(
+    /(?:offered\s+by|issued\s+by|awarded\s+by|authorized\s+by|organized\s+by|organised\s+by|conducted\s+by|presented\s+by|in\s+association\s+with)\s+([A-Za-z\u0900-\u097F][A-Za-z0-9\u0900-\u097F&.,'’() \-]{2,199})/i,
+  )
   if (ctx?.[1]) {
-    const value = cleanLine(ctx[1].replace(/[.,;]+$/, ''))
-    if (value.length >= 2 && value.length <= 80 && !/^(?:the|a|an)\s+/i.test(value)) {
+    let rawOrg = cleanIssuerClause(ctx[1])
+    // Append next line when the captured org ends with a dangling separator/conjunction (multiline institutional name)
+    const matchIndex = ctx.index ?? -1
+    if (matchIndex >= 0 && /(?:,|&|\band|\bof)$/i.test(rawOrg)) {
+      const afterMatch = fullText.slice(matchIndex + ctx[0].length)
+      const nextLine = afterMatch.match(/^\s*\n\s*([^\n]{2,80})/)?.[1]
+      if (nextLine && !isBoilerplateLine(nextLine) && !/\b(?:on\s+\d|held\s+on|dated|credential)\b/i.test(nextLine)) {
+        rawOrg = cleanIssuerClause(`${rawOrg} ${nextLine}`)
+      }
+    }
+    if (rawOrg.length >= 2 && rawOrg.length <= 200 && !/^(?:the|a|an)\s+/i.test(rawOrg)) {
       const isDirectIssuer = /(?:offered|issued|awarded|authorized)\s+by/i.test(ctx[0])
       return {
-        value,
+        value: rawOrg,
         state: stateFromConfidence(confidence, isDirectIssuer ? 'extracted' : 'needs-review'),
         source: 'context',
         confidence,
@@ -184,12 +280,13 @@ function extractIssuer(
   }
 
   // 4. General institutional header fallback (university/college/institute/academy/foundation)
-  const instRe = /\b([A-Z][A-Za-z0-9&.,'() \-]{2,70}(?:Institute\s+of\s+Technology|College\s+of\s+Engineering|School\s+of\s+Engineering|University|Academy|Foundation|Polytechnic|Institute|Society|Council))\b/
-  for (const line of lines.slice(0, 8)) {
+  const instRe =
+    /\b([A-Za-z\u0900-\u097F][A-Za-z0-9\u0900-\u097F&.,'’() \-]{2,160}(?:Institute\s+of\s+Technology|College\s+of\s+Engineering|School\s+of\s+Engineering|University|Academy|Foundation|Polytechnic|Institute|Society|Council)(?:,\s*[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F .\-]{2,40})?)/
+  for (const line of lines.slice(0, 10)) {
     const m = line.match(instRe)
     if (m?.[1] && !/this\s+is\s+to\s+certify/i.test(m[1])) {
       return {
-        value: cleanLine(m[1]),
+        value: cleanIssuerClause(m[1]),
         state: 'needs-review',
         source: 'institution-keyword',
         confidence,
@@ -353,10 +450,12 @@ function extractDates(
   let issuedAt: ExtractedFieldCandidate<string> | undefined
   let expiresAt: ExtractedFieldCandidate<string> | undefined
 
-  const issueLabelRe = /\b(?:issued?(?:\s+on|\s+date)?|date\s+of\s+issue|dated|date|completed(?:\s+on)?|awarded(?:\s+on)?|held\s+on|conducted\s+on|date\s+completed|earned\s+on|certified\s+on)\b/i
+  const issueLabelRe = /\b(?:issued?(?:\s+on|\s+date)?|date\s+of\s+issue|dated|date|completed(?:\s+on)?|awarded(?:\s+on)?|date\s+completed|earned\s+on|certified\s+on)\b/i
+  const eventLabelRe = /\b(?:held\s+(?:on|from)|conducted\s+(?:on|from)|organized\s+(?:on|from)|organised\s+(?:on|from)|event\s+date)\b/i
   const expiryLabelRe = /\b(?:expir(?:es?|y|ation)(?:\s+on|\s+date)?|valid\s+(?:until|till|thru|through)|validity|renewal\s+date)\b/i
 
   const genericDateCandidates: Array<{ iso: string; raw: string; line: string }> = []
+  let eventDateCandidate: ExtractedFieldCandidate<string> | undefined
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
@@ -417,6 +516,38 @@ function extractDates(
       continue
     }
 
+    if (!eventDateCandidate && eventLabelRe.test(line)) {
+      const afterLabel = line.replace(eventLabelRe, '')
+      const rangeEnd = afterLabel.match(/\b(?:to|and|–|—|-)\s*([A-Za-z0-9,./ \-]{6,25})$/i)?.[1]
+      const parsed =
+        (rangeEnd ? parseCertificateDate(rangeEnd) : null) ??
+        parseCertificateDate(afterLabel) ??
+        parseCertificateDate(nextLine)
+      if (parsed) {
+        if (parsed.ambiguous) {
+          warnings.push(parsed.warning ?? `Ambiguous event date: ${parsed.raw}`)
+          eventDateCandidate = {
+            value: '',
+            state: 'needs-review',
+            source: 'event-date',
+            confidence,
+            warning: parsed.warning ?? 'Event date detected — please confirm the Issue Date.',
+            rawMatch: parsed.raw,
+          }
+        } else if (parsed.iso) {
+          eventDateCandidate = {
+            value: parsed.iso,
+            state: 'needs-review',
+            source: 'event-date',
+            confidence,
+            warning: 'Event date detected — please confirm if this is the Issue Date.',
+            rawMatch: parsed.raw,
+          }
+        }
+      }
+      continue
+    }
+
     // Collect unlabelled dates as fallback
     const parsedStandalone = parseCertificateDate(line)
     if (parsedStandalone) {
@@ -426,6 +557,10 @@ function extractDates(
         genericDateCandidates.push({ iso: parsedStandalone.iso, raw: parsedStandalone.raw, line: window })
       }
     }
+  }
+
+  if (!issuedAt && eventDateCandidate) {
+    issuedAt = eventDateCandidate
   }
 
   if (!issuedAt && genericDateCandidates.length > 0) {

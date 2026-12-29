@@ -401,4 +401,61 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
       assert.equal(stats[f].hit, stats[f].total, `Field ${f} accuracy mismatch: ${JSON.stringify(stats[f])}`)
     }
   })
+
+  it('Sprint 9.1.11 — preserves long institutional names (>71 chars) without mid-word truncation', () => {
+    const longOrg =
+      'Dr. D. Y. Patil School of Engineering and Management, Kolhapur (Autonomous Institute)'
+    assert.ok(longOrg.length > 71, 'Fixture org name must exceed legacy 71-char limit')
+
+    const res = extractCertificationFields(
+      makeDoc(
+        [
+          'Certificate of Participation',
+          'This is to certify that Aarav Kulkarni participated in National Hackathon 2026',
+          `organized by ${longOrg}`,
+          'held on 18 August 2026',
+        ].join('\n'),
+        { method: 'ocr-image', confidence: 86 },
+      ),
+    )
+
+    assert.equal(res.issuer?.value, longOrg)
+    assert.equal(res.issuer?.state, 'needs-review')
+    assert.equal(res.issuedAt?.value, '2026-08-18')
+    assert.equal(res.issuedAt?.state, 'needs-review')
+    assert.match(res.issuedAt?.warning ?? '', /event date/i)
+  })
+
+  it('Sprint 9.1.11 — extracts titles below CERTIFICATE heading and distinguishes event vs issue dates', () => {
+    const headingRes = extractCertificationFields(
+      makeDoc(
+        [
+          'CERTIFICATE OF PARTICIPATION',
+          '"National Level Coding Symposium 2026"',
+          'Presented to Priya Deshmukh',
+          'Organized by Institute of Technology and Science, Pune, Maharashtra',
+          'Held from 12 March 2026 to 14 March 2026',
+        ].join('\n'),
+        { method: 'ocr-image', confidence: 88 },
+      ),
+    )
+
+    assert.equal(headingRes.name?.value, 'National Level Coding Symposium 2026')
+    assert.equal(headingRes.issuedAt?.value, '2026-03-14')
+    assert.equal(headingRes.issuedAt?.state, 'needs-review')
+
+    const bothDatesRes = extractCertificationFields(
+      makeDoc(
+        [
+          'Certificate of Completion',
+          'for participating in AI Systems Workshop 2026',
+          'Held on 10 March 2026',
+          'Issued on: 15 March 2026',
+        ].join('\n'),
+      ),
+    )
+
+    assert.equal(bothDatesRes.issuedAt?.value, '2026-03-15')
+    assert.equal(bothDatesRes.issuedAt?.state, 'extracted')
+  })
 })

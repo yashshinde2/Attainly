@@ -138,8 +138,46 @@ export function StudentCertificationsSkillsSection({
   const [ocrProgress, setOcrProgress] = useState<ExtractionProgressEvent | null>(null)
   const [ocrError, setOcrError] = useState<string | null>(null)
   const [ocrOutput, setOcrOutput] = useState<CertificationExtractionOutput | null>(null)
+  const [ocrSummary, setOcrSummary] = useState<{
+    filledCount: number
+    reviewCount: number
+    detectedCount: number
+    tone: 'success' | 'warning' | 'neutral'
+  }>({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
   const [showReview, setShowReview] = useState(false)
   const extractionRunIdRef = useRef(0)
+  const formValuesRef = useRef({
+    name: '',
+    issuer: '',
+    credentialId: '',
+    credentialUrl: '',
+    duration: '',
+    skillsEarned: '',
+    issuedAt: '',
+    expiresAt: '',
+  })
+
+  useEffect(() => {
+    formValuesRef.current = {
+      name: draftCertName,
+      issuer: certIssuer,
+      credentialId: certCredentialId,
+      credentialUrl: certCredentialUrl,
+      duration: certDuration,
+      skillsEarned: certSkills,
+      issuedAt: certIssuedAt,
+      expiresAt: certExpiresAt,
+    }
+  }, [
+    draftCertName,
+    certIssuer,
+    certCredentialId,
+    certCredentialUrl,
+    certDuration,
+    certSkills,
+    certIssuedAt,
+    certExpiresAt,
+  ])
 
   useEffect(() => {
     setClientNow(Date.now())
@@ -182,19 +220,24 @@ export function StudentCertificationsSkillsSection({
       setOcrStage('idle')
       setOcrProgress(null)
       setOcrError(null)
+      setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
       setShowReview(false)
       uploadActionRef.current?.clear()
     }
   }, [certAddState])
 
   const runExtraction = useCallback(
-    async (file: File, language: ExtractionLanguageMode) => {
+    async (file: File, language: ExtractionLanguageMode, options?: { enhanceScan?: boolean }) => {
       const runId = ++extractionRunIdRef.current
       setOcrError(null)
       setOcrOutput(null)
+      setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
       setShowReview(false)
       setOcrStage('preparing')
-      setOcrProgress({ stage: 'preparing', message: 'Preparing document…' })
+      setOcrProgress({
+        stage: 'preparing',
+        message: options?.enhanceScan ? 'Enhancing scan contrast…' : 'Preparing document…',
+      })
 
       try {
         // Dynamic import keeps OCR code completely out of initial page bundle
@@ -202,6 +245,7 @@ export function StudentCertificationsSkillsSection({
         const output = await extractCertificationFromFile({
           file,
           language,
+          enhanceScan: options?.enhanceScan,
           onProgress: (event) => {
             if (extractionRunIdRef.current !== runId) return
             setOcrStage(event.stage)
@@ -211,40 +255,83 @@ export function StudentCertificationsSkillsSection({
         if (extractionRunIdRef.current !== runId) return
         setOcrOutput(output)
 
-        // Immediately auto-fill EMPTY form fields without ever overwriting manual input.
-        // The review panel stays open so "Needs review" fields (e.g. Credential ID) and
-        // original-image crop previews remain clearly visible for verification before saving.
+        // Auto-fill EMPTY form fields without ever overwriting manual input.
+        // Track exact counts of fields actually written vs suggestions needing review.
         const f = output.fields
-        if (f.name?.value) setDraftCertName((prev) => (prev.trim() ? prev : f.name!.value))
-        if (f.issuer?.value) setCertIssuer((prev) => (prev.trim() ? prev : f.issuer!.value))
-        if (f.credentialId?.value) setCertCredentialId((prev) => (prev.trim() ? prev : f.credentialId!.value))
-        if (f.credentialUrl?.value) setCertCredentialUrl((prev) => (prev.trim() ? prev : f.credentialUrl!.value))
-        if (f.duration?.value) setCertDuration((prev) => (prev.trim() ? prev : f.duration!.value))
-        if (f.skillsEarned?.value?.length) {
-          const joined = f.skillsEarned.value.join(', ')
-          setCertSkills((prev) => (prev.trim() ? prev : joined))
+        const current = formValuesRef.current
+        let filledCount = 0
+
+        if (f.name?.value && !current.name.trim()) {
+          setDraftCertName(f.name.value)
+          filledCount += 1
         }
-        if (f.issuedAt?.value) setCertIssuedAt((prev) => (prev.trim() ? prev : f.issuedAt!.value))
-        if (f.expiresAt?.value) setCertExpiresAt((prev) => (prev.trim() ? prev : f.expiresAt!.value))
+        if (f.issuer?.value && !current.issuer.trim()) {
+          setCertIssuer(f.issuer.value)
+          filledCount += 1
+        }
+        if (f.credentialId?.value && !current.credentialId.trim()) {
+          setCertCredentialId(f.credentialId.value)
+          filledCount += 1
+        }
+        if (f.credentialUrl?.value && !current.credentialUrl.trim()) {
+          setCertCredentialUrl(f.credentialUrl.value)
+          filledCount += 1
+        }
+        if (f.duration?.value && !current.duration.trim()) {
+          setCertDuration(f.duration.value)
+          filledCount += 1
+        }
+        if (f.skillsEarned?.value?.length && !current.skillsEarned.trim()) {
+          setCertSkills(f.skillsEarned.value.join(', '))
+          filledCount += 1
+        }
+        if (f.issuedAt?.value && !current.issuedAt.trim()) {
+          setCertIssuedAt(f.issuedAt.value)
+          filledCount += 1
+        }
+        if (f.expiresAt?.value && !current.expiresAt.trim()) {
+          setCertExpiresAt(f.expiresAt.value)
+          filledCount += 1
+        }
 
-        const totalCandidates = [
-          f.name?.value,
-          f.issuer?.value,
-          f.credentialId?.value,
-          f.credentialUrl?.value,
-          f.duration?.value,
-          f.skillsEarned?.value?.length ? 'ok' : '',
-          f.issuedAt?.value,
-          f.expiresAt?.value,
-        ].filter(Boolean).length
+        const candidateList = [
+          f.name,
+          f.issuer,
+          f.credentialId,
+          f.credentialUrl,
+          f.duration,
+          f.skillsEarned?.value?.length ? f.skillsEarned : undefined,
+          f.issuedAt,
+          f.expiresAt,
+        ]
+        const detectedCount = candidateList.filter((c) => Boolean(c?.value)).length
+        const reviewCount = candidateList.filter((c) => c && c.state === 'needs-review').length
 
+        let tone: 'success' | 'warning' | 'neutral' = 'success'
+        let summaryMessage = ''
+        if (detectedCount === 0 && reviewCount === 0) {
+          tone = 'warning'
+          summaryMessage =
+            'We could not confidently identify the certificate details. Try improving the scan or enter details manually.'
+        } else if (filledCount === 0 && reviewCount > 0) {
+          tone = 'warning'
+          summaryMessage = `${reviewCount} suggestion${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review — confirm details below`
+        } else if (filledCount > 0 && reviewCount > 0) {
+          tone = 'warning'
+          summaryMessage = `${filledCount} field${filledCount === 1 ? '' : 's'} filled automatically · ${reviewCount} suggestion${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review`
+        } else if (filledCount > 0) {
+          tone = 'success'
+          summaryMessage = `${filledCount} field${filledCount === 1 ? '' : 's'} filled automatically — review details before saving`
+        } else {
+          tone = 'neutral'
+          summaryMessage = `${detectedCount} field${detectedCount === 1 ? '' : 's'} detected — existing entries kept`
+        }
+
+        setOcrSummary({ filledCount, reviewCount, detectedCount, tone })
         setOcrStage('ready')
         setOcrProgress({
           stage: 'ready',
-          message:
-            totalCandidates > 0
-              ? `Auto-filled ${totalCandidates} field${totalCandidates === 1 ? '' : 's'} — review details before saving`
-              : 'Ready for review — enter details manually below',
+          message: summaryMessage,
           ratio: 1,
         })
         setShowReview(true)
@@ -332,6 +419,7 @@ export function StudentCertificationsSkillsSection({
     setOcrStage('idle')
     setOcrProgress(null)
     setOcrError(null)
+    setOcrSummary({ filledCount: 0, reviewCount: 0, detectedCount: 0, tone: 'neutral' })
     setShowReview(false)
   }, [])
 
@@ -590,12 +678,24 @@ export function StudentCertificationsSkillsSection({
                         </span>
                       )}
                       {ocrStage === 'ready' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-verified-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-verified)]">
-                          <CheckCircle2 size={11} aria-hidden="true" />
-                          {needsReviewCount > 0
-                            ? `${needsReviewCount} field${needsReviewCount === 1 ? '' : 's'} need review`
-                            : 'Details extracted'}
-                        </span>
+                        ocrSummary.detectedCount === 0 && needsReviewCount === 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]">
+                            <AlertTriangle size={11} aria-hidden="true" />
+                            Enter details manually
+                          </span>
+                        ) : needsReviewCount > 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]">
+                            <AlertTriangle size={11} aria-hidden="true" />
+                            {needsReviewCount} field{needsReviewCount === 1 ? '' : 's'} {needsReviewCount === 1 ? 'needs' : 'need'} review
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-verified-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-verified)]">
+                            <CheckCircle2 size={11} aria-hidden="true" />
+                            {ocrSummary.filledCount > 0
+                              ? `${ocrSummary.filledCount} field${ocrSummary.filledCount === 1 ? '' : 's'} filled`
+                              : 'Details extracted'}
+                          </span>
+                        )
                       )}
                       {ocrStage === 'error' && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-pending-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-pending)]">
@@ -671,6 +771,8 @@ export function StudentCertificationsSkillsSection({
               errorMessage={ocrError}
               fileName={selectedFile?.name}
               durationMs={ocrOutput?.processingMs}
+              resultTone={ocrSummary.tone}
+              canImproveScan={Boolean(selectedFile && activeDocMime.startsWith('image/'))}
               onLanguageChange={(nextLang) => {
                 setOcrLanguage(nextLang)
                 if (selectedFile && entryMode === 'auto') {
@@ -680,6 +782,9 @@ export function StudentCertificationsSkillsSection({
               onCancel={handleCancelExtraction}
               onRetry={() => {
                 if (selectedFile) void runExtraction(selectedFile, ocrLanguage)
+              }}
+              onImproveScan={() => {
+                if (selectedFile) void runExtraction(selectedFile, ocrLanguage, { enhanceScan: true })
               }}
               onEnterManually={() => {
                 setEntryMode('manual')

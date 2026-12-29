@@ -22,6 +22,8 @@ export interface ProcessDocumentOptions {
   limits?: ExtractionLimits
   signal?: AbortSignal
   onProgress?: (event: ExtractionProgressEvent) => void
+  /** Optional bounded contrast/upscale retry for faint or low-contrast image scans. */
+  enhanceScan?: boolean
   /** Optional custom OCR engine override for testing or future PaddleOCR integration. */
   ocrEngine?: OcrEngine
 }
@@ -101,7 +103,9 @@ export async function processDocumentFile(
     }
 
     // Image document path (JPEG / PNG / WebP)
-    const prepared = await prepareImageForOcr(options.file, limits)
+    const prepared = await prepareImageForOcr(options.file, limits, {
+      enhanceScan: options.enhanceScan,
+    })
     try {
       if (combined.signal.aborted) {
         throw new ExtractionCancelledError(
