@@ -10,6 +10,7 @@ import {
 } from './types'
 import { normalizeExtractedText } from './ocr-engine'
 import { computeBoundedImageDimensions, enhanceCanvasContrast, releaseCanvas } from './image-processor'
+import { detectQrVerificationUrls } from './qr-extractor'
 
 export const SELF_HOSTED_PDF_WORKER_SRC = '/ocr/v1/pdf.worker.min.mjs'
 
@@ -232,6 +233,10 @@ export async function extractPdfDocument(input: {
             enhanceCanvasContrast(canvas, true)
           }
 
+          // Local native QR detection on already-rendered scanned/hybrid PDF pages
+          const qrUrls = await detectQrVerificationUrls(canvas)
+          const qrLinks = qrUrls.length > 0 ? qrUrls : undefined
+
           if (input.signal?.aborted) throw new ExtractionCancelledError()
 
           input.onProgress?.({
@@ -285,6 +290,7 @@ export async function extractPdfDocument(input: {
             confidence: ocr.confidence,
             regions: mappedRegions,
             links: pageLinks.length > 0 ? pageLinks : undefined,
+            qrLinks,
             durationMs: Math.round(performance.now() - pageStart),
           })
         } finally {

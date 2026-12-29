@@ -430,9 +430,63 @@ function extractVerificationUrl(
   lines: string[],
   confidence?: number,
 ): { candidate?: ExtractedFieldCandidate<string>; warning?: string } {
-  // 0. Clickable hyperlink annotations from digital PDFs (exact, zero OCR character error)
-  const pdfLinks = doc.pages.flatMap((p) => p.links ?? [])
+  // 0a. Local QR code links (source: 'qr-code', distinct from PDF annotations & OCR text)
+  const qrLinks = Array.from(new Set(doc.pages.flatMap((p) => p.qrLinks ?? [])))
   const verificationLinkRe = /(?:credly\.com|coursera\.org\/verify|aws\.amazon\.com\/verification|verify\.|verification|badges?\/|certificates?\/|credentials?\/|ude\.my\/)/i
+  const validQrLinks = qrLinks
+    .map((raw) => validateVerificationUrl(raw))
+    .filter((u): u is string => Boolean(u))
+  if (validQrLinks.length > 0) {
+    const rankedQr = [...validQrLinks].sort((a, b) => {
+      const aScore = KNOWN_VERIFICATION_PROVIDER_RE.test(a) ? 2 : verificationLinkRe.test(a) ? 1 : 0
+      const bScore = KNOWN_VERIFICATION_PROVIDER_RE.test(b) ? 2 : verificationLinkRe.test(b) ? 1 : 0
+      return bScore - aScore
+    })
+    const primaryQr = rankedQr[0]
+    const isKnownProvider = KNOWN_VERIFICATION_PROVIDER_RE.test(primaryQr)
+    const multipleQr = rankedQr.length > 1
+    // Detect conflict against any printed URL found in text
+    const printedMatches = lines
+      .join('\n')
+      .match(/https?:\/\/[^\s<>"{}|\\^`]+/gi)
+      ?.map((u) => validateVerificationUrl(u))
+      .filter((u): u is string => Boolean(u)) ?? []
+    const conflictsWithPrinted = printedMatches.some(
+      (p) => verificationLinkRe.test(p) && p !== primaryQr,
+    )
+    const scored = scoreExtractedCandidate({
+      field: 'credentialUrl',
+      source: 'qr-code',
+      fromRasterOcr: false,
+      formatValid: true,
+      isKnownVerificationProvider: isKnownProvider,
+      multipleCandidates: multipleQr,
+      hasConflict: conflictsWithPrinted,
+    })
+    const warning = conflictsWithPrinted
+      ? 'QR code URL differs from the printed verification URL. Confirm both manually.'
+      : multipleQr
+        ? 'Multiple QR codes detected. Confirm the correct verification URL.'
+        : isKnownProvider
+          ? undefined
+          : 'Decoded from QR code. Confirm this URL belongs to the issuing authority.'
+    return {
+      candidate: {
+        value: primaryQr,
+        state: scored.state,
+        source: 'qr-code',
+        confidence: scored.score,
+        fromRasterOcr: false,
+        warning,
+        candidates: multipleQr ? rankedQr : undefined,
+        rawMatch: primaryQr,
+      },
+      warning: conflictsWithPrinted || multipleQr ? warning : undefined,
+    }
+  }
+
+  // 0b. Clickable hyperlink annotations from digital PDFs (source: 'pdf-link')
+  const pdfLinks = doc.pages.flatMap((p) => p.links ?? [])
   const rankedLinks = [...pdfLinks].sort((a, b) => {
     const aScore = KNOWN_VERIFICATION_PROVIDER_RE.test(a) ? 2 : verificationLinkRe.test(a) ? 1 : 0
     const bScore = KNOWN_VERIFICATION_PROVIDER_RE.test(b) ? 2 : verificationLinkRe.test(b) ? 1 : 0

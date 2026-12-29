@@ -546,4 +546,64 @@ describe('Sprint 9.1 — Deterministic Certification Extractor', () => {
     assert.equal(unknownLink.credentialUrl?.state, 'needs-review')
     assert.match(unknownLink.credentialUrl?.warning ?? '', /confirm/i)
   })
+
+  it('Sprint 9.2.2 — preserves distinct QR provenance and flags multiple or conflicting QR codes', () => {
+    const qrOnly = extractCertificationFields(
+      makeDoc('Certificate of Completion\nAwarded to Student', {
+        method: 'ocr-image',
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'Certificate of Completion\nAwarded to Student',
+            method: 'ocr',
+            qrLinks: ['https://www.credly.com/badges/abc-123-XYZ'],
+            durationMs: 20,
+          },
+        ],
+      }),
+    )
+    assert.equal(qrOnly.credentialUrl?.value, 'https://www.credly.com/badges/abc-123-XYZ')
+    assert.equal(qrOnly.credentialUrl?.source, 'qr-code')
+    assert.equal(qrOnly.credentialUrl?.fromRasterOcr, false)
+    assert.equal(qrOnly.credentialUrl?.state, 'extracted')
+
+    const multiQr = extractCertificationFields(
+      makeDoc('Certificate of Completion\nAwarded to Student', {
+        method: 'ocr-image',
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'Certificate of Completion\nAwarded to Student',
+            method: 'ocr',
+            qrLinks: [
+              'https://www.credly.com/badges/first-111',
+              'https://coursera.org/verify/second-222',
+            ],
+            durationMs: 20,
+          },
+        ],
+      }),
+    )
+    assert.equal(multiQr.credentialUrl?.source, 'qr-code')
+    assert.equal(multiQr.credentialUrl?.state, 'needs-review')
+    assert.equal(multiQr.credentialUrl?.candidates?.length, 2)
+
+    const conflictQr = extractCertificationFields(
+      makeDoc('Verify at: https://coursera.org/verify/PRINTED-999', {
+        method: 'ocr-image',
+        pages: [
+          {
+            pageNumber: 1,
+            text: 'Verify at: https://coursera.org/verify/PRINTED-999',
+            method: 'ocr',
+            qrLinks: ['https://coursera.org/verify/DIFFERENT-111'],
+            durationMs: 20,
+          },
+        ],
+      }),
+    )
+    assert.equal(conflictQr.credentialUrl?.source, 'qr-code')
+    assert.equal(conflictQr.credentialUrl?.state, 'needs-review')
+    assert.match(conflictQr.credentialUrl?.warning ?? '', /differs/i)
+  })
 })

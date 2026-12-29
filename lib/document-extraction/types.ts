@@ -66,6 +66,8 @@ export interface ExtractedPage {
   regions?: ExtractionRegion[]
   /** Clickable hyperlink URLs extracted from PDF annotations (when available). */
   links?: string[]
+  /** Verification URLs decoded locally from QR codes (distinct from PDF links and OCR text). */
+  qrLinks?: string[]
   durationMs: number
 }
 

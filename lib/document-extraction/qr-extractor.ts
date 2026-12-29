@@ -13,15 +13,18 @@ type BarcodeDetectorCtor = new (options: { formats: string[] }) => BarcodeDetect
 /**
  * Lightweight, zero-dependency, strictly local browser QR decoder using the
  * native BarcodeDetector API when supported by the runtime.
+ * Returns all unique valid HTTPS/HTTP URLs decoded from QR codes.
  * Never makes external requests and never navigates to decoded URLs.
  */
-export async function detectQrVerificationUrl(
+export async function detectQrVerificationUrls(
   canvas: HTMLCanvasElement,
-): Promise<string | undefined> {
-  if (typeof window === 'undefined') return undefined
+): Promise<string[]> {
+  if (typeof window === 'undefined') return []
   const Ctor = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector
-  if (typeof Ctor !== 'function') return undefined
+  if (typeof Ctor !== 'function') return []
 
+  const found: string[] = []
+  const seen = new Set<string>()
   try {
     const detector = new Ctor({ formats: ['qr_code'] })
     const codes = await detector.detect(canvas)
@@ -29,10 +32,20 @@ export async function detectQrVerificationUrl(
       const raw = code?.rawValue?.trim()
       if (!raw || !/^https?:\/\//i.test(raw)) continue
       const valid = validateVerificationUrl(raw)
-      if (valid) return valid
+      if (valid && !seen.has(valid)) {
+        seen.add(valid)
+        found.push(valid)
+      }
     }
   } catch {
     // Graceful no-op when BarcodeDetector rejects or is unsupported on the device
   }
-  return undefined
+  return found
+}
+
+export async function detectQrVerificationUrl(
+  canvas: HTMLCanvasElement,
+): Promise<string | undefined> {
+  const urls = await detectQrVerificationUrls(canvas)
+  return urls[0]
 }

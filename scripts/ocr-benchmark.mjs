@@ -19,6 +19,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -58,6 +59,21 @@ const MIME_BY_EXT = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+}
+
+function hashFileId(filePath) {
+  const buf = fs.readFileSync(filePath)
+  const hex = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12)
+  return `DOC-${hex}`
+}
+
+function normalizeForField(field, value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  if (field === 'credentialId') return raw // Preserve exact capitalization & characters
+  if (field === 'credentialUrl') return raw.replace(/[.,;)]+$/, '') // Preserve case-sensitive path/query
+  if (field === 'issuedAt' || field === 'expiresAt') return raw
+  return raw.toLowerCase().replace(/\s+/g, ' ')
 }
 
 function collectFiles(dir) {
@@ -215,7 +231,7 @@ async function main() {
 
     for (let i = 0; i < files.length; i += 1) {
       const filePath = files[i]
-      const certId = `CERT-${String(i + 1).padStart(3, '0')}`
+      const certId = hashFileId(filePath)
       const ext = path.extname(filePath).toLowerCase()
       const sizeKB = Math.round(fs.statSync(filePath).size / 1024)
       try {
@@ -269,26 +285,43 @@ async function main() {
   let groundTruthReport = null
   if (GT_FILE && fs.existsSync(GT_FILE)) {
     const gt = JSON.parse(fs.readFileSync(GT_FILE, 'utf8'))
-    const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ')
     const gtStats = Object.fromEntries(fieldNames.map((f) => [f, {
       correctAuto: 0,
       incorrectAuto: 0,
       correctReview: 0,
       incorrectReview: 0,
+      fpAbsent: 0,
       missing: 0,
       absent: 0,
+      unannotated: 0,
+      processingFailed: 0,
+      precision: null,
+      recall: null,
+      f1: null,
+      exactMatchAccuracy: null,
+      autoFillAccuracy: null,
     }]))
     let evaluatedDocs = 0
-    for (const r of ok) {
+    for (const r of results) {
       const expected = gt[r.certId]
       if (!expected) continue
       evaluatedDocs += 1
       for (const f of fieldNames) {
-        const expVal = norm(expected[f])
-        const predVal = norm(r.rawValues?.[f])
+        if (!Object.prototype.hasOwnProperty.call(expected, f)) {
+          gtStats[f].unannotated += 1
+          continue
+        }
+        const expVal = normalizeForField(f, expected[f])
+        if (r.status !== 'ok') {
+          if (expVal) gtStats[f].processingFailed += 1
+          else gtStats[f].absent += 1
+          continue
+        }
+        const predVal = normalizeForField(f, r.rawValues?.[f])
         const state = r.fields?.[f]?.state || 'missing'
         if (!expVal) {
           gtStats[f].absent += 1
+          if (predVal) gtStats[f].fpAbsent += 1
           continue
         }
         if (!predVal) {
@@ -304,6 +337,21 @@ async function main() {
           else gtStats[f].incorrectReview += 1
         }
       }
+    }
+    for (const f of fieldNames) {
+      const s = gtStats[f]
+      const tp = s.correctAuto + s.correctReview
+      const fp = s.incorrectAuto + s.incorrectReview + s.fpAbsent
+      const fn = s.missing + s.processingFailed
+      const totalExpected = tp + s.incorrectAuto + s.incorrectReview + fn
+      const autoTotal = s.correctAuto + s.incorrectAuto
+      s.precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : null
+      s.recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : null
+      s.f1 = s.precision !== null && s.recall !== null && s.precision + s.recall > 0
+        ? Number(((2 * s.precision * s.recall) / (s.precision + s.recall)).toFixed(4))
+        : null
+      s.exactMatchAccuracy = totalExpected > 0 ? Number((tp / totalExpected).toFixed(4)) : null
+      s.autoFillAccuracy = autoTotal > 0 ? Number((s.correctAuto / autoTotal).toFixed(4)) : null
     }
     groundTruthReport = { evaluatedDocs, gtStats }
   }

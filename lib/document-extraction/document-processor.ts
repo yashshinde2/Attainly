@@ -15,7 +15,7 @@ import { prepareImageForOcr } from './image-processor'
 import { extractPdfDocument } from './pdf-extractor'
 import { extractCertificationFields } from './extractors/certification'
 import { normalizeExtractedText } from './ocr-engine'
-import { detectQrVerificationUrl } from './qr-extractor'
+import { detectQrVerificationUrls } from './qr-extractor'
 
 export interface ProcessDocumentOptions {
   file: File
@@ -148,8 +148,8 @@ export async function processDocumentFile(
       })
 
       // Optional zero-dependency native QR code detection (strictly local, never auto-navigates)
-      const qrUrl = await detectQrVerificationUrl(prepared.canvas)
-      const links = qrUrl ? [qrUrl] : undefined
+      const qrUrls = await detectQrVerificationUrls(prepared.canvas)
+      const qrLinks = qrUrls.length > 0 ? qrUrls : undefined
 
       const scaleX = prepared.originalWidth / Math.max(1, prepared.width)
       const scaleY = prepared.originalHeight / Math.max(1, prepared.height)
@@ -175,7 +175,7 @@ export async function processDocumentFile(
             method: 'ocr',
             confidence: ocr.confidence,
             regions: mappedRegions,
-            links,
+            qrLinks,
             durationMs: ocr.durationMs,
           },
         ],
