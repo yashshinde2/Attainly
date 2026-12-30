@@ -8,12 +8,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
 from .. import config
+from ..assistant.decision_schemas import (
+    ApprovalActionRequest,
+    OrchestrateRequest,
+    OrchestrateResponse,
+)
+from ..assistant.orchestrator import orchestrator
 from ..assistant.schemas import (
     AssistantChatRequest,
     AssistantChatResponse,
     AssistantStructuredRequest,
 )
 from ..assistant.service import assistant_service
+from ..assistant.tool_registry import TOOLS
 from ..llm.model_registry import list_public_profiles
 from ..llm.runtime_manager import runtime_manager
 
@@ -88,3 +95,57 @@ async def assistant_structured(req: AssistantStructuredRequest) -> AssistantChat
         raise HTTPException(status_code=504, detail=str(exc))
     except Exception:
         raise HTTPException(status_code=500, detail="Structured assistant inference failed.")
+
+
+@router.get("/tools", dependencies=[Depends(verify_service_token)])
+async def assistant_tools() -> dict:
+    """MCP-compatible capability catalog (public-safe metadata only)."""
+    return {
+        "tools": [
+            {
+                "name": t.name,
+                "description": t.description,
+                "scope": t.scope,
+                "access": t.access,
+                "requires_confirmation": t.requires_confirmation,
+                "allowed_roles": sorted(t.allowed_roles),
+                "output_type": t.output_type,
+                "mapped_service": t.mapped_service,
+                "input_schema": t.input_schema,
+            }
+            for t in TOOLS.values()
+        ]
+    }
+
+
+@router.post("/orchestrate", response_model=OrchestrateResponse, dependencies=[Depends(verify_service_token)])
+async def assistant_orchestrate(req: OrchestrateRequest) -> OrchestrateResponse:
+    try:
+        return await orchestrator.orchestrate(req)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except MemoryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Orchestration failed.")
+
+
+@router.post("/orchestrate/stream", dependencies=[Depends(verify_service_token)])
+async def assistant_orchestrate_stream(req: OrchestrateRequest) -> StreamingResponse:
+    return StreamingResponse(
+        orchestrator.orchestrate_stream(req),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/approvals/resolve", dependencies=[Depends(verify_service_token)])
+async def assistant_resolve_approval(req: ApprovalActionRequest) -> dict:
+    try:
+        return orchestrator.resolve_approval(req)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))

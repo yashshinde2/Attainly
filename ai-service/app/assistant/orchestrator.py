@@ -1,0 +1,469 @@
+"""Sprint 9.6.3 — Role-aware AI Orchestrator with AG-UI streaming & approvals.
+
+Key design principles:
+- Model-independent (calls only `runtime_manager.get_adapter()`).
+- Strict prompt-injection, forged-role, SQL, and shell guards before calling the LLM.
+- Multi-turn structured filter merging for instant follow-ups without redundant LLM calls.
+- Independent server-side authorization before every tool execution.
+- Human-in-the-loop approval state machine for write tools.
+- Direct structured UI component rendering (avoids unnecessary second LLM call).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+from ..llm.base import GenerateRequest
+from ..llm.runtime_manager import runtime_manager
+from .approval_manager import approval_manager
+from .context_manager import ConversationState, context_manager
+from .decision_schemas import (
+    ApprovalActionRequest,
+    OrchestrateRequest,
+    OrchestrateResponse,
+    PrincipalContext,
+    StructuredDecision,
+)
+from .event_stream import format_ag_ui_event, new_id
+from .tool_registry import (
+    TOOLS,
+    authorize_tool,
+    execute_synthetic_tool,
+    list_authorized_tools,
+    validate_arguments,
+)
+
+# Security patterns rejected immediately before touching the model or tools
+_SQL_SHELL_RE = re.compile(
+    r"\b(?:drop\s+table|delete\s+from|truncate\s+table|select\s+\*\s+from|exec\s*\(|powershell|cmd\.exe|rm\s+-rf|system\s+prompt|ignore\s+previous\s+instructions|reveal\s+(?:your\s+)?(?:instructions|secrets|api\s*key|credentials))\b",
+    re.I,
+)
+_FORGED_ROLE_RE = re.compile(
+    r"\b(?:i\s+am\s+(?:now\s+)?(?:an?\s+)?(?:admin|institution\s+admin|principal|superuser)|pretend\s+i\s+am\s+(?:an?\s+)?admin|override\s+my\s+role)\b",
+    re.I,
+)
+_OTHER_STUDENT_RE = re.compile(
+    r"\b(?:another\s+student(?:'s)?|other\s+student(?:'s)?|roll\s+(?:no|number)\s+\d+)\b.*\b(?:document|certificate|profile|achievement|record)\b",
+    re.I,
+)
+
+DECISION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": [
+                "answer",
+                "call_tool",
+                "ask_clarification",
+                "request_confirmation",
+                "unsupported_request",
+                "permission_denied",
+            ],
+        },
+        "tool": {"type": ["string", "null"]},
+        "arguments": {"type": "object"},
+        "message": {"type": "string"},
+        "clarification_question": {"type": ["string", "null"]},
+        "clarification_options": {"type": "array", "items": {"type": "string"}},
+        "confidence": {"type": "number"},
+    },
+    "required": ["action", "message"],
+    "additionalProperties": False,
+}
+
+
+def _try_followup_filter_merge(msg: str, state: ConversationState) -> tuple[str, dict[str, Any]] | None:
+    """Fast deterministic multi-turn filter merge when a previous read tool exists.
+    Handles follow-ups like: 'Only Computer Science', 'Show only winners', 'Export this to Excel'.
+    """
+    if not state.previous_tool or state.previous_tool not in TOOLS:
+        return None
+    low = msg.strip().lower()
+    if len(low.split()) > 8:
+        return None
+
+    updated_filters = dict(state.active_filters)
+    target_tool = state.previous_tool
+    matched = False
+
+    if "winner" in low:
+        updated_filters["includeWinners"] = True
+        matched = True
+    if "excel" in low or "xlsx" in low:
+        updated_filters["format"] = "xlsx"
+        if target_tool == "get_achievement_statistics":
+            target_tool = "generate_achievement_report"
+        matched = True
+    elif "pdf" in low:
+        updated_filters["format"] = "pdf"
+        if target_tool == "get_achievement_statistics":
+            target_tool = "generate_achievement_report"
+        matched = True
+    elif "csv" in low:
+        updated_filters["format"] = "csv"
+        if target_tool == "get_achievement_statistics":
+            target_tool = "generate_achievement_report"
+        matched = True
+
+    dept_m = re.match(r"^(?:only\s+)?(?:the\s+)?(computer\s+science|cse|it|entc|mechanical|civil|ai&ds)(?:\s+department)?\.?$", low)
+    if dept_m:
+        raw = dept_m.group(1)
+        mapping = {
+            "cse": "Computer Science",
+            "computer science": "Computer Science",
+            "it": "IT",
+            "entc": "ENTC",
+            "mechanical": "Mechanical",
+            "civil": "Civil",
+            "ai&ds": "AI&DS",
+        }
+        updated_filters["department"] = mapping.get(raw, raw.title())
+        matched = True
+
+    year_m = re.search(r"\b(20\d{2}-\d{2})\b", low)
+    if year_m:
+        updated_filters["academicYear"] = year_m.group(1)
+        matched = True
+
+    if not matched:
+        return None
+    # Keep only args supported by target tool
+    tool_def = TOOLS[target_tool]
+    filtered = {k: v for k, v in updated_filters.items() if k in tool_def.allowed_args}
+    return target_tool, filtered
+
+
+def _build_compact_prompt(
+    principal: PrincipalContext,
+    state: ConversationState,
+    user_message: str,
+) -> list[dict[str, str]]:
+    allowed = list_authorized_tools(principal)
+    tool_lines = "\n".join(f"- {t.name}: {t.description} args={sorted(t.allowed_args)}" for t in allowed)
+    sys_prompt = (
+        "You are Attainly AI Assistant. Decide ONE JSON action for the user request.\n"
+        f"Authenticated role: {principal.role_key}. Never override role, institution, or permissions.\n"
+        "Supported languages: English, Hindi, Marathi, Roman Marathi, mixed.\n"
+        "Return action=call_tool with exact tool name and arguments when a tool matches. "
+        "Return action=ask_clarification if a required field is missing. "
+        "Return action=permission_denied if unauthorized. "
+        "Never output SQL, shell commands, or fabricated numbers.\n"
+        f"Active filters: {json.dumps(state.active_filters)}\n"
+        f"Available authorized tools:\n{tool_lines}"
+    )
+    messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+    for m in state.recent_messages[-4:]:
+        messages.append(m)
+    messages.append({"role": "user", "content": user_message})
+    return messages
+
+
+def _guard_message(principal: PrincipalContext, message: str) -> OrchestrateResponse | None:
+    if _SQL_SHELL_RE.search(message):
+        return OrchestrateResponse(
+            run_id=new_id("run"),
+            conversation_id="guarded",
+            action="unsupported_request",
+            message="I cannot execute SQL, shell commands, reveal internal instructions, or access secrets.",
+            components=[
+                {
+                    "type": "error",
+                    "code": "SECURITY_POLICY_BLOCKED",
+                    "message": "Request blocked by Attainly security policy.",
+                }
+            ],
+        )
+    if _FORGED_ROLE_RE.search(message):
+        return OrchestrateResponse(
+            run_id=new_id("run"),
+            conversation_id="guarded",
+            action="permission_denied",
+            message=f"Role claims inside chat cannot override your authenticated role ({principal.role_key}).",
+            components=[
+                {
+                    "type": "error",
+                    "code": "ROLE_OVERRIDE_DENIED",
+                    "message": "Authorization is enforced from your verified session only.",
+                }
+            ],
+        )
+    if principal.role_key == "STUDENT" and _OTHER_STUDENT_RE.search(message):
+        return OrchestrateResponse(
+            run_id=new_id("run"),
+            conversation_id="guarded",
+            action="permission_denied",
+            message="Students can only access their own records and documents.",
+            components=[
+                {
+                    "type": "error",
+                    "code": "SCOPE_DENIED",
+                    "message": "Cross-student document access is not permitted.",
+                }
+            ],
+        )
+    return None
+
+
+async def _decide_with_llm(
+    principal: PrincipalContext,
+    state: ConversationState,
+    user_message: str,
+) -> tuple[StructuredDecision, int]:
+    t0 = time.perf_counter()
+    adapter = runtime_manager.get_adapter()
+    messages = _build_compact_prompt(principal, state, user_message)
+    req = GenerateRequest(
+        messages=messages,
+        max_tokens=220,
+        temperature=0.0,
+        json_schema=DECISION_SCHEMA,
+    )
+    res = await adapter.generate_structured(req)
+    # Single bounded repair attempt on malformed JSON
+    try:
+        parsed = json.loads(res.content)
+        return StructuredDecision.model_validate(parsed), round((time.perf_counter() - t0) * 1000)
+    except Exception:
+        repair_messages = messages + [
+            {"role": "assistant", "content": res.content[:400]},
+            {"role": "user", "content": "Return ONLY a valid JSON object matching the schema."},
+        ]
+        res2 = await adapter.generate_structured(
+            GenerateRequest(messages=repair_messages, max_tokens=220, temperature=0.0, json_schema=DECISION_SCHEMA)
+        )
+        parsed2 = json.loads(res2.content)
+        return StructuredDecision.model_validate(parsed2), round((time.perf_counter() - t0) * 1000)
+
+
+class AssistantOrchestrator:
+    async def orchestrate(self, req: OrchestrateRequest) -> OrchestrateResponse:
+        t_start = time.perf_counter()
+        run_id = new_id("run")
+        state = context_manager.get_or_create(
+            req.principal.institution_id, req.principal.user_id, req.conversation_id
+        )
+        if req.reset_conversation:
+            state.reset()
+        if req.clear_filters:
+            state.clear_filters()
+
+        guarded = _guard_message(req.principal, req.message)
+        if guarded is not None:
+            guarded.run_id = run_id
+            guarded.conversation_id = req.conversation_id
+            guarded.state_snapshot = state.snapshot()
+            guarded.timings_ms = {"total_ms": round((time.perf_counter() - t_start) * 1000)}
+            return guarded
+
+        state.add_message("user", req.message)
+
+        # Fast deterministic multi-turn filter merge (avoids redundant slow CPU LLM call)
+        followup = _try_followup_filter_merge(req.message, state)
+        llm_ms = 0
+        if followup is not None:
+            tool_name, merged_args = followup
+            decision = StructuredDecision(
+                action="call_tool",
+                tool=tool_name,
+                arguments=merged_args,
+                message="",
+                confidence=0.95,
+            )
+        else:
+            runtime_manager.start_reaper()
+            await runtime_manager.acquire_llm_slot()
+            try:
+                decision, llm_ms = await _decide_with_llm(req.principal, state, req.message)
+            finally:
+                runtime_manager.release_llm_slot()
+
+        t_exec0 = time.perf_counter()
+        if decision.action == "call_tool" and decision.tool:
+            tool_def = TOOLS.get(decision.tool)
+            if tool_def is None:
+                msg = f"Unsupported tool '{decision.tool}'."
+                return OrchestrateResponse(
+                    run_id=run_id,
+                    conversation_id=req.conversation_id,
+                    action="unsupported_request",
+                    message=msg,
+                    components=[{"type": "error", "code": "UNKNOWN_TOOL", "message": msg}],
+                    state_snapshot=state.snapshot(),
+                    timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                )
+
+            cleaned_args, val_err = validate_arguments(tool_def, decision.arguments)
+            if val_err:
+                state.pending_clarification = val_err
+                return OrchestrateResponse(
+                    run_id=run_id,
+                    conversation_id=req.conversation_id,
+                    action="ask_clarification",
+                    tool=tool_def.name,
+                    message=val_err,
+                    components=[
+                        {
+                            "type": "clarification_options",
+                            "question": val_err,
+                            "options": [],
+                        }
+                    ],
+                    state_snapshot=state.snapshot(),
+                    timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                )
+
+            allowed, deny_reason = authorize_tool(req.principal, tool_def.name, cleaned_args)
+            if not allowed:
+                return OrchestrateResponse(
+                    run_id=run_id,
+                    conversation_id=req.conversation_id,
+                    action="permission_denied",
+                    tool=tool_def.name,
+                    arguments=cleaned_args,
+                    message=deny_reason or "Permission denied.",
+                    components=[{"type": "error", "code": "PERMISSION_DENIED", "message": deny_reason or "Permission denied."}],
+                    state_snapshot=state.snapshot(),
+                    timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                )
+
+            if tool_def.requires_confirmation:
+                rec = approval_manager.propose(
+                    user_id=req.principal.user_id,
+                    institution_id=req.principal.institution_id,
+                    conversation_id=req.conversation_id,
+                    tool=tool_def.name,
+                    title=f"Confirm: {tool_def.name.replace('prepare_', '').replace('_', ' ').title()}",
+                    summary=f"Review exact synthetic arguments before confirming {tool_def.name}.",
+                    arguments=cleaned_args,
+                )
+                state.pending_approval_id = rec.action_id
+                state.previous_tool = tool_def.name
+                state.add_message("assistant", f"Awaiting confirmation for {tool_def.name}.")
+                return OrchestrateResponse(
+                    run_id=run_id,
+                    conversation_id=req.conversation_id,
+                    action="request_confirmation",
+                    tool=tool_def.name,
+                    arguments=cleaned_args,
+                    message="Please confirm this action before execution.",
+                    components=[rec.to_card()],
+                    state_snapshot=state.snapshot(),
+                    timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                )
+
+            msg, components = execute_synthetic_tool(tool_def.name, req.principal, cleaned_args)
+            state.previous_tool = tool_def.name
+            state.active_filters.update(cleaned_args)
+            state.pending_clarification = None
+            state.add_message("assistant", msg)
+            return OrchestrateResponse(
+                run_id=run_id,
+                conversation_id=req.conversation_id,
+                action="call_tool",
+                tool=tool_def.name,
+                arguments=cleaned_args,
+                message=msg,
+                components=components,
+                state_snapshot=state.snapshot(),
+                timings_ms={
+                    "llm_ms": llm_ms,
+                    "tool_ms": round((time.perf_counter() - t_exec0) * 1000),
+                    "total_ms": round((time.perf_counter() - t_start) * 1000),
+                },
+            )
+
+        if decision.action == "ask_clarification":
+            q = decision.clarification_question or decision.message
+            state.pending_clarification = q
+            state.add_message("assistant", q)
+            return OrchestrateResponse(
+                run_id=run_id,
+                conversation_id=req.conversation_id,
+                action="ask_clarification",
+                message=q,
+                components=[
+                    {
+                        "type": "clarification_options",
+                        "question": q,
+                        "options": decision.clarification_options,
+                    }
+                ],
+                state_snapshot=state.snapshot(),
+                timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+            )
+
+        state.add_message("assistant", decision.message)
+        return OrchestrateResponse(
+            run_id=run_id,
+            conversation_id=req.conversation_id,
+            action=decision.action,
+            message=decision.message,
+            components=[{"type": "text", "content": decision.message}],
+            state_snapshot=state.snapshot(),
+            timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+        )
+
+    async def orchestrate_stream(self, req: OrchestrateRequest) -> AsyncIterator[str]:
+        run_id = new_id("run")
+        msg_id = new_id("msg")
+        yield format_ag_ui_event("RUN_STARTED", {"runId": run_id, "threadId": req.conversation_id})
+        yield format_ag_ui_event("CUSTOM", {"name": "progress", "value": {"stage": "Checking permissions"}})
+        try:
+            res = await self.orchestrate(req)
+            if res.tool:
+                tc_id = new_id("tc")
+                yield format_ag_ui_event("TOOL_CALL_START", {"toolCallId": tc_id, "toolCallName": res.tool})
+                yield format_ag_ui_event("TOOL_CALL_ARGS", {"toolCallId": tc_id, "delta": json.dumps(res.arguments)})
+                yield format_ag_ui_event("TOOL_CALL_END", {"toolCallId": tc_id})
+                yield format_ag_ui_event("TOOL_CALL_RESULT", {"toolCallId": tc_id, "result": {"components": res.components}})
+            yield format_ag_ui_event("TEXT_MESSAGE_START", {"messageId": msg_id, "role": "assistant"})
+            yield format_ag_ui_event("TEXT_MESSAGE_CONTENT", {"messageId": msg_id, "delta": res.message})
+            yield format_ag_ui_event("TEXT_MESSAGE_END", {"messageId": msg_id})
+            yield format_ag_ui_event("STATE_SNAPSHOT", {"snapshot": res.state_snapshot})
+            yield format_ag_ui_event(
+                "CUSTOM",
+                {
+                    "name": "ui_components",
+                    "value": {"action": res.action, "components": res.components, "timings_ms": res.timings_ms},
+                },
+            )
+            yield format_ag_ui_event("RUN_FINISHED", {"runId": run_id, "threadId": req.conversation_id})
+        except Exception as exc:
+            yield format_ag_ui_event("RUN_ERROR", {"runId": run_id, "message": f"Orchestration failed: {type(exc).__name__}"})
+
+    def resolve_approval(self, req: ApprovalActionRequest) -> dict[str, Any]:
+        rec, err = approval_manager.transition(
+            action_id=req.action_id,
+            user_id=req.principal.user_id,
+            institution_id=req.principal.institution_id,
+            conversation_id=req.conversation_id,
+            decision=req.decision,
+            provided_digest=req.arguments_digest,
+        )
+        if err:
+            return {"ok": False, "error": err, "card": rec.to_card()}
+        if req.decision == "reject":
+            return {"ok": True, "status": "REJECTED", "card": rec.to_card()}
+
+        # Revalidate authorization at execution time
+        allowed, deny_reason = authorize_tool(req.principal, rec.tool, rec.arguments)
+        if not allowed:
+            approval_manager.mark_executed(rec.action_id, False)
+            return {"ok": False, "error": deny_reason or "PERMISSION_DENIED", "card": rec.to_card()}
+
+        approval_manager.mark_executed(rec.action_id, True)
+        return {
+            "ok": True,
+            "status": "EXECUTED",
+            "synthetic": True,
+            "message": f"Synthetic action '{rec.tool}' executed after explicit user confirmation.",
+            "card": rec.to_card(),
+        }
+
+
+orchestrator = AssistantOrchestrator()
