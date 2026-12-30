@@ -54,3 +54,5 @@ Attainly-Sprint-2.1-source
 cert
 .tmp-ocr-*
 *.ground-truth.local.json
+__pycache__/
+*.pyc
