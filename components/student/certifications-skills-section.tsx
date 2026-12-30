@@ -53,6 +53,7 @@ import {
   type FieldOrigin,
 } from '@/lib/document-extraction/types'
 import { ocrWorkerManager } from '@/lib/document-extraction/worker-manager'
+import { isAdvancedScanEnabled, runAdvancedOcrScan } from '@/lib/document-extraction/advanced-scan-client'
 import {
   ACCREDITATION_CRITERIA,
   ActionMessage,
@@ -475,49 +476,22 @@ export function StudentCertificationsSkillsSection({
       setAdvancedScanning(true)
       setOcrError(null)
       setOcrStage('recognizing-text')
-      setOcrProgress({ stage: 'recognizing-text', message: 'Running Advanced Scan (PaddleOCR-VL)…' })
+      setOcrProgress({ stage: 'recognizing-text', message: 'Running Advanced Scan…' })
 
       try {
-        const fd = new FormData()
-        fd.append('file', file)
-        const res = await fetch('/api/ocr/advanced', { method: 'POST', body: fd })
-        const json = (await res.json()) as {
-          error?: string
-          text?: string
-          durationMs?: number
-          truncated?: boolean
-          pages?: Array<{ page_number: number; text: string }>
-        }
+        const res = await runAdvancedOcrScan(file, ocrLanguage)
         if (extractionRunIdRef.current !== runId) return
-        if (!res.ok || typeof json.text !== 'string') {
+        if (!res.ok || !res.document) {
           setOcrStage('error')
-          setOcrProgress({ stage: 'error', message: 'Advanced scan unavailable' })
-          setOcrError(json.error || 'Advanced scan is unavailable right now. Standard browser scan remains active.')
+          setOcrProgress({ stage: 'error', message: 'Advanced Scan unavailable' })
+          setOcrError(res.error || 'Advanced Scan is unavailable right now. Standard browser scan remains active.')
           return
         }
 
         const { extractCertificationFields } = await import('@/lib/document-extraction/extractors/certification')
-        const doc = {
-          text: json.text,
-          pages: (json.pages ?? [{ page_number: 1, text: json.text }]).map((p) => ({
-            pageNumber: p.page_number,
-            text: p.text,
-            method: 'ocr' as const,
-            durationMs: json.durationMs ?? 0,
-          })),
-          method: file.type === 'application/pdf' ? ('ocr-pdf' as const) : ('ocr-image' as const),
-          language: ocrLanguage,
-          confidence: 92,
-          durationMs: json.durationMs ?? 0,
-          warnings: json.truncated ? ['Advanced scan output reached token limit; review carefully.'] : [],
-          mimeType: file.type,
-          fileName: file.name,
-          totalPages: json.pages?.length ?? 1,
-          processedPages: json.pages?.length ?? 1,
-          truncatedPages: Boolean(json.truncated),
-        }
+        const doc = res.document
         const fields = extractCertificationFields(doc)
-        setOcrOutput({ document: doc, fields, processingMs: json.durationMs ?? 0 })
+        setOcrOutput({ document: doc, fields, processingMs: res.durationMs ?? 0 })
 
         const currentValues = formValuesRef.current
         const currentOrigins = fieldOriginsRef.current
@@ -551,14 +525,14 @@ export function StudentCertificationsSkillsSection({
           ratio: 1,
           message:
             filledCount > 0
-              ? `Advanced scan filled ${filledCount} field${filledCount === 1 ? '' : 's'} — review before saving`
-              : 'Advanced scan finished — enter any remaining details manually',
+              ? `Advanced Scan filled ${filledCount} field${filledCount === 1 ? '' : 's'} — review before saving`
+              : 'Advanced Scan finished — enter any remaining details manually',
         })
       } catch {
         if (extractionRunIdRef.current !== runId) return
         setOcrStage('error')
-        setOcrProgress({ stage: 'error', message: 'Advanced scan unavailable' })
-        setOcrError('Could not reach the advanced scan service. Standard browser scan remains active.')
+        setOcrProgress({ stage: 'error', message: 'Advanced Scan unavailable' })
+        setOcrError('Could not reach Advanced Scan. Standard browser scan remains active.')
       } finally {
         setAdvancedScanning(false)
       }
@@ -1008,7 +982,7 @@ export function StudentCertificationsSkillsSection({
               }}
             />
 
-            {selectedFile && !isOcrBusy && !advancedScanning && (
+            {isAdvancedScanEnabled() && selectedFile && !isOcrBusy && !advancedScanning && (
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -1016,7 +990,7 @@ export function StudentCertificationsSkillsSection({
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--ink)] hover:bg-muted"
                 >
                   <FileScan size={13} aria-hidden="true" />
-                  Advanced Scan (PaddleOCR-VL)
+                  Advanced Scan
                 </button>
               </div>
             )}

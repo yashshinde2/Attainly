@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "next dev --webpack",
+    "dev:ai": "node scripts/dev-ai.mjs",
     "build": "prisma generate && next build --webpack",
     "start": "next start",
     "postinstall": "prisma generate",
