@@ -6,8 +6,9 @@
  *
  * - Generates an ephemeral secure local service token in memory (never printed or committed).
  * - Starts FastAPI on http://127.0.0.1:8010 using D:\Attainly-AI\.venv and local model weights.
- * - Starts Next.js dev server with Advanced Scan enabled locally ONLY.
- * - Gracefully stops both child processes on Ctrl+C.
+ * - Starts Next.js dev server directly via Node (`process.execPath` + `next/dist/bin/next`)
+ *   to avoid Windows `spawn EINVAL` on `.cmd` shims.
+ * - Gracefully stops both child processes on Ctrl+C or startup error.
  */
 
 import { spawn } from 'node:child_process'
@@ -15,7 +16,9 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 
+const require = createRequire(import.meta.url)
 const ROOT = process.cwd()
 const AI_PORT = Number(process.env.ATTAINLY_AI_PORT || 8010)
 const AI_HOST = '127.0.0.1'
@@ -53,6 +56,14 @@ async function main() {
     process.exit(1)
   }
 
+  let nextCliPath
+  try {
+    nextCliPath = require.resolve('next/dist/bin/next', { paths: [ROOT] })
+  } catch {
+    console.error('[dev:ai] Could not resolve next/dist/bin/next. Ensure dependencies are installed.')
+    process.exit(1)
+  }
+
   const aiPortInUse = await isPortOpen(AI_PORT, AI_HOST)
   if (aiPortInUse) {
     console.error(`[dev:ai] Port ${AI_PORT} is already in use. Stop the existing process or set ATTAINLY_AI_PORT.`)
@@ -63,12 +74,33 @@ async function main() {
   const token = crypto.randomBytes(24).toString('hex')
   console.log(`[dev:ai] Starting local AI service on ${AI_BASE_URL} (model loads lazily on first Advanced Scan)...`)
 
-  const aiProc = spawn(
+  let aiProc = null
+  let nextProc = null
+  let shuttingDown = false
+
+  const shutdown = (reason, exitCode = 0) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(`\n[dev:ai] ${reason}, stopping AI service and Next.js...`)
+    if (aiProc && !aiProc.killed) {
+      try { aiProc.kill('SIGTERM') } catch { /* ignore */ }
+    }
+    if (nextProc && !nextProc.killed) {
+      try { nextProc.kill('SIGTERM') } catch { /* ignore */ }
+    }
+    setTimeout(() => process.exit(exitCode), 800)
+  }
+
+  process.on('SIGINT', () => shutdown('Received SIGINT', 0))
+  process.on('SIGTERM', () => shutdown('Received SIGTERM', 0))
+
+  aiProc = spawn(
     AI_PYTHON,
     ['-m', 'uvicorn', 'app.main:app', '--host', AI_HOST, '--port', String(AI_PORT)],
     {
       cwd: AI_SERVICE_DIR,
       stdio: 'inherit',
+      shell: false,
       env: {
         ...process.env,
         ATTAINLY_AI_SERVICE_TOKEN: token,
@@ -80,41 +112,41 @@ async function main() {
     },
   )
 
-  console.log('[dev:ai] Starting Next.js dev server with local Advanced Scan enabled...')
-  const nextCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-  const nextProc = spawn(nextCmd, ['dev'], {
-    cwd: ROOT,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      ATTAINLY_AI_ENABLED: 'true',
-      ATTAINLY_AI_BASE_URL: AI_BASE_URL,
-      ATTAINLY_AI_SERVICE_TOKEN: token,
-      NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
-    },
-  })
-
-  let shuttingDown = false
-  const shutdown = (signal) => {
-    if (shuttingDown) return
-    shuttingDown = true
-    console.log(`\n[dev:ai] Received ${signal}, stopping AI service and Next.js...`)
-    try { aiProc.kill('SIGTERM') } catch { /* ignore */ }
-    try { nextProc.kill('SIGTERM') } catch { /* ignore */ }
-    setTimeout(() => process.exit(0), 1000)
-  }
-
-  process.on('SIGINT', () => shutdown('SIGINT'))
-  process.on('SIGTERM', () => shutdown('SIGTERM'))
-  nextProc.on('exit', (code) => {
-    if (!shuttingDown) {
-      shutdown('Next.js exit')
-      process.exitCode = code ?? 0
-    }
+  aiProc.on('error', (err) => {
+    console.error(`[dev:ai] Failed to start AI service: ${err.message}`)
+    shutdown('AI service failed', 1)
   })
   aiProc.on('exit', (code) => {
     if (!shuttingDown && code && code !== 0) {
       console.error(`[dev:ai] AI service exited with code ${code}. Standard browser OCR remains available.`)
+    }
+  })
+
+  console.log('[dev:ai] Starting Next.js dev server with local Advanced Scan enabled...')
+  nextProc = spawn(
+    process.execPath,
+    [nextCliPath, 'dev', '--webpack'],
+    {
+      cwd: ROOT,
+      stdio: 'inherit',
+      shell: false,
+      env: {
+        ...process.env,
+        ATTAINLY_AI_ENABLED: 'true',
+        ATTAINLY_AI_BASE_URL: AI_BASE_URL,
+        ATTAINLY_AI_SERVICE_TOKEN: token,
+        NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
+      },
+    },
+  )
+
+  nextProc.on('error', (err) => {
+    console.error(`[dev:ai] Failed to start Next.js: ${err.message}`)
+    shutdown('Next.js failed', 1)
+  })
+  nextProc.on('exit', (code) => {
+    if (!shuttingDown) {
+      shutdown('Next.js exited', code ?? 0)
     }
   })
 }
