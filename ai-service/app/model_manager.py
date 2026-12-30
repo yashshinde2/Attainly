@@ -92,13 +92,18 @@ class ModelManager:
             self._last_used = time.monotonic()
             return model, processor, device
 
-    def extract_image(self, image: Image.Image) -> tuple[str, bool, str]:
+    def extract_image(self, image: Image.Image) -> tuple[str, bool, str, dict[str, int]]:
         # Non-blocking acquire so concurrent callers fail fast with 429 instead of exhausting RAM
         if not self._infer_lock.acquire(blocking=False):
             raise RuntimeError("BUSY")
 
         try:
+            t_load0 = time.perf_counter()
+            was_loaded = self._model is not None
             model, processor, device = self._ensure_loaded()
+            model_load_ms = 0 if was_loaded else round((time.perf_counter() - t_load0) * 1000)
+
+            t_prep0 = time.perf_counter()
             rgb = ImageOps.exif_transpose(image).convert("RGB")
             messages = [
                 {
@@ -124,7 +129,9 @@ class ModelManager:
                     }
                 },
             ).to(device)
+            preprocess_ms = round((time.perf_counter() - t_prep0) * 1000)
 
+            t_inf0 = time.perf_counter()
             with torch.inference_mode():
                 outputs = model.generate(
                     **inputs,
@@ -132,15 +139,26 @@ class ModelManager:
                     do_sample=False,
                     use_cache=True,
                 )
+            inference_ms = round((time.perf_counter() - t_inf0) * 1000)
 
+            t_dec0 = time.perf_counter()
             gen_ids = outputs[0, inputs["input_ids"].shape[-1] :].tolist()
             hit_limit = len(gen_ids) >= config.MAX_NEW_TOKENS
             if gen_ids[-1:] == [processor.tokenizer.eos_token_id]:
                 gen_ids.pop()
                 hit_limit = False
             text = processor.decode(gen_ids, skip_special_tokens=True).strip()
+            decode_ms = round((time.perf_counter() - t_dec0) * 1000)
+
             self._last_used = time.monotonic()
-            return text, hit_limit, device
+            timings = {
+                "model_load_ms": model_load_ms,
+                "preprocess_ms": preprocess_ms,
+                "inference_ms": inference_ms,
+                "decode_ms": decode_ms,
+                "total_ms": model_load_ms + preprocess_ms + inference_ms + decode_ms,
+            }
+            return text, hit_limit, device, timings
         finally:
             self._infer_lock.release()
 

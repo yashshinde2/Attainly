@@ -494,8 +494,42 @@ export function StudentCertificationsSkillsSection({
 
         const { extractCertificationFields } = await import('@/lib/document-extraction/extractors/certification')
         const doc = res.document
-        const fields = extractCertificationFields(doc)
-        setOcrOutput({ document: doc, fields, processingMs: res.durationMs ?? 0 })
+        const advFields = extractCertificationFields(doc)
+        const prevFields = ocrOutput?.fields
+
+        // Field-by-field merge: never erase a valid Standard Scan field when Advanced Scan is empty
+        const mergedFields = {
+          ...advFields,
+          name: advFields.name ?? prevFields?.name,
+          issuer: advFields.issuer ?? prevFields?.issuer,
+          credentialUrl: advFields.credentialUrl ?? prevFields?.credentialUrl,
+          duration: advFields.duration ?? prevFields?.duration,
+          issuedAt: advFields.issuedAt ?? prevFields?.issuedAt,
+          expiresAt: advFields.expiresAt ?? prevFields?.expiresAt,
+          skillsEarned:
+            advFields.skillsEarned && advFields.skillsEarned.value.length > 0
+              ? advFields.skillsEarned
+              : prevFields?.skillsEarned,
+          credentialId: (() => {
+            const stdId = prevFields?.credentialId
+            const advId = advFields.credentialId
+            if (stdId?.value && advId?.value && stdId.value.trim() !== advId.value.trim()) {
+              return {
+                ...stdId,
+                state: 'needs-review' as const,
+                candidates: Array.from(new Set([stdId.value.trim(), advId.value.trim()])),
+                warning:
+                  'Standard Scan and Advanced Scan disagreed on Credential ID. Verify against the original image crop.',
+              }
+            }
+            if (advId?.value) {
+              return stdId?.region && !advId.region ? { ...advId, region: stdId.region } : advId
+            }
+            return stdId
+          })(),
+        }
+
+        setOcrOutput({ document: doc, fields: mergedFields, processingMs: res.durationMs ?? 0 })
         setActiveScanMode('advanced')
 
         const currentValues = formValuesRef.current
@@ -504,14 +538,14 @@ export function StudentCertificationsSkillsSection({
         let filledCount = 0
         let reviewCount = 0
         const entries: Array<[CertFieldKey, string, 'extracted' | 'needs-review' | 'manual']> = [
-          ['name', fields.name?.value ?? '', fields.name?.state ?? 'manual'],
-          ['issuer', fields.issuer?.value ?? '', fields.issuer?.state ?? 'manual'],
-          ['credentialId', fields.credentialId?.value ?? '', fields.credentialId?.state ?? 'manual'],
-          ['credentialUrl', fields.credentialUrl?.value ?? '', fields.credentialUrl?.state ?? 'manual'],
-          ['duration', fields.duration?.value ?? '', fields.duration?.state ?? 'manual'],
-          ['skillsEarned', fields.skillsEarned?.value?.join(', ') ?? '', fields.skillsEarned?.state ?? 'manual'],
-          ['issuedAt', fields.issuedAt?.value ?? '', fields.issuedAt?.state ?? 'manual'],
-          ['expiresAt', fields.expiresAt?.value ?? '', fields.expiresAt?.state ?? 'manual'],
+          ['name', mergedFields.name?.value ?? '', mergedFields.name?.state ?? 'manual'],
+          ['issuer', mergedFields.issuer?.value ?? '', mergedFields.issuer?.state ?? 'manual'],
+          ['credentialId', mergedFields.credentialId?.value ?? '', mergedFields.credentialId?.state ?? 'manual'],
+          ['credentialUrl', mergedFields.credentialUrl?.value ?? '', mergedFields.credentialUrl?.state ?? 'manual'],
+          ['duration', mergedFields.duration?.value ?? '', mergedFields.duration?.state ?? 'manual'],
+          ['skillsEarned', mergedFields.skillsEarned?.value?.join(', ') ?? '', mergedFields.skillsEarned?.state ?? 'manual'],
+          ['issuedAt', mergedFields.issuedAt?.value ?? '', mergedFields.issuedAt?.state ?? 'manual'],
+          ['expiresAt', mergedFields.expiresAt?.value ?? '', mergedFields.expiresAt?.state ?? 'manual'],
         ]
         for (const [key, val, state] of entries) {
           if (!val.trim()) continue
@@ -553,7 +587,7 @@ export function StudentCertificationsSkillsSection({
         setAdvancedScanning(false)
       }
     },
-    [ocrLanguage, setFieldValueByKey],
+    [ocrLanguage, ocrOutput, setFieldValueByKey],
   )
 
   const handleFileSelected = useCallback(
@@ -1279,8 +1313,19 @@ export function StudentCertificationsSkillsSection({
                 ? 'Saving…'
                 : uploadSnapshot.status === 'UPLOADING'
                   ? 'Waiting for upload…'
-                  : 'Add Certification'}
+                  : uploadSnapshot.status === 'DUPLICATE_REVIEW'
+                    ? 'Confirm duplicate document above'
+                    : 'Add Certification'}
             </button>
+            {submitBlockedByUpload && !certAddPending && (
+              <span className="text-xs text-amber-800 dark:text-amber-300">
+                {uploadSnapshot.status === 'UPLOADING'
+                  ? 'Certificate upload is still in progress.'
+                  : uploadSnapshot.status === 'DUPLICATE_REVIEW'
+                    ? 'Choose whether to reuse or replace the matching document above.'
+                    : 'Upload did not finish — retry above or confirm continuing without evidence.'}
+              </span>
+            )}
             <ActionMessage state={certAddState} />
             <ActionMessage state={certDelState} />
           </div>

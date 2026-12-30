@@ -16,7 +16,7 @@ from PIL import Image
 
 from . import config
 from .model_manager import model_manager
-from .schemas import ExtractResponse, HealthResponse, PageText, ReadyResponse
+from .schemas import ExtractResponse, HealthResponse, PageText, ReadyResponse, TimingBreakdown
 
 app = FastAPI(title="Attainly Local PaddleOCR-VL Service", version="1.0.0")
 
@@ -69,6 +69,7 @@ async def extract(file: UploadFile = File(...)) -> ExtractResponse:
     pages: list[PageText] = []
     device = "cpu"
     any_truncated = False
+    agg_timings = {"model_load_ms": 0, "preprocess_ms": 0, "inference_ms": 0, "decode_ms": 0}
 
     try:
         if content_type == "application/pdf":
@@ -77,12 +78,16 @@ async def extract(file: UploadFile = File(...)) -> ExtractResponse:
                 for idx in range(count):
                     pix = pdf[idx].get_pixmap(dpi=150)
                     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-                    txt, trunc, device = model_manager.extract_image(img)
+                    txt, trunc, device, t = model_manager.extract_image(img)
+                    for k in agg_timings:
+                        agg_timings[k] += t.get(k, 0)
                     any_truncated = any_truncated or trunc
                     pages.append(PageText(page_number=idx + 1, text=txt, truncated=trunc))
         else:
             img = Image.open(io.BytesIO(raw))
-            txt, trunc, device = model_manager.extract_image(img)
+            txt, trunc, device, t = model_manager.extract_image(img)
+            for k in agg_timings:
+                agg_timings[k] += t.get(k, 0)
             any_truncated = trunc
             pages.append(PageText(page_number=1, text=txt, truncated=trunc))
     except RuntimeError as exc:
@@ -92,12 +97,26 @@ async def extract(file: UploadFile = File(...)) -> ExtractResponse:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
+    total_ms = round((time.perf_counter() - t0) * 1000)
+    print(
+        f"[ai] extract device={device} pages={len(pages)} "
+        f"load_ms={agg_timings['model_load_ms']} preprocess_ms={agg_timings['preprocess_ms']} "
+        f"inference_ms={agg_timings['inference_ms']} decode_ms={agg_timings['decode_ms']} total_ms={total_ms}",
+        flush=True,
+    )
     combined = "\n\n".join(p.text for p in pages if p.text).strip()
     return ExtractResponse(
         model="PaddlePaddle/PaddleOCR-VL-1.8",
         text=combined,
         pages=pages,
-        duration_ms=round((time.perf_counter() - t0) * 1000),
+        duration_ms=total_ms,
         truncated=any_truncated,
         device=device,
+        timings_ms=TimingBreakdown(
+            model_load_ms=agg_timings["model_load_ms"],
+            preprocess_ms=agg_timings["preprocess_ms"],
+            inference_ms=agg_timings["inference_ms"],
+            decode_ms=agg_timings["decode_ms"],
+            total_ms=total_ms,
+        ),
     )

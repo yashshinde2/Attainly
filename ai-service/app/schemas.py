@@ -24,6 +24,14 @@ class PageText(BaseModel):
     truncated: bool
 
 
+class TimingBreakdown(BaseModel):
+    model_load_ms: int
+    preprocess_ms: int
+    inference_ms: int
+    decode_ms: int
+    total_ms: int
+
+
 class ExtractResponse(BaseModel):
     model: str
     text: str
@@ -31,3 +39,4 @@ class ExtractResponse(BaseModel):
     duration_ms: int
     truncated: bool
     device: str
+    timings_ms: TimingBreakdown | None = None
