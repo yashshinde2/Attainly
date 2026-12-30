@@ -6,6 +6,7 @@ ATTAINLY_AI_SERVICE_TOKEN is set. Never logs private document contents.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import hmac
 import io
 import time
@@ -15,10 +16,23 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from PIL import Image
 
 from . import config
+from .llm.runtime_manager import runtime_manager
 from .model_manager import model_manager
+from .routes.assistant import router as assistant_router
 from .schemas import ExtractResponse, HealthResponse, PageText, ReadyResponse, TimingBreakdown
 
-app = FastAPI(title="Attainly Local PaddleOCR-VL Service", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    runtime_manager.start_reaper()
+    try:
+        yield
+    finally:
+        await runtime_manager.shutdown()
+
+
+app = FastAPI(title="Attainly Local AI Service", version="1.1.0", lifespan=lifespan)
+app.include_router(assistant_router)
 
 
 def verify_token(authorization: str | None = Header(default=None)) -> None:
