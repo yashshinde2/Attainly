@@ -158,7 +158,7 @@ async function main() {
         ATTAINLY_LLM_MODEL: process.env.ATTAINLY_LLM_MODEL || 'qwen35-4b',
         ATTAINLY_LLM_BASE_URL: process.env.ATTAINLY_LLM_BASE_URL || 'http://127.0.0.1:8020',
         ATTAINLY_LLM_MODEL_DIR: process.env.ATTAINLY_LLM_MODEL_DIR || 'D:\\Attainly-AI\\assistant\\models',
-        ATTAINLY_LLM_THREADS: process.env.ATTAINLY_LLM_THREADS || '4',
+        ATTAINLY_LLM_THREADS: process.env.ATTAINLY_LLM_THREADS || '6',
         ATTAINLY_LLM_CONTEXT_SIZE: process.env.ATTAINLY_LLM_CONTEXT_SIZE || '4096',
         ATTAINLY_LLM_REASONING: process.env.ATTAINLY_LLM_REASONING || 'off',
         ATTAINLY_LLM_IDLE_TIMEOUT: process.env.ATTAINLY_LLM_IDLE_TIMEOUT || '180',
