@@ -193,7 +193,7 @@ export function AssistantPanel({ roleLabel }: { roleLabel: string }) {
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/20 backdrop-blur-[1px] sm:bg-transparent sm:backdrop-blur-none sm:pointer-events-none">
+    <div className="fixed inset-0 z-[100] flex justify-end bg-black/20 backdrop-blur-[1px] sm:bg-transparent sm:backdrop-blur-none sm:pointer-events-none">
       <aside
         role="dialog"
         aria-label="Attainly AI assistant"

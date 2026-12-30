@@ -298,6 +298,13 @@ class AssistantOrchestrator:
                 )
 
             cleaned_args, val_err = validate_arguments(tool_def, decision.arguments)
+            # Never silently turn participant requests into winner-only requests
+            if (
+                cleaned_args.get("includeWinners") is True
+                and not state.active_filters.get("includeWinners")
+                and not re.search(r"\b(?:winner|winners|prize|first|1st|rank|won|award)\b", req.message, re.I)
+            ):
+                cleaned_args["includeWinners"] = False
             if val_err:
                 state.pending_clarification = val_err
                 return OrchestrateResponse(
@@ -433,6 +440,14 @@ class AssistantOrchestrator:
                 },
             )
             yield format_ag_ui_event("RUN_FINISHED", {"runId": run_id, "threadId": req.conversation_id})
+        except MemoryError as exc:
+            yield format_ag_ui_event(
+                "RUN_ERROR",
+                {
+                    "runId": run_id,
+                    "message": str(exc) or "Available system memory is currently low. Close unused apps or tabs and try again.",
+                },
+            )
         except Exception as exc:
             yield format_ag_ui_event("RUN_ERROR", {"runId": run_id, "message": f"Orchestration failed: {type(exc).__name__}"})
 

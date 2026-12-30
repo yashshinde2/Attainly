@@ -1,6 +1,7 @@
 'use client'
 
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import { usePathname } from 'next/navigation'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { streamAssistantRun } from '@/lib/assistant/ag-ui-client'
 import type { AssistantConversation, AssistantMessage, UIComponent } from '@/lib/assistant/types'
 
@@ -50,6 +51,21 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState('')
   const [streaming, setStreaming] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  const pathname = usePathname()
+
+  // Defense-in-depth: clear in-memory conversations whenever returning to /login (logout/account switch)
+  useEffect(() => {
+    if (pathname === '/login') {
+      abortRef.current?.abort()
+      abortRef.current = null
+      const fresh = newConversation()
+      setConversations([fresh])
+      setActiveId(fresh.id)
+      setDraft('')
+      setIsOpen(false)
+      setStreaming(false)
+    }
+  }, [pathname])
 
   const activeConversation =
     conversations.find((c) => c.id === activeId) ?? conversations[0] ?? newConversation()
