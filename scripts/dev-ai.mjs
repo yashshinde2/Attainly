@@ -26,6 +26,12 @@ const AI_BASE_URL = `http://${AI_HOST}:${AI_PORT}`
 const AI_PYTHON = process.env.ATTAINLY_AI_PYTHON || 'D:\\Attainly-AI\\.venv\\Scripts\\python.exe'
 const AI_MODEL_DIR = process.env.ATTAINLY_AI_MODEL_DIR || 'D:\\Attainly-AI\\models\\paddleocr-vl-1.8'
 const AI_SERVICE_DIR = path.join(ROOT, 'ai-service')
+const PG_PORT = Number(process.env.ATTAINLY_LOCAL_PG_PORT || 55435)
+const PG_HOST = '127.0.0.1'
+const PG_CTL = process.env.ATTAINLY_PG_CTL || 'C:\\Program Files\\PostgreSQL\\17\\bin\\pg_ctl.exe'
+const PG_DATA_DIR =
+  process.env.ATTAINLY_LOCAL_PG_DATA ||
+  'C:\\Users\\shind\\.gemini\\antigravity\\brain\\3b66edbd-4519-4e5a-a2d0-593f76adc0e7\\scratch\\pg17-isolated-55435'
 
 function isPortOpen(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
@@ -45,7 +51,48 @@ function isPortOpen(port, host = '127.0.0.1') {
   })
 }
 
+async function waitForPort(port, host = '127.0.0.1', timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await isPortOpen(port, host)) return true
+    await new Promise((r) => setTimeout(r, 300))
+  }
+  return false
+}
+
+async function ensureLocalPostgres() {
+  if (await isPortOpen(PG_PORT, PG_HOST)) {
+    console.log(`[dev:ai] Local PostgreSQL 17 already listening on ${PG_HOST}:${PG_PORT}.`)
+    return
+  }
+  if (!fs.existsSync(PG_CTL) || !fs.existsSync(PG_DATA_DIR)) {
+    console.warn(`[dev:ai] Local PostgreSQL 17 is not listening on ${PG_HOST}:${PG_PORT} and could not be auto-started.`)
+    console.warn('[dev:ai] Start your local database before signing in.')
+    return
+  }
+  console.log(`[dev:ai] Starting local PostgreSQL 17 on ${PG_HOST}:${PG_PORT}...`)
+  const logFile = path.join(path.dirname(PG_DATA_DIR), 'postgres-dev-ai.log')
+  const proc = spawn(PG_CTL, ['-D', PG_DATA_DIR, '-l', logFile, 'start'], {
+    stdio: 'ignore',
+    shell: false,
+    detached: true,
+    windowsHide: true,
+  })
+  proc.on('error', (err) => {
+    console.warn(`[dev:ai] Could not launch pg_ctl: ${err.message}`)
+  })
+  proc.unref()
+  const ready = await waitForPort(PG_PORT, PG_HOST, 15000)
+  if (ready) {
+    console.log(`[dev:ai] Local PostgreSQL 17 is ready on ${PG_HOST}:${PG_PORT}.`)
+  } else {
+    console.warn(`[dev:ai] Local PostgreSQL 17 did not open ${PG_HOST}:${PG_PORT} in time. Check ${logFile}`)
+  }
+}
+
 async function main() {
+  await ensureLocalPostgres()
+
   if (!fs.existsSync(AI_PYTHON)) {
     console.error(`[dev:ai] Python venv not found at: ${AI_PYTHON}`)
     console.error('[dev:ai] Run normal `pnpm dev` to use browser-only OCR.')

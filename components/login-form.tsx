@@ -213,7 +213,7 @@ export function LoginForm() {
 
   return (
     <div className="flex flex-col gap-6">
-      <form ref={formRef} onSubmit={handleSubmit} autoComplete="off" className="flex flex-col gap-4">
+      <form ref={formRef} method="post" onSubmit={handleSubmit} autoComplete="off" className="flex flex-col gap-4">
         <div>
           <label htmlFor="email" className="text-[15px] font-medium">Email</label>
           <input
