@@ -87,6 +87,30 @@ function isExplanatorySentenceLine(line: string): boolean {
   )
 }
 
+/**
+ * Rejects visibly corrupted or nonsensical OCR title fragments (e.g. heavy
+ * underscore runs, leading stray symbols like "E> ", excessive noise
+ * characters, or unmatched bracket artifacts) so uncertain fields stay empty
+ * instead of silently filling garbage.
+ */
+export function isCorruptedTitleCandidate(line: string): boolean {
+  const s = cleanLine(line)
+  if (s.length < 2) return true
+  if (/_{2,}/.test(s)) return true
+  if (/^(?:[A-Za-z0-9]?\s*>{1,}|[|~^*`\\]{1,})/.test(s)) return true
+  if (/[<>|]{2,}|[^\x20-\x7E\u0900-\u097F]/.test(s)) {
+    const allowedNonAscii = (s.match(/[\u0900-\u097F“”‘’–—&®™°]/g) ?? []).length
+    const badChars = (s.match(/[^\x20-\x7E\u0900-\u097F“”‘’–—&®™°]/g) ?? []).length
+    if (badChars > allowedNonAscii + 1) return true
+  }
+  const lettersDigits = (s.match(/[A-Za-z0-9\u0900-\u097F]/g) ?? []).length
+  if (lettersDigits === 0 || lettersDigits / s.length < 0.6) return true
+  const opens = (s.match(/\(/g) ?? []).length
+  const closes = (s.match(/\)/g) ?? []).length
+  if (opens !== closes && /[_~>|\\]/.test(s)) return true
+  return false
+}
+
 function isLikelyAddressOrFooterLine(line: string): boolean {
   return /\b(?:road|street|lane|nagar|marg|highway|pin\s*[:\-]?\s*\d{6}|\d{6}|maharashtra|india|tel|phone|email|www\.|https?:\/\/|coordinator|principal|dean|director|signature|signatory)\b/i.test(
     line,
@@ -116,12 +140,15 @@ function extractCertificateName(
       /^(?:certificate\s+(?:name|title)|course\s+(?:name|title)|program(?:me)?\s+(?:name|title)|certification\s+(?:name|title)|event\s+(?:name|title)|completed(?:\s+the)?\s+(?:course|program))\s*[:\-–—]\s*(.+)$/i,
     )
     if (labeled && labeled[1].trim().length >= 4) {
-      return {
-        value: cleanLine(labeled[1]),
-        state: stateFromConfidence(confidence),
-        source: 'label',
-        confidence,
-        rawMatch: line,
+      const val = cleanLine(labeled[1])
+      if (!isCorruptedTitleCandidate(val)) {
+        return {
+          value: val,
+          state: stateFromConfidence(confidence),
+          source: 'label',
+          confidence,
+          rawMatch: line,
+        }
       }
     }
   }
@@ -159,6 +186,8 @@ function extractCertificateName(
         candidate.length >= 4 &&
         candidate.length <= 160 &&
         !isBoilerplateLine(candidate) &&
+        !isExplanatorySentenceLine(candidate) &&
+        !isCorruptedTitleCandidate(candidate) &&
         !isLikelyAddressOrFooterLine(candidate)
       ) {
         return {
@@ -180,7 +209,8 @@ function extractCertificateName(
     if (
       skillTitleRe.test(cleaned) &&
       !isBoilerplateLine(cleaned) &&
-      !isExplanatorySentenceLine(cleaned)
+      !isExplanatorySentenceLine(cleaned) &&
+      !isCorruptedTitleCandidate(cleaned)
     ) {
       const region = findRegionForMatch(doc, cleaned)
       return {
@@ -204,8 +234,9 @@ function extractCertificateName(
         next.length > 140 ||
         isBoilerplateLine(next) ||
         isExplanatorySentenceLine(next) ||
+        isCorruptedTitleCandidate(next) ||
         isLikelyAddressOrFooterLine(next) ||
-        /^(?:this\s+is|awarded\s+to|presented\s+to|mr\.?|ms\.?|mrs\.?|prof\.?|dr\.?)/i.test(next)
+        /^(?:this\s+is|awarded\s+to|presented\s+to|earned\s+on|issued\s+on|date(?:\s+of\s+issue)?|valid\s+(?:until|through|thru)|expires?(?:\s+on)?|credential\s+id|certificate\s+(?:id|no)|id\s*[:#]|mr\.?|ms\.?|mrs\.?|prof\.?|dr\.?)/i.test(next)
       ) {
         continue
       }
@@ -240,6 +271,7 @@ function extractCertificateName(
         !/credential/i.test(line) &&
         !isBoilerplateLine(line) &&
         !isExplanatorySentenceLine(line) &&
+        !isCorruptedTitleCandidate(line) &&
         !isLikelyAddressOrFooterLine(line)
       ) {
         return {
@@ -269,6 +301,8 @@ function extractCertificateName(
           t.length <= 120 &&
           !isBoilerplateLine(t) &&
           !isCertificateHeadingLine(t) &&
+          !isExplanatorySentenceLine(t) &&
+          !isCorruptedTitleCandidate(t) &&
           !isLikelyAddressOrFooterLine(t) &&
           !/^(?:this\s+is|awarded\s+to|presented\s+to|mr\.?|ms\.?|mrs\.?|prof\.?|dr\.?)/i.test(t)
         )

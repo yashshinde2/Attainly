@@ -183,6 +183,7 @@ export function StudentCertificationsSkillsSection({
   const [fieldConfidences, setFieldConfidences] = useState<Record<CertFieldKey, number>>(EMPTY_FIELD_CONFIDENCES)
   const [dismissedSuggestions, setDismissedSuggestions] = useState<Partial<Record<CertFieldKey, boolean>>>({})
   const [advancedScanning, setAdvancedScanning] = useState(false)
+  const [activeScanMode, setActiveScanMode] = useState<'standard' | 'advanced' | null>(null)
   const extractionRunIdRef = useRef(0)
   const fieldOriginsRef = useRef<Record<CertFieldKey, FieldOrigin>>(EMPTY_FIELD_ORIGINS)
   const fieldConfidencesRef = useRef<Record<CertFieldKey, number>>(EMPTY_FIELD_CONFIDENCES)
@@ -241,6 +242,8 @@ export function StudentCertificationsSkillsSection({
   }, [])
 
   const handleFieldManualChange = useCallback((key: CertFieldKey, nextVal: string) => {
+    // Ignore no-op updates (e.g. focus/blur or identical value) so machine fields stay machine-generated
+    if (nextVal === formValuesRef.current[key]) return
     setFieldValueByKey(key, nextVal)
     setFieldOrigins((prev) => {
       const current = prev[key]
@@ -354,6 +357,7 @@ export function StudentCertificationsSkillsSection({
         })
         if (extractionRunIdRef.current !== runId) return
         setOcrOutput(output)
+        setActiveScanMode('standard')
 
         // Strict candidate.state gating:
         // - ONLY state === 'extracted' candidates auto-fill form fields.
@@ -471,7 +475,7 @@ export function StudentCertificationsSkillsSection({
   )
 
   const runAdvancedScan = useCallback(
-    async (file: File) => {
+    async (file: File, options?: { forceReplaceManual?: boolean }) => {
       const runId = ++extractionRunIdRef.current
       setAdvancedScanning(true)
       setOcrError(null)
@@ -484,7 +488,7 @@ export function StudentCertificationsSkillsSection({
         if (!res.ok || !res.document) {
           setOcrStage('error')
           setOcrProgress({ stage: 'error', message: 'Advanced Scan unavailable' })
-          setOcrError(res.error || 'Advanced Scan is unavailable right now. Standard browser scan remains active.')
+          setOcrError(res.error || 'Advanced Scan is unavailable right now. Standard Scan remains active.')
           return
         }
 
@@ -492,47 +496,59 @@ export function StudentCertificationsSkillsSection({
         const doc = res.document
         const fields = extractCertificationFields(doc)
         setOcrOutput({ document: doc, fields, processingMs: res.durationMs ?? 0 })
+        setActiveScanMode('advanced')
 
         const currentValues = formValuesRef.current
         const currentOrigins = fieldOriginsRef.current
         const nextOrigins = { ...currentOrigins }
         let filledCount = 0
-        const entries: Array<[CertFieldKey, string]> = [
-          ['name', fields.name?.value ?? ''],
-          ['issuer', fields.issuer?.value ?? ''],
-          ['credentialId', fields.credentialId?.value ?? ''],
-          ['credentialUrl', fields.credentialUrl?.value ?? ''],
-          ['duration', fields.duration?.value ?? ''],
-          ['skillsEarned', fields.skillsEarned?.value?.join(', ') ?? ''],
-          ['issuedAt', fields.issuedAt?.value ?? ''],
-          ['expiresAt', fields.expiresAt?.value ?? ''],
+        let reviewCount = 0
+        const entries: Array<[CertFieldKey, string, 'extracted' | 'needs-review' | 'manual']> = [
+          ['name', fields.name?.value ?? '', fields.name?.state ?? 'manual'],
+          ['issuer', fields.issuer?.value ?? '', fields.issuer?.state ?? 'manual'],
+          ['credentialId', fields.credentialId?.value ?? '', fields.credentialId?.state ?? 'manual'],
+          ['credentialUrl', fields.credentialUrl?.value ?? '', fields.credentialUrl?.state ?? 'manual'],
+          ['duration', fields.duration?.value ?? '', fields.duration?.state ?? 'manual'],
+          ['skillsEarned', fields.skillsEarned?.value?.join(', ') ?? '', fields.skillsEarned?.state ?? 'manual'],
+          ['issuedAt', fields.issuedAt?.value ?? '', fields.issuedAt?.state ?? 'manual'],
+          ['expiresAt', fields.expiresAt?.value ?? '', fields.expiresAt?.state ?? 'manual'],
         ]
-        for (const [key, val] of entries) {
+        for (const [key, val, state] of entries) {
           if (!val.trim()) continue
           const origin = currentOrigins[key]
-          if (origin === 'manual' || origin === 'manual-corrected' || origin === 'accepted-suggestion') continue
-          if (!currentValues[key].trim() || origin === 'auto-extracted') {
+          const isProtectedManual =
+            origin === 'manual' || origin === 'manual-corrected' || origin === 'accepted-suggestion'
+          if (isProtectedManual && !options?.forceReplaceManual) continue
+          if (options?.forceReplaceManual || !currentValues[key].trim() || origin === 'auto-extracted') {
             setFieldValueByKey(key, val)
             nextOrigins[key] = 'auto-extracted'
             filledCount += 1
+            if (state === 'needs-review') reviewCount += 1
           }
         }
         setFieldOrigins(nextOrigins)
-        setOcrSummary({ filledCount, reviewCount: 0, detectedCount: filledCount, tone: filledCount > 0 ? 'success' : 'warning' })
+        setOcrSummary({
+          filledCount,
+          reviewCount,
+          detectedCount: filledCount,
+          tone: filledCount > 0 && reviewCount === 0 ? 'success' : 'warning',
+        })
         setOcrStage('ready')
         setOcrProgress({
           stage: 'ready',
           ratio: 1,
           message:
             filledCount > 0
-              ? `Advanced Scan filled ${filledCount} field${filledCount === 1 ? '' : 's'} — review before saving`
+              ? reviewCount > 0
+                ? `${filledCount} field${filledCount === 1 ? '' : 's'} filled automatically · ${reviewCount} may need correction`
+                : `${filledCount} field${filledCount === 1 ? '' : 's'} filled automatically`
               : 'Advanced Scan finished — enter any remaining details manually',
         })
       } catch {
         if (extractionRunIdRef.current !== runId) return
         setOcrStage('error')
         setOcrProgress({ stage: 'error', message: 'Advanced Scan unavailable' })
-        setOcrError('Could not reach Advanced Scan. Standard browser scan remains active.')
+        setOcrError('Could not reach Advanced Scan. Standard Scan remains active.')
       } finally {
         setAdvancedScanning(false)
       }
@@ -623,17 +639,16 @@ export function StudentCertificationsSkillsSection({
 
   const methodLabel = useMemo(() => {
     if (!ocrOutput) return ''
+    if (activeScanMode === 'advanced') return 'Advanced Scan'
     switch (ocrOutput.document.method) {
       case 'digital-pdf':
-        return 'PDF text'
-      case 'ocr-pdf':
-        return 'Scanned PDF OCR'
+        return 'Standard Scan · PDF text'
       case 'mixed-pdf':
-        return 'Mixed PDF text + OCR'
+        return 'Standard Scan · Mixed PDF'
       default:
-        return 'Image OCR'
+        return 'Standard Scan'
     }
-  }, [ocrOutput])
+  }, [activeScanMode, ocrOutput])
 
   useEffect(() => {
     if (certEditState.status === 'success') {
@@ -983,7 +998,27 @@ export function StudentCertificationsSkillsSection({
             />
 
             {isAdvancedScanEnabled() && selectedFile && !isOcrBusy && !advancedScanning && (
-              <div className="flex justify-end">
+              <div className="flex flex-wrap justify-end gap-2">
+                {Object.values(fieldOrigins).some(
+                  (o) => o === 'manual' || o === 'manual-corrected' || o === 'accepted-suggestion',
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Replace all fields including your manual edits using Advanced Scan?',
+                        )
+                      ) {
+                        void runAdvancedScan(selectedFile, { forceReplaceManual: true })
+                      }
+                    }}
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--subtle)] hover:bg-muted hover:text-[var(--ink)]"
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                    Rescan all fields
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void runAdvancedScan(selectedFile)}

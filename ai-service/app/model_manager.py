@@ -42,7 +42,8 @@ class ModelManager:
         return self._infer_lock.locked()
 
     def _idle_reaper_loop(self) -> None:
-        while not self._stop_event.wait(30):
+        poll_s = min(15, max(5, config.IDLE_UNLOAD_SECONDS // 4))
+        while not self._stop_event.wait(poll_s):
             if self._model is None or self._infer_lock.locked():
                 continue
             if time.monotonic() - self._last_used >= config.IDLE_UNLOAD_SECONDS:
