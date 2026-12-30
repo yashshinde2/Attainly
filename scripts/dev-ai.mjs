@@ -192,7 +192,9 @@ async function main() {
         ATTAINLY_AI_ENABLED: 'true',
         ATTAINLY_AI_BASE_URL: AI_BASE_URL,
         ATTAINLY_AI_SERVICE_TOKEN: token,
+        ATTAINLY_ASSISTANT_ENABLED: process.env.ATTAINLY_ASSISTANT_ENABLED || 'true',
         NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
+        NEXT_PUBLIC_ASSISTANT_ENABLED: process.env.NEXT_PUBLIC_ASSISTANT_ENABLED || 'true',
       },
     },
   )

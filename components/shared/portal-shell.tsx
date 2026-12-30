@@ -26,6 +26,7 @@ import { SessionGuard } from '@/components/shared/session-guard'
 import { performCentralizedLogout } from '@/lib/client-logout'
 import { InstallPrompt } from '@/components/install-prompt'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { AssistantTrigger } from '@/components/assistant/assistant-trigger'
 import { AttainlyLogo } from '@/components/shared/attainly-logo'
 import {
   PORTAL_META,
@@ -558,6 +559,7 @@ export function PortalShell({
             <div className="hidden sm:block min-[871px]:hidden xl:block">
               <InstallPrompt compact />
             </div>
+            <AssistantTrigger roleLabel={roleLabel} />
             <ThemeToggle />
 
             <div className="relative">

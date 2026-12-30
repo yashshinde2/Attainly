@@ -1,6 +1,7 @@
 import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import { ThemeProvider } from '@/components/theme-provider'
+import { AssistantProvider } from '@/components/assistant/assistant-context'
 import './globals.css'
 
 export const metadata: Metadata = {
@@ -72,7 +73,7 @@ export default function RootLayout({
         />
         {registerServiceWorker && <script dangerouslySetInnerHTML={{ __html: registerServiceWorker }} />}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          {children}
+          <AssistantProvider>{children}</AssistantProvider>
           {process.env.VERCEL === '1' && <Analytics />}
         </ThemeProvider>
       </body>
