@@ -1,0 +1,147 @@
+"""Lazy, single-flight PaddleOCR-VL-1.8 model manager with idle auto-unload."""
+
+from __future__ import annotations
+
+import gc
+import os
+import threading
+import time
+from typing import Any
+
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+import torch
+from PIL import Image, ImageOps
+
+from . import config
+
+
+class ModelManager:
+    """Loads PaddleOCR-VL-1.8 once on demand, enforces single-flight inference,
+    and unloads after IDLE_UNLOAD_SECONDS to keep RAM free on 16 GB laptops.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
+        self._model: Any = None
+        self._processor: Any = None
+        self._device: str = "cpu"
+        self._last_used: float = 0.0
+        self._stop_event = threading.Event()
+        self._reaper = threading.Thread(target=self._idle_reaper_loop, daemon=True)
+        self._reaper.start()
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    @property
+    def is_busy(self) -> bool:
+        return self._infer_lock.locked()
+
+    def _idle_reaper_loop(self) -> None:
+        while not self._stop_event.wait(30):
+            if self._model is None or self._infer_lock.locked():
+                continue
+            if time.monotonic() - self._last_used >= config.IDLE_UNLOAD_SECONDS:
+                self.unload()
+
+    def unload(self) -> None:
+        with self._lock:
+            if self._model is None:
+                return
+            self._model = None
+            self._processor = None
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    def _ensure_loaded(self) -> tuple[Any, Any, str]:
+        with self._lock:
+            if self._model is not None and self._processor is not None:
+                return self._model, self._processor, self._device
+
+            if not config.MODEL_DIR.exists():
+                raise FileNotFoundError(f"Model directory not found: {config.MODEL_DIR}")
+
+            from transformers import AutoModelForImageTextToText, AutoProcessor
+
+            torch.set_num_threads(config.CPU_THREADS)
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            dtype = (
+                torch.bfloat16
+                if device == "cuda" and torch.cuda.is_bf16_supported()
+                else torch.float32
+            )
+            processor = AutoProcessor.from_pretrained(str(config.MODEL_DIR), local_files_only=True)
+            model = (
+                AutoModelForImageTextToText.from_pretrained(
+                    str(config.MODEL_DIR),
+                    dtype=dtype,
+                    local_files_only=True,
+                )
+                .to(device)
+                .eval()
+            )
+            self._model = model
+            self._processor = processor
+            self._device = device
+            self._last_used = time.monotonic()
+            return model, processor, device
+
+    def extract_image(self, image: Image.Image) -> tuple[str, bool, str]:
+        # Non-blocking acquire so concurrent callers fail fast with 429 instead of exhausting RAM
+        if not self._infer_lock.acquire(blocking=False):
+            raise RuntimeError("BUSY")
+
+        try:
+            model, processor, device = self._ensure_loaded()
+            rgb = ImageOps.exif_transpose(image).convert("RGB")
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": rgb},
+                        {"type": "text", "text": "OCR:"},
+                    ],
+                }
+            ]
+            inputs = processor.apply_chat_template(
+                messages,
+                add_generation_prompt=True,
+                tokenize=True,
+                return_dict=True,
+                return_tensors="pt",
+                processor_kwargs={
+                    "images_kwargs": {
+                        "size": {
+                            "shortest_edge": processor.image_processor.size["shortest_edge"],
+                            "longest_edge": config.MAX_PIXELS,
+                        }
+                    }
+                },
+            ).to(device)
+
+            with torch.inference_mode():
+                outputs = model.generate(
+                    **inputs,
+                    max_new_tokens=config.MAX_NEW_TOKENS,
+                    do_sample=False,
+                    use_cache=True,
+                )
+
+            gen_ids = outputs[0, inputs["input_ids"].shape[-1] :].tolist()
+            hit_limit = len(gen_ids) >= config.MAX_NEW_TOKENS
+            if gen_ids[-1:] == [processor.tokenizer.eos_token_id]:
+                gen_ids.pop()
+                hit_limit = False
+            text = processor.decode(gen_ids, skip_special_tokens=True).strip()
+            self._last_used = time.monotonic()
+            return text, hit_limit, device
+        finally:
+            self._infer_lock.release()
+
+
+model_manager = ModelManager()

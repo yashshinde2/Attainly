@@ -181,6 +181,7 @@ export function StudentCertificationsSkillsSection({
   const [fieldOrigins, setFieldOrigins] = useState<Record<CertFieldKey, FieldOrigin>>(EMPTY_FIELD_ORIGINS)
   const [fieldConfidences, setFieldConfidences] = useState<Record<CertFieldKey, number>>(EMPTY_FIELD_CONFIDENCES)
   const [dismissedSuggestions, setDismissedSuggestions] = useState<Partial<Record<CertFieldKey, boolean>>>({})
+  const [advancedScanning, setAdvancedScanning] = useState(false)
   const extractionRunIdRef = useRef(0)
   const fieldOriginsRef = useRef<Record<CertFieldKey, FieldOrigin>>(EMPTY_FIELD_ORIGINS)
   const fieldConfidencesRef = useRef<Record<CertFieldKey, number>>(EMPTY_FIELD_CONFIDENCES)
@@ -466,6 +467,103 @@ export function StudentCertificationsSkillsSection({
       }
     },
     [setFieldValueByKey],
+  )
+
+  const runAdvancedScan = useCallback(
+    async (file: File) => {
+      const runId = ++extractionRunIdRef.current
+      setAdvancedScanning(true)
+      setOcrError(null)
+      setOcrStage('recognizing-text')
+      setOcrProgress({ stage: 'recognizing-text', message: 'Running Advanced Scan (PaddleOCR-VL)…' })
+
+      try {
+        const fd = new FormData()
+        fd.append('file', file)
+        const res = await fetch('/api/ocr/advanced', { method: 'POST', body: fd })
+        const json = (await res.json()) as {
+          error?: string
+          text?: string
+          durationMs?: number
+          truncated?: boolean
+          pages?: Array<{ page_number: number; text: string }>
+        }
+        if (extractionRunIdRef.current !== runId) return
+        if (!res.ok || typeof json.text !== 'string') {
+          setOcrStage('error')
+          setOcrProgress({ stage: 'error', message: 'Advanced scan unavailable' })
+          setOcrError(json.error || 'Advanced scan is unavailable right now. Standard browser scan remains active.')
+          return
+        }
+
+        const { extractCertificationFields } = await import('@/lib/document-extraction/extractors/certification')
+        const doc = {
+          text: json.text,
+          pages: (json.pages ?? [{ page_number: 1, text: json.text }]).map((p) => ({
+            pageNumber: p.page_number,
+            text: p.text,
+            method: 'ocr' as const,
+            durationMs: json.durationMs ?? 0,
+          })),
+          method: file.type === 'application/pdf' ? ('ocr-pdf' as const) : ('ocr-image' as const),
+          language: ocrLanguage,
+          confidence: 92,
+          durationMs: json.durationMs ?? 0,
+          warnings: json.truncated ? ['Advanced scan output reached token limit; review carefully.'] : [],
+          mimeType: file.type,
+          fileName: file.name,
+          totalPages: json.pages?.length ?? 1,
+          processedPages: json.pages?.length ?? 1,
+          truncatedPages: Boolean(json.truncated),
+        }
+        const fields = extractCertificationFields(doc)
+        setOcrOutput({ document: doc, fields, processingMs: json.durationMs ?? 0 })
+
+        const currentValues = formValuesRef.current
+        const currentOrigins = fieldOriginsRef.current
+        const nextOrigins = { ...currentOrigins }
+        let filledCount = 0
+        const entries: Array<[CertFieldKey, string]> = [
+          ['name', fields.name?.value ?? ''],
+          ['issuer', fields.issuer?.value ?? ''],
+          ['credentialId', fields.credentialId?.value ?? ''],
+          ['credentialUrl', fields.credentialUrl?.value ?? ''],
+          ['duration', fields.duration?.value ?? ''],
+          ['skillsEarned', fields.skillsEarned?.value?.join(', ') ?? ''],
+          ['issuedAt', fields.issuedAt?.value ?? ''],
+          ['expiresAt', fields.expiresAt?.value ?? ''],
+        ]
+        for (const [key, val] of entries) {
+          if (!val.trim()) continue
+          const origin = currentOrigins[key]
+          if (origin === 'manual' || origin === 'manual-corrected' || origin === 'accepted-suggestion') continue
+          if (!currentValues[key].trim() || origin === 'auto-extracted') {
+            setFieldValueByKey(key, val)
+            nextOrigins[key] = 'auto-extracted'
+            filledCount += 1
+          }
+        }
+        setFieldOrigins(nextOrigins)
+        setOcrSummary({ filledCount, reviewCount: 0, detectedCount: filledCount, tone: filledCount > 0 ? 'success' : 'warning' })
+        setOcrStage('ready')
+        setOcrProgress({
+          stage: 'ready',
+          ratio: 1,
+          message:
+            filledCount > 0
+              ? `Advanced scan filled ${filledCount} field${filledCount === 1 ? '' : 's'} — review before saving`
+              : 'Advanced scan finished — enter any remaining details manually',
+        })
+      } catch {
+        if (extractionRunIdRef.current !== runId) return
+        setOcrStage('error')
+        setOcrProgress({ stage: 'error', message: 'Advanced scan unavailable' })
+        setOcrError('Could not reach the advanced scan service. Standard browser scan remains active.')
+      } finally {
+        setAdvancedScanning(false)
+      }
+    },
+    [ocrLanguage, setFieldValueByKey],
   )
 
   const handleFileSelected = useCallback(
@@ -909,6 +1007,19 @@ export function StudentCertificationsSkillsSection({
                 setEntryMode('manual')
               }}
             />
+
+            {selectedFile && !isOcrBusy && !advancedScanning && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void runAdvancedScan(selectedFile)}
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--input)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--ink)] hover:bg-muted"
+                >
+                  <FileScan size={13} aria-hidden="true" />
+                  Advanced Scan (PaddleOCR-VL)
+                </button>
+              </div>
+            )}
 
             {ocrOutput && (
               <ExtractionDetailsDisclosure
