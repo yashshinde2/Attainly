@@ -1,37 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getCurrentPrincipalWithShellContext } from '@/lib/server/current-principal'
+import { z } from 'zod'
+import {
+  getAssistantServiceConfig,
+  resolveTrustedAssistantPrincipal,
+} from '@/lib/server/assistant-gateway'
 
 export const dynamic = 'force-dynamic'
 
-function getConfig() {
-  const enabled = process.env.ATTAINLY_ASSISTANT_ENABLED === 'true'
-  const baseUrl = (process.env.ATTAINLY_AI_BASE_URL ?? '').trim().replace(/\/+$/, '')
-  const token = (process.env.ATTAINLY_AI_SERVICE_TOKEN ?? '').trim()
-  return { enabled, baseUrl, token, configured: enabled && Boolean(baseUrl) && Boolean(token) }
-}
-
-function mapRoleKey(roleLabel: string, permissions: readonly string[]): 'STUDENT' | 'FACULTY' | 'COORDINATOR' | 'INSTITUTION_ADMIN' {
-  const label = roleLabel.toLowerCase()
-  if (label.includes('admin') || permissions.includes('institution:manage')) return 'INSTITUTION_ADMIN'
-  if (label.includes('coordinator')) return 'COORDINATOR'
-  if (label.includes('faculty') || label.includes('professor') || label.includes('teacher')) return 'FACULTY'
-  return 'STUDENT'
-}
+// Strict schema: rejects any client-supplied userId, institutionId, role, permissions, or scope!
+const streamRequestSchema = z
+  .object({
+    conversationId: z.string().trim().min(1).max(128).optional(),
+    message: z.string().trim().min(1).max(4000),
+    resetConversation: z.boolean().optional(),
+    clearFilters: z.boolean().optional(),
+  })
+  .strict()
 
 /**
  * Authenticated Next.js streaming gateway to FastAPI `/assistant/orchestrate/stream`.
- * Never trusts client-supplied user ID, institution ID, role, or permissions.
- * Streams SSE directly without buffering.
+ * Never trusts client-supplied user ID, institution ID, role, permissions, or department scope.
  */
 export async function POST(req: NextRequest) {
-  let ctx
+  let principal
   try {
-    ctx = await getCurrentPrincipalWithShellContext()
+    principal = await resolveTrustedAssistantPrincipal()
   } catch {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const cfg = getConfig()
+  const cfg = getAssistantServiceConfig()
   if (!cfg.configured) {
     return NextResponse.json(
       { error: 'Attainly AI is currently disabled or unavailable.' },
@@ -39,39 +37,27 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  let body: {
-    conversationId?: unknown
-    message?: unknown
-    resetConversation?: unknown
-    clearFilters?: unknown
-  }
+  let rawBody: unknown
   try {
-    body = (await req.json()) as typeof body
+    rawBody = await req.json()
   } catch {
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 })
   }
 
-  const message = typeof body.message === 'string' ? body.message.trim() : ''
-  const conversationId =
-    typeof body.conversationId === 'string' && body.conversationId.trim()
-      ? body.conversationId.trim().slice(0, 128)
-      : 'default'
-
-  if (!message || message.length > 4000) {
-    return NextResponse.json({ error: 'Message must be between 1 and 4000 characters.' }, { status: 400 })
+  const parsed = streamRequestSchema.safeParse(rawBody)
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid request payload. Unexpected or invalid fields were rejected.' },
+      { status: 400 },
+    )
   }
 
   const outboundPayload = {
-    principal: {
-      user_id: ctx.principal.userId,
-      institution_id: ctx.principal.institutionId,
-      role_key: mapRoleKey(ctx.roleLabel, ctx.principal.permissions),
-      permissions: ctx.principal.permissions,
-    },
-    conversation_id: conversationId,
-    message,
-    reset_conversation: Boolean(body.resetConversation),
-    clear_filters: Boolean(body.clearFilters),
+    principal,
+    conversation_id: parsed.data.conversationId || 'default',
+    message: parsed.data.message,
+    reset_conversation: Boolean(parsed.data.resetConversation),
+    clear_filters: Boolean(parsed.data.clearFilters),
   }
 
   const controller = new AbortController()
@@ -93,9 +79,15 @@ export async function POST(req: NextRequest) {
 
     if (!upstream.ok || !upstream.body) {
       clearTimeout(timer)
+      const status = upstream.status === 429 ? 429 : 503
       return NextResponse.json(
-        { error: 'Attainly AI service could not process your request right now.' },
-        { status: upstream.status === 429 ? 429 : 503 },
+        {
+          error:
+            status === 429
+              ? 'Too many requests. Please wait a moment and try again.'
+              : 'Attainly AI service could not process your request right now.',
+        },
+        { status, headers: status === 429 ? { 'Retry-After': '10' } : undefined },
       )
     }
 

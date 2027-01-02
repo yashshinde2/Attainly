@@ -43,10 +43,14 @@ class PrincipalContext(BaseModel):
     Model output can NEVER override any field on this object.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     user_id: str = Field(min_length=1, max_length=128)
     institution_id: str = Field(min_length=1, max_length=128)
     role_key: Literal["STUDENT", "FACULTY", "COORDINATOR", "INSTITUTION_ADMIN"]
     department: str | None = Field(default=None, max_length=128)
+    authorized_departments: list[str] | None = None
+    first_name: str | None = Field(default=None, max_length=80)
     permissions: list[str] = Field(default_factory=list)
 
 
@@ -208,6 +212,8 @@ UIComponent = (
 
 
 class OrchestrateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     principal: PrincipalContext
     conversation_id: str = Field(default="default", min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=4000)
@@ -216,6 +222,8 @@ class OrchestrateRequest(BaseModel):
 
 
 class ApprovalActionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     principal: PrincipalContext
     conversation_id: str = Field(min_length=1, max_length=128)
     action_id: str = Field(min_length=1, max_length=128)

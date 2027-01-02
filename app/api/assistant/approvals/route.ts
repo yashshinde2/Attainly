@@ -1,57 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getCurrentPrincipalWithShellContext } from '@/lib/server/current-principal'
+import { z } from 'zod'
+import {
+  getAssistantServiceConfig,
+  resolveTrustedAssistantPrincipal,
+} from '@/lib/server/assistant-gateway'
 
 export const dynamic = 'force-dynamic'
 
-function getConfig() {
-  const enabled = process.env.ATTAINLY_ASSISTANT_ENABLED === 'true'
-  const baseUrl = (process.env.ATTAINLY_AI_BASE_URL ?? '').trim().replace(/\/+$/, '')
-  const token = (process.env.ATTAINLY_AI_SERVICE_TOKEN ?? '').trim()
-  return { enabled, baseUrl, token, configured: enabled && Boolean(baseUrl) && Boolean(token) }
-}
-
-function mapRoleKey(roleLabel: string, permissions: readonly string[]): 'STUDENT' | 'FACULTY' | 'COORDINATOR' | 'INSTITUTION_ADMIN' {
-  const label = roleLabel.toLowerCase()
-  if (label.includes('admin') || permissions.includes('institution:manage')) return 'INSTITUTION_ADMIN'
-  if (label.includes('coordinator')) return 'COORDINATOR'
-  if (label.includes('faculty') || label.includes('professor') || label.includes('teacher')) return 'FACULTY'
-  return 'STUDENT'
-}
+// Strict schema: rejects any client-supplied identity, role, permissions, or scope overrides!
+const approvalRequestSchema = z
+  .object({
+    conversationId: z.string().trim().min(1).max(128),
+    actionId: z.string().trim().min(1).max(128),
+    decision: z.enum(['confirm', 'reject']),
+    argumentsDigest: z.string().trim().max(128).optional(),
+  })
+  .strict()
 
 /**
  * Authenticated Next.js gateway for confirming or rejecting a human-in-the-loop approval.
- * Always derives user identity, institution ID, and role from the verified session.
+ * Always derives user identity, institution ID, role, and department scope server-side.
  */
 export async function POST(req: NextRequest) {
-  let ctx
+  let principal
   try {
-    ctx = await getCurrentPrincipalWithShellContext()
+    principal = await resolveTrustedAssistantPrincipal()
   } catch {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const cfg = getConfig()
+  const cfg = getAssistantServiceConfig()
   if (!cfg.configured) {
     return NextResponse.json({ error: 'Attainly AI is unavailable.' }, { status: 503 })
   }
 
-  let body: {
-    conversationId?: unknown
-    actionId?: unknown
-    decision?: unknown
-    argumentsDigest?: unknown
-  }
+  let rawBody: unknown
   try {
-    body = (await req.json()) as typeof body
+    rawBody = await req.json()
   } catch {
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 })
   }
 
-  const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : ''
-  const actionId = typeof body.actionId === 'string' ? body.actionId.trim() : ''
-  const decision = body.decision === 'confirm' ? 'confirm' : body.decision === 'reject' ? 'reject' : null
-  if (!conversationId || !actionId || !decision) {
-    return NextResponse.json({ error: 'Missing required approval parameters.' }, { status: 400 })
+  const parsed = approvalRequestSchema.safeParse(rawBody)
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid approval payload. Unexpected or missing fields were rejected.' },
+      { status: 400 },
+    )
   }
 
   try {
@@ -62,16 +57,11 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        principal: {
-          user_id: ctx.principal.userId,
-          institution_id: ctx.principal.institutionId,
-          role_key: mapRoleKey(ctx.roleLabel, ctx.principal.permissions),
-          permissions: ctx.principal.permissions,
-        },
-        conversation_id: conversationId,
-        action_id: actionId,
-        decision,
-        arguments_digest: typeof body.argumentsDigest === 'string' ? body.argumentsDigest : undefined,
+        principal,
+        conversation_id: parsed.data.conversationId,
+        action_id: parsed.data.actionId,
+        decision: parsed.data.decision,
+        arguments_digest: parsed.data.argumentsDigest,
       }),
       cache: 'no-store',
     })

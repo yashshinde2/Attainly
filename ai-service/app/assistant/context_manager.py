@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 MAX_CONVERSATIONS = 200
+MAX_CONVERSATIONS_PER_USER = 10
 MAX_RECENT_MESSAGES = 6
 CONVERSATION_TTL_SECONDS = 30 * 60  # 30 minutes
 
@@ -68,7 +69,7 @@ class ConversationContextManager:
     def __init__(self, ttl_seconds: int = CONVERSATION_TTL_SECONDS) -> None:
         self._lock = threading.Lock()
         self._ttl = ttl_seconds
-        self._store: dict[tuple[str, str, str], ConversationState] = {}
+        self._store: dict[tuple[str, str, str, str], ConversationState] = {}
 
     def _evict_expired_locked(self) -> None:
         now = time.monotonic()
@@ -81,13 +82,22 @@ class ConversationContextManager:
                 del self._store[k]
 
     def get_or_create(
-        self, institution_id: str, user_id: str, conversation_id: str
+        self,
+        institution_id: str,
+        user_id: str,
+        conversation_id: str,
+        role_key: str = "STUDENT",
     ) -> ConversationState:
         with self._lock:
             self._evict_expired_locked()
-            key = (institution_id, user_id, conversation_id)
+            key = (institution_id, user_id, role_key, conversation_id)
             state = self._store.get(key)
             if state is None:
+                # Cap conversations per user+institution+role
+                user_keys = [k for k in self._store if k[0] == institution_id and k[1] == user_id and k[2] == role_key]
+                if len(user_keys) >= MAX_CONVERSATIONS_PER_USER:
+                    oldest_key = min(user_keys, key=lambda k: self._store[k].updated_at)
+                    del self._store[oldest_key]
                 state = ConversationState(
                     conversation_id=conversation_id,
                     institution_id=institution_id,
@@ -98,9 +108,11 @@ class ConversationContextManager:
                 state.updated_at = time.monotonic()
             return state
 
-    def delete(self, institution_id: str, user_id: str, conversation_id: str) -> None:
+    def delete(
+        self, institution_id: str, user_id: str, conversation_id: str, role_key: str = "STUDENT"
+    ) -> None:
         with self._lock:
-            self._store.pop((institution_id, user_id, conversation_id), None)
+            self._store.pop((institution_id, user_id, role_key, conversation_id), None)
 
 
 context_manager = ConversationContextManager()

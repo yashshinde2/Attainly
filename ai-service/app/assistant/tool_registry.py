@@ -294,13 +294,19 @@ def authorize_tool(
         return False, f"Unknown tool '{tool_name}'."
     if principal.role_key not in tool.allowed_roles:
         return False, f"Role {principal.role_key} is not authorized to use '{tool_name}'."
-    # Cross-department isolation for COORDINATOR
-    requested_dept = str(args.get("department") or "").strip()
-    if principal.role_key == "COORDINATOR" and requested_dept and principal.department:
-        if requested_dept.lower() != principal.department.lower():
+    # Cross-department isolation for COORDINATOR (fail closed if scope missing!)
+    if principal.role_key == "COORDINATOR" and tool.scope == "department":
+        allowed_depts = [d.lower() for d in (principal.authorized_departments or []) if d]
+        if principal.department:
+            allowed_depts.append(principal.department.lower())
+        if not allowed_depts:
+            return False, "Coordinator account has no assigned department scope."
+        requested_dept = str(args.get("department") or "").strip()
+        if requested_dept and requested_dept.lower() not in allowed_depts:
+            label = principal.department or ", ".join(principal.authorized_departments or [])
             return (
                 False,
-                f"Coordinator access is restricted to department '{principal.department}'. Requested '{requested_dept}'.",
+                f"Coordinator access is restricted to department '{label}'. Requested '{requested_dept}'.",
             )
     # Cross-student isolation (reject explicit target userId/studentId on own-scope tools)
     if tool.scope == "own" and ("studentId" in args or "userId" in args):

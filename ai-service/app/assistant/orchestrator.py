@@ -28,7 +28,9 @@ from .decision_schemas import (
     PrincipalContext,
     StructuredDecision,
 )
+from .domain_guard import route_level0
 from .event_stream import format_ag_ui_event, new_id
+from .inference_metrics import metrics
 from .tool_registry import (
     TOOLS,
     authorize_tool,
@@ -245,26 +247,72 @@ class AssistantOrchestrator:
         t_start = time.perf_counter()
         run_id = new_id("run")
         state = context_manager.get_or_create(
-            req.principal.institution_id, req.principal.user_id, req.conversation_id
+            req.principal.institution_id,
+            req.principal.user_id,
+            req.conversation_id,
+            role_key=req.principal.role_key,
         )
         if req.reset_conversation:
             state.reset()
         if req.clear_filters:
             state.clear_filters()
 
+        # Per-user rate limit (process-local)
+        rate_ok, retry_after = metrics.check_rate_limit(req.principal.institution_id, req.principal.user_id)
+        if not rate_ok:
+            msg = f"Too many requests. Please wait {retry_after}s and try again."
+            return OrchestrateResponse(
+                run_id=run_id,
+                conversation_id=req.conversation_id,
+                action="unsupported_request",
+                message=msg,
+                components=[{"type": "error", "code": "RATE_LIMITED", "message": msg}],
+                state_snapshot=state.snapshot(),
+                timings_ms={"used_llm": 0, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+            )
+
         guarded = _guard_message(req.principal, req.message)
         if guarded is not None:
             guarded.run_id = run_id
             guarded.conversation_id = req.conversation_id
             guarded.state_snapshot = state.snapshot()
-            guarded.timings_ms = {"total_ms": round((time.perf_counter() - t_start) * 1000)}
+            total_ms = round((time.perf_counter() - t_start) * 1000)
+            guarded.timings_ms = {"used_llm": 0, "total_ms": total_ms}
+            metrics.record_request(
+                used_llm=False,
+                total_ms=total_ms,
+                auth_denial=guarded.action == "permission_denied",
+                domain_refusal=guarded.action == "unsupported_request",
+            )
             return guarded
+
+        # LEVEL 0 — Zero-LLM deterministic routing (greetings, help, direct nav, obvious out-of-scope)
+        level0 = route_level0(req.principal, req.message)
+        if level0 is not None:
+            total_ms = round((time.perf_counter() - t_start) * 1000)
+            state.add_message("user", req.message)
+            state.add_message("assistant", level0.message)
+            metrics.record_request(
+                used_llm=False,
+                total_ms=total_ms,
+                domain_refusal=level0.domain_refusal,
+            )
+            return OrchestrateResponse(
+                run_id=run_id,
+                conversation_id=req.conversation_id,
+                action=level0.action,  # type: ignore[arg-type]
+                message=level0.message,
+                components=level0.components,
+                state_snapshot=state.snapshot(),
+                timings_ms={"used_llm": 0, "total_ms": total_ms},
+            )
 
         state.add_message("user", req.message)
 
         # Fast deterministic multi-turn filter merge (avoids redundant slow CPU LLM call)
         followup = _try_followup_filter_merge(req.message, state)
         llm_ms = 0
+        used_llm = False
         if followup is not None:
             tool_name, merged_args = followup
             decision = StructuredDecision(
@@ -275,6 +323,7 @@ class AssistantOrchestrator:
                 confidence=0.95,
             )
         else:
+            used_llm = True
             runtime_manager.start_reaper()
             await runtime_manager.acquire_llm_slot()
             try:
@@ -368,6 +417,8 @@ class AssistantOrchestrator:
             state.active_filters.update(cleaned_args)
             state.pending_clarification = None
             state.add_message("assistant", msg)
+            total_ms = round((time.perf_counter() - t_start) * 1000)
+            metrics.record_request(used_llm=used_llm, total_ms=total_ms, tool=tool_def.name)
             return OrchestrateResponse(
                 run_id=run_id,
                 conversation_id=req.conversation_id,
@@ -378,9 +429,10 @@ class AssistantOrchestrator:
                 components=components,
                 state_snapshot=state.snapshot(),
                 timings_ms={
+                    "used_llm": 1 if used_llm else 0,
                     "llm_ms": llm_ms,
                     "tool_ms": round((time.perf_counter() - t_exec0) * 1000),
-                    "total_ms": round((time.perf_counter() - t_start) * 1000),
+                    "total_ms": total_ms,
                 },
             )
 
@@ -441,6 +493,7 @@ class AssistantOrchestrator:
             )
             yield format_ag_ui_event("RUN_FINISHED", {"runId": run_id, "threadId": req.conversation_id})
         except MemoryError as exc:
+            metrics.record_low_memory()
             yield format_ag_ui_event(
                 "RUN_ERROR",
                 {

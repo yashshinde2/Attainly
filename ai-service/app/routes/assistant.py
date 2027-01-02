@@ -13,6 +13,7 @@ from ..assistant.decision_schemas import (
     OrchestrateRequest,
     OrchestrateResponse,
 )
+from ..assistant.inference_metrics import metrics
 from ..assistant.orchestrator import orchestrator
 from ..assistant.schemas import (
     AssistantChatRequest,
@@ -95,6 +96,12 @@ async def assistant_structured(req: AssistantStructuredRequest) -> AssistantChat
         raise HTTPException(status_code=504, detail=str(exc))
     except Exception:
         raise HTTPException(status_code=500, detail="Structured assistant inference failed.")
+
+
+@router.get("/metrics", dependencies=[Depends(verify_service_token)])
+async def assistant_metrics() -> dict:
+    """Privacy-safe process-local operational metrics (never contains user content)."""
+    return metrics.snapshot()
 
 
 @router.get("/tools", dependencies=[Depends(verify_service_token)])
