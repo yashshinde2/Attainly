@@ -200,6 +200,13 @@
     min-width: 0;
     max-width: 100%;
   }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--muted-foreground);
+    opacity: 0.52;
+    font-size: 0.85em;
+    font-weight: 400;
+  }
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
