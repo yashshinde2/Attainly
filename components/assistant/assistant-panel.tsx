@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, Copy, Loader2, Maximize2, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 import { getAssistantDataModeLabel } from '@/lib/assistant/types'
 import { useAssistant } from './assistant-context'
@@ -191,9 +192,9 @@ export function AssistantPanel({ roleLabel }: { roleLabel: string }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [isOpen, closePanel])
 
-  if (!isOpen) return null
+  if (!isOpen || typeof document === 'undefined') return null
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[100] flex justify-end bg-black/20 backdrop-blur-[1px] sm:bg-transparent sm:backdrop-blur-none sm:pointer-events-none">
       <aside
         role="dialog"
@@ -252,6 +253,7 @@ export function AssistantPanel({ roleLabel }: { roleLabel: string }) {
           streaming={streaming}
         />
       </aside>
-    </div>
+    </div>,
+    document.body,
   )
 }
