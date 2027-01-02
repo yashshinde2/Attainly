@@ -11,9 +11,7 @@ import hmac
 import io
 import time
 
-import pymupdf
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
-from PIL import Image
 
 from . import config
 from .llm.runtime_manager import runtime_manager
@@ -87,6 +85,9 @@ async def extract(file: UploadFile = File(...)) -> ExtractResponse:
 
     try:
         if content_type == "application/pdf":
+            import pymupdf
+            from PIL import Image
+
             with pymupdf.open(stream=raw, filetype="pdf") as pdf:
                 count = min(len(pdf), config.MAX_PDF_PAGES)
                 for idx in range(count):
@@ -98,6 +99,8 @@ async def extract(file: UploadFile = File(...)) -> ExtractResponse:
                     any_truncated = any_truncated or trunc
                     pages.append(PageText(page_number=idx + 1, text=txt, truncated=trunc))
         else:
+            from PIL import Image
+
             img = Image.open(io.BytesIO(raw))
             txt, trunc, device, t = model_manager.extract_image(img)
             for k in agg_timings:

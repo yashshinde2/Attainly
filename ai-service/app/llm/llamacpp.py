@@ -102,11 +102,15 @@ class LlamaCppAdapter(LLMAdapter):
             if not model_path.exists():
                 raise FileNotFoundError(f"Model file for profile '{self._profile.id}' is not installed.")
 
-            # Guard against insufficient available RAM (< 3.0 GB free for 2.74 GB Q4_K_M + KV)
+            # Guard against insufficient available RAM (< 2.2 GB free for Q4_K_M + KV headroom)
             avail_gb = psutil.virtual_memory().available / (1024**3)
             if avail_gb < 2.2:
+                self._last_metrics = {
+                    **self._last_metrics,
+                    "low_memory_free_gb": round(avail_gb, 2),
+                }
                 raise MemoryError(
-                    f"Insufficient available memory ({avail_gb:.1f} GB free). Close heavy apps or unload OCR first."
+                    "Advanced AI is temporarily unavailable. You can still view your records and use standard assistant features."
                 )
 
             cmd = [

@@ -268,11 +268,20 @@ export async function executeReadOnlyAssistantTool(
   // 3. Student / Faculty own certifications
   if (toolName === 'get_my_certifications') {
     const search = typeof rawArgs.search === 'string' ? rawArgs.search.trim().toLowerCase() : ''
+    const statusArg = typeof rawArgs.status === 'string' ? rawArgs.status.toUpperCase() : undefined
+    const verFilter =
+      statusArg && ['PENDING', 'VERIFIED', 'REJECTED'].includes(statusArg)
+        ? (statusArg as 'PENDING' | 'VERIFIED' | 'REJECTED')
+        : undefined
     if (role === 'FACULTY') {
       const fp = await prisma.facultyProfile.findFirst({ where: { institutionId: instId, userId }, select: { id: true } })
       const rows = fp
         ? await prisma.facultyCertification.findMany({
-            where: { institutionId: instId, facultyProfileId: fp.id },
+            where: {
+              institutionId: instId,
+              facultyProfileId: fp.id,
+              ...(verFilter ? { verificationStatus: verFilter } : {}),
+            },
             orderBy: { createdAt: 'desc' },
             take: MAX_ROWS,
             select: { name: true, issuer: true, verificationStatus: true, issuedAt: true },
@@ -308,7 +317,11 @@ export async function executeReadOnlyAssistantTool(
     const sp = await prisma.studentProfile.findFirst({ where: { institutionId: instId, userId }, select: { id: true } })
     const rows = sp
       ? await prisma.studentCertification.findMany({
-          where: { institutionId: instId, studentProfileId: sp.id },
+          where: {
+            institutionId: instId,
+            studentProfileId: sp.id,
+            ...(verFilter ? { verificationStatus: verFilter } : {}),
+          },
           orderBy: { createdAt: 'desc' },
           take: MAX_ROWS,
           select: { name: true, issuer: true, verificationStatus: true, issuedAt: true, skillsEarned: true },
@@ -404,6 +417,7 @@ export async function executeReadOnlyAssistantTool(
       where: {
         institutionId: instId,
         ...(fp ? { facultyProfileId: fp.id } : {}),
+        ...(!fp && deptFilter ? { facultyProfile: { departmentId: deptFilter } } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: MAX_ROWS,
@@ -433,29 +447,69 @@ export async function executeReadOnlyAssistantTool(
     }
   }
 
-  // 6. Pending verification queue (scoped by institution + dept for coordinator)
+  // 6. Pending verification queue
+  // - FACULTY: strictly limited to explicitly assigned VerificationAssignment rows in the same institution
+  // - COORDINATOR: strictly scoped to authorized department(s)
+  // - INSTITUTION_ADMIN: strictly scoped to institutionId
   if (toolName === 'get_pending_verifications') {
+    let assignedAchIds: string[] | undefined
+    let assignedCertIds: string[] | undefined
+
+    if (role === 'FACULTY') {
+      const assignments = await prisma.verificationAssignment.findMany({
+        where: {
+          institutionId: instId,
+          assignedToUserId: userId,
+          itemType: { in: ['ACHIEVEMENT', 'CERTIFICATION'] },
+        },
+        select: { itemType: true, itemId: true },
+      })
+      assignedAchIds = assignments.filter((a) => a.itemType === 'ACHIEVEMENT').map((a) => a.itemId)
+      assignedCertIds = assignments.filter((a) => a.itemType === 'CERTIFICATION').map((a) => a.itemId)
+      if (assignedAchIds.length === 0 && assignedCertIds.length === 0) {
+        return {
+          handled: true,
+          message: 'You have no pending verification items currently assigned to you.',
+          components: [
+            {
+              type: 'empty_state',
+              title: 'No assigned verifications',
+              description: 'Pending items appear here only when assigned to your faculty account.',
+            },
+          ],
+          source: 'local_postgresql',
+          rowCount: 0,
+        }
+      }
+    }
+
     const [ach, certs] = await Promise.all([
-      prisma.achievement.findMany({
-        where: {
-          institutionId: instId,
-          verificationStatus: 'PENDING',
-          ...(deptFilter ? { departmentId: deptFilter } : {}),
-        },
-        orderBy: { createdAt: 'asc' },
-        take: MAX_ROWS,
-        select: { title: true, category: true, createdAt: true },
-      }),
-      prisma.studentCertification.findMany({
-        where: {
-          institutionId: instId,
-          verificationStatus: 'PENDING',
-          ...(deptFilter ? { departmentId: deptFilter } : {}),
-        },
-        orderBy: { createdAt: 'asc' },
-        take: MAX_ROWS,
-        select: { name: true, issuer: true, createdAt: true },
-      }),
+      assignedAchIds && assignedAchIds.length === 0
+        ? Promise.resolve([])
+        : prisma.achievement.findMany({
+            where: {
+              institutionId: instId,
+              verificationStatus: 'PENDING',
+              ...(deptFilter ? { departmentId: deptFilter } : {}),
+              ...(assignedAchIds ? { id: { in: assignedAchIds } } : {}),
+            },
+            orderBy: { createdAt: 'asc' },
+            take: MAX_ROWS,
+            select: { id: true, title: true, category: true, createdAt: true },
+          }),
+      assignedCertIds && assignedCertIds.length === 0
+        ? Promise.resolve([])
+        : prisma.studentCertification.findMany({
+            where: {
+              institutionId: instId,
+              verificationStatus: 'PENDING',
+              ...(deptFilter ? { departmentId: deptFilter } : {}),
+              ...(assignedCertIds ? { id: { in: assignedCertIds } } : {}),
+            },
+            orderBy: { createdAt: 'asc' },
+            take: MAX_ROWS,
+            select: { id: true, name: true, issuer: true, createdAt: true },
+          }),
     ])
     const combined = [
       ...ach.map((a) => ({ title: a.title, type: 'Achievement', detail: a.category, submitted: fmtDate(a.createdAt) })),
@@ -463,12 +517,15 @@ export async function executeReadOnlyAssistantTool(
     ].slice(0, MAX_ROWS)
     return {
       handled: true,
-      message: `Found ${combined.length} pending verification item(s).`,
+      message:
+        role === 'FACULTY'
+          ? `Found ${combined.length} pending verification item(s) assigned to you.`
+          : `Found ${combined.length} pending verification item(s).`,
       components: combined.length
         ? [
             {
               type: 'data_table',
-              title: 'Pending Verifications',
+              title: role === 'FACULTY' ? 'Assigned Pending Verifications' : 'Pending Verifications',
               columns: ['title', 'type', 'detail', 'submitted'],
               rows: combined,
               synthetic: false,
@@ -488,7 +545,12 @@ export async function executeReadOnlyAssistantTool(
       prisma.studentCertification.count({ where: { institutionId: instId, ...(deptFilter ? { departmentId: deptFilter } : {}) } }),
       prisma.achievement.count({ where: { institutionId: instId, verificationStatus: 'PENDING', ...(deptFilter ? { departmentId: deptFilter } : {}) } }),
       prisma.studentCertification.count({ where: { institutionId: instId, verificationStatus: 'PENDING', ...(deptFilter ? { departmentId: deptFilter } : {}) } }),
-      prisma.facultyResearchPaper.count({ where: { institutionId: instId } }),
+      prisma.facultyResearchPaper.count({
+        where: {
+          institutionId: instId,
+          ...(deptFilter ? { facultyProfile: { departmentId: deptFilter } } : {}),
+        },
+      }),
     ])
     return {
       handled: true,

@@ -10,6 +10,7 @@ Ensures at most one heavy model occupies RAM/CPU at a time on 16 GB laptops:
 from __future__ import annotations
 
 import asyncio
+from enum import Enum
 import os
 import threading
 import time
@@ -19,9 +20,19 @@ from .base import LLMAdapter
 from .llamacpp import LlamaCppAdapter
 from .model_registry import get_model_profile
 
-IDLE_UNLOAD_SECONDS = max(30, int(os.environ.get("ATTAINLY_LLM_IDLE_TIMEOUT", "180")))
+IDLE_UNLOAD_SECONDS = max(30, int(os.environ.get("ATTAINLY_LLM_IDLE_TIMEOUT", "120")))
 MAX_QUEUE_DEPTH = max(1, int(os.environ.get("ATTAINLY_LLM_MAX_QUEUE_DEPTH", "4")))
 QUEUE_TIMEOUT_SECONDS = max(5.0, float(os.environ.get("ATTAINLY_LLM_QUEUE_TIMEOUT_SECONDS", "45")))
+
+
+class RuntimeState(str, Enum):
+    IDLE = "IDLE"
+    LOADING = "LOADING"
+    READY = "READY"
+    BUSY = "BUSY"
+    UNLOADING = "UNLOADING"
+    LOW_MEMORY = "LOW_MEMORY"
+    FAILED = "FAILED"
 
 
 class QueueBusyError(RuntimeError):
@@ -37,6 +48,17 @@ class SharedRuntimeManager:
         self._active_users: set[tuple[str, str]] = set()
         self._queue_depth: int = 0
         self._reaper_task: asyncio.Task[None] | None = None
+        self._state: RuntimeState = RuntimeState.IDLE
+
+    @property
+    def state(self) -> RuntimeState:
+        return self._state
+
+    def mark_low_memory(self) -> None:
+        self._state = RuntimeState.LOW_MEMORY
+
+    def mark_failed(self) -> None:
+        self._state = RuntimeState.FAILED
 
     def get_adapter(self) -> LLMAdapter:
         with self._init_lock:
@@ -57,7 +79,7 @@ class SharedRuntimeManager:
             pass
 
     async def _idle_reaper_loop(self) -> None:
-        poll_s = min(15, max(5, IDLE_UNLOAD_SECONDS // 4))
+        poll_s = min(10, max(5, IDLE_UNLOAD_SECONDS // 4))
         while True:
             await asyncio.sleep(poll_s)
             adapter = self._adapter
@@ -65,7 +87,9 @@ class SharedRuntimeManager:
                 continue
             if isinstance(adapter, LlamaCppAdapter) and adapter.is_loaded:
                 if time.monotonic() - adapter.last_used >= IDLE_UNLOAD_SECONDS:
+                    self._state = RuntimeState.UNLOADING
                     await adapter.unload_model()
+                    self._state = RuntimeState.IDLE
 
     async def acquire_llm_slot(
         self,
@@ -97,6 +121,7 @@ class SharedRuntimeManager:
                     ocr_manager.unload()
             except Exception:
                 pass
+            self._state = RuntimeState.BUSY
         except asyncio.TimeoutError as exc:
             raise QueueBusyError("AI queue wait timed out. Please try again shortly.") from exc
         finally:
@@ -113,10 +138,15 @@ class SharedRuntimeManager:
                 self._active_users.discard((institution_id, user_id))
         if self._workload_lock.locked():
             self._workload_lock.release()
+        if self._state == RuntimeState.BUSY:
+            loaded = isinstance(self._adapter, LlamaCppAdapter) and self._adapter.is_loaded
+            self._state = RuntimeState.READY if loaded else RuntimeState.IDLE
 
     async def unload_llm_if_idle(self) -> None:
         if self._adapter is not None and not self._workload_lock.locked():
+            self._state = RuntimeState.UNLOADING
             await self._adapter.unload_model()
+            self._state = RuntimeState.IDLE
 
     async def shutdown(self) -> None:
         if self._reaper_task is not None:
@@ -133,6 +163,7 @@ class SharedRuntimeManager:
             qd = self._queue_depth
         return {
             **health,
+            "state": self._state.value,
             "busy": self._workload_lock.locked(),
             "queue_depth": qd,
             "max_queue_depth": MAX_QUEUE_DEPTH,

@@ -51,6 +51,7 @@ const withPWA = withPWAInit({
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   turbopack: {},
   compress: true,
   poweredByHeader: false,

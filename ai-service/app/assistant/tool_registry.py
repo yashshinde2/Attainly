@@ -72,14 +72,14 @@ TOOLS: dict[str, ToolDefinition] = {
     "get_my_certifications": ToolDefinition(
         name="get_my_certifications",
         description="List the authenticated user's own certifications (प्रमाणपत्रे, सर्टिफिकेशन).",
-        input_schema=_obj_schema({"status": {"type": "string"}}),
+        input_schema=_obj_schema({"status": {"type": "string"}, "search": {"type": "string"}}),
         allowed_roles=frozenset({"STUDENT", "FACULTY"}),
         scope="own",
         access="read",
         requires_confirmation=False,
         mapped_service="lib/server/services/student-overview.ts | faculty-portfolio.ts",
         output_type="data_table",
-        allowed_args=frozenset({"status"}),
+        allowed_args=frozenset({"status", "search"}),
     ),
     "get_my_pending_submissions": ToolDefinition(
         name="get_my_pending_submissions",

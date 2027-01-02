@@ -31,6 +31,7 @@ from .decision_schemas import (
 from .domain_guard import route_level0
 from .event_stream import format_ag_ui_event, new_id
 from .inference_metrics import metrics
+from .intent_router import quick_actions_for_role, route_direct_intent
 from .tool_registry import (
     TOOLS,
     authorize_tool,
@@ -309,8 +310,9 @@ class AssistantOrchestrator:
 
         state.add_message("user", req.message)
 
-        # Fast deterministic multi-turn filter merge (avoids redundant slow CPU LLM call)
+        # Fast deterministic multi-turn filter merge OR zero-LLM direct read-only intent routing
         followup = _try_followup_filter_merge(req.message, state)
+        direct_intent = None if followup is not None else route_direct_intent(req.principal, req.message)
         llm_ms = 0
         used_llm = False
         if followup is not None:
@@ -319,6 +321,14 @@ class AssistantOrchestrator:
                 action="call_tool",
                 tool=tool_name,
                 arguments=merged_args,
+                message="",
+                confidence=0.95,
+            )
+        elif direct_intent is not None:
+            decision = StructuredDecision(
+                action="call_tool",
+                tool=direct_intent.tool,
+                arguments=direct_intent.arguments,
                 message="",
                 confidence=0.95,
             )
@@ -525,15 +535,34 @@ class AssistantOrchestrator:
                 },
             )
             yield format_ag_ui_event("RUN_FINISHED", {"runId": run_id, "threadId": req.conversation_id})
-        except MemoryError as exc:
+        except MemoryError:
+            runtime_manager.mark_low_memory()
             metrics.record_low_memory()
+            user_msg = (
+                "Advanced AI is temporarily unavailable. "
+                "You can still view your records and use standard assistant features."
+            )
+            yield format_ag_ui_event("TEXT_MESSAGE_START", {"messageId": msg_id, "role": "assistant"})
+            yield format_ag_ui_event("TEXT_MESSAGE_CONTENT", {"messageId": msg_id, "delta": user_msg})
+            yield format_ag_ui_event("TEXT_MESSAGE_END", {"messageId": msg_id})
             yield format_ag_ui_event(
-                "RUN_ERROR",
+                "CUSTOM",
                 {
-                    "runId": run_id,
-                    "message": str(exc) or "Available system memory is currently low. Close unused apps or tabs and try again.",
+                    "name": "ui_components",
+                    "value": {
+                        "action": "ask_clarification",
+                        "components": [
+                            {
+                                "type": "clarification_options",
+                                "question": "Quick actions available now:",
+                                "options": quick_actions_for_role(req.principal),
+                            }
+                        ],
+                        "timings_ms": {"used_llm": 0, "low_memory": 1},
+                    },
                 },
             )
+            yield format_ag_ui_event("RUN_FINISHED", {"runId": run_id, "threadId": req.conversation_id})
         except Exception as exc:
             yield format_ag_ui_event("RUN_ERROR", {"runId": run_id, "message": f"Orchestration failed: {type(exc).__name__}"})
 

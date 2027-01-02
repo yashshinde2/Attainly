@@ -20,6 +20,9 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const ROOT = process.cwd()
+const IS_DEMO = process.argv.includes('--demo')
+const FORCE_REBUILD = process.argv.includes('--rebuild')
+const MODE_TAG = IS_DEMO ? '[demo:ai]' : '[dev:ai]'
 const AI_PORT = Number(process.env.ATTAINLY_AI_PORT || 8010)
 const AI_HOST = '127.0.0.1'
 const AI_BASE_URL = `http://${AI_HOST}:${AI_PORT}`
@@ -90,8 +93,56 @@ async function ensureLocalPostgres() {
   }
 }
 
+function assertLocalDemoDatabase() {
+  const envFile = path.join(ROOT, '.env.local')
+  let dbUrl = process.env.DATABASE_URL || ''
+  if (!dbUrl && fs.existsSync(envFile)) {
+    const line = fs
+      .readFileSync(envFile, 'utf8')
+      .split(/\r?\n/)
+      .find((l) => l.startsWith('DATABASE_URL='))
+    if (line) {
+      dbUrl = line.slice('DATABASE_URL='.length).trim().replace(/^["']|["']$/g, '')
+    }
+  }
+  if (!dbUrl) {
+    console.error(`${MODE_TAG} No DATABASE_URL found. Refusing to start demo mode.`)
+    process.exit(1)
+  }
+  let host = ''
+  try {
+    host = new URL(dbUrl).hostname
+  } catch {
+    console.error(`${MODE_TAG} Invalid DATABASE_URL. Refusing to start demo mode.`)
+    process.exit(1)
+  }
+  if (host !== '127.0.0.1' && host !== 'localhost') {
+    console.error(`${MODE_TAG} Refusing to start demo mode against non-local database host.`)
+    process.exit(1)
+  }
+}
+
+function runNextBuild(nextCliPath, env) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [nextCliPath, 'build', '--webpack'], {
+      cwd: ROOT,
+      stdio: 'inherit',
+      shell: false,
+      env,
+    })
+    p.on('error', reject)
+    p.on('exit', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(`next build exited with code ${code}`))
+    })
+  })
+}
+
 async function main() {
   await ensureLocalPostgres()
+  if (IS_DEMO) {
+    assertLocalDemoDatabase()
+  }
 
   if (!fs.existsSync(AI_PYTHON)) {
     console.error(`[dev:ai] Python venv not found at: ${AI_PYTHON}`)
@@ -125,16 +176,29 @@ async function main() {
   let nextProc = null
   let shuttingDown = false
 
+  const killTree = (proc) => {
+    if (!proc || proc.killed || !proc.pid) return
+    try {
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          shell: false,
+          windowsHide: true,
+        })
+      } else {
+        proc.kill('SIGTERM')
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   const shutdown = (reason, exitCode = 0) => {
     if (shuttingDown) return
     shuttingDown = true
-    console.log(`\n[dev:ai] ${reason}, stopping AI service and Next.js...`)
-    if (aiProc && !aiProc.killed) {
-      try { aiProc.kill('SIGTERM') } catch { /* ignore */ }
-    }
-    if (nextProc && !nextProc.killed) {
-      try { nextProc.kill('SIGTERM') } catch { /* ignore */ }
-    }
+    console.log(`\n${MODE_TAG} ${reason}, stopping AI service and Next.js...`)
+    killTree(aiProc)
+    killTree(nextProc)
     setTimeout(() => process.exit(exitCode), 800)
   }
 
@@ -164,7 +228,7 @@ async function main() {
     ATTAINLY_LLM_THREADS: process.env.ATTAINLY_LLM_THREADS || '6',
     ATTAINLY_LLM_CONTEXT_SIZE: process.env.ATTAINLY_LLM_CONTEXT_SIZE || '4096',
     ATTAINLY_LLM_REASONING: process.env.ATTAINLY_LLM_REASONING || 'off',
-    ATTAINLY_LLM_IDLE_TIMEOUT: process.env.ATTAINLY_LLM_IDLE_TIMEOUT || '180',
+    ATTAINLY_LLM_IDLE_TIMEOUT: process.env.ATTAINLY_LLM_IDLE_TIMEOUT || '120',
     ATTAINLY_LLM_API_KEY: crypto.randomBytes(24).toString('hex'),
     HF_HUB_OFFLINE: '1',
     TRANSFORMERS_OFFLINE: '1',
@@ -191,25 +255,42 @@ async function main() {
     }
   })
 
-  console.log('[dev:ai] Starting Next.js dev server with local Advanced Scan enabled...')
+  const nextEnv = {
+    ...process.env,
+    ATTAINLY_AI_ENABLED: 'true',
+    ATTAINLY_AI_BASE_URL: AI_BASE_URL,
+    ATTAINLY_AI_SERVICE_TOKEN: token,
+    ATTAINLY_ASSISTANT_ENABLED: process.env.ATTAINLY_ASSISTANT_ENABLED || 'true',
+    ATTAINLY_ASSISTANT_DATA_MODE: process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
+    NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
+    NEXT_PUBLIC_ASSISTANT_ENABLED: process.env.NEXT_PUBLIC_ASSISTANT_ENABLED || 'true',
+    NEXT_PUBLIC_ASSISTANT_DATA_MODE: process.env.NEXT_PUBLIC_ASSISTANT_DATA_MODE || process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
+    ...(IS_DEMO ? { NEXT_DIST_DIR: '.next-demo', NODE_ENV: 'production' } : {}),
+  }
+
+  let nextArgs = [nextCliPath, 'dev', '--webpack']
+  if (IS_DEMO) {
+    const demoBuildId = path.join(ROOT, '.next-demo', 'BUILD_ID')
+    if (FORCE_REBUILD || !fs.existsSync(demoBuildId)) {
+      console.log(`${MODE_TAG} Building isolated production demo bundle (.next-demo)...`)
+      await runNextBuild(nextCliPath, nextEnv)
+    } else {
+      console.log(`${MODE_TAG} Reusing existing isolated demo build (.next-demo). Pass --rebuild to refresh.`)
+    }
+    console.log(`${MODE_TAG} Starting optimized Next.js production server on http://127.0.0.1:3000...`)
+    nextArgs = [nextCliPath, 'start', '-H', '127.0.0.1', '-p', String(process.env.PORT || 3000)]
+  } else {
+    console.log('[dev:ai] Starting Next.js dev server with local Advanced Scan enabled...')
+  }
+
   nextProc = spawn(
     process.execPath,
-    [nextCliPath, 'dev', '--webpack'],
+    nextArgs,
     {
       cwd: ROOT,
       stdio: 'inherit',
       shell: false,
-      env: {
-        ...process.env,
-        ATTAINLY_AI_ENABLED: 'true',
-        ATTAINLY_AI_BASE_URL: AI_BASE_URL,
-        ATTAINLY_AI_SERVICE_TOKEN: token,
-        ATTAINLY_ASSISTANT_ENABLED: process.env.ATTAINLY_ASSISTANT_ENABLED || 'true',
-        ATTAINLY_ASSISTANT_DATA_MODE: process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
-        NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
-        NEXT_PUBLIC_ASSISTANT_ENABLED: process.env.NEXT_PUBLIC_ASSISTANT_ENABLED || 'true',
-        NEXT_PUBLIC_ASSISTANT_DATA_MODE: process.env.NEXT_PUBLIC_ASSISTANT_DATA_MODE || process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
-      },
+      env: nextEnv,
     },
   )
 

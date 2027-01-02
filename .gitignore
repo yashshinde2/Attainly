@@ -5,6 +5,7 @@
 
 # next.js
 /.next/
+/.next-demo/
 /out/
 /public/sw.js
 /public/workbox-*.js
