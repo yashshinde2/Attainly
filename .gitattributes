@@ -1,0 +1,23 @@
+# Cross-platform line-ending normalization (Windows 11 + Ubuntu 24.04 LTS)
+* text=auto eol=lf
+
+# Shell scripts must always use LF so Ubuntu bash executes them cleanly
+*.sh text eol=lf
+
+# Windows batch/PowerShell scripts retain CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
+*.wasm binary
+*.traineddata binary

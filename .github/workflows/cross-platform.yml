@@ -1,0 +1,48 @@
+name: Cross-Platform Compatibility
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  compatibility:
+    name: ${{ matrix.os }} (Node + Python AI core)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run Node cross-platform resolver tests
+        run: node --test scripts/tests/platform.test.mjs
+
+      - name: Check setup:local dry-run and models manifest
+        run: |
+          node scripts/setup-local.mjs --check
+          node scripts/models.mjs verify --json
+          node scripts/doctor.mjs --json
+
+      - name: Install lightweight AI service core deps (no multi-GB models)
+        run: python -m pip install -r ai-service/requirements-core.txt
+
+      - name: Compile and test Python AI service (lazy imports + routing)
+        working-directory: ai-service
+        run: |
+          python -m compileall -q app tests
+          python -c "import sys; sys.path.insert(0, '.'); import tests.test_sprint983_routing_memory as t; fns=[getattr(t,n) for n in dir(t) if n.startswith('test_')]; [f() for f in fns]; print(f'PASSED {len(fns)}/{len(fns)} Python tests')"

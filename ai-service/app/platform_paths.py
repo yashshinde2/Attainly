@@ -23,10 +23,18 @@ def ai_workspace_root() -> Path:
     return Path.home() / "Attainly-AI"
 
 
+def shared_models_root() -> Path | None:
+    override = os.environ.get("ATTAINLY_SHARED_MODELS_DIR", "").strip()
+    return Path(override).expanduser().resolve() if override else None
+
+
 def ocr_model_dir() -> Path:
     override = os.environ.get("ATTAINLY_AI_MODEL_DIR", "").strip()
     if override:
         return Path(override).expanduser()
+    shared = shared_models_root()
+    if shared is not None:
+        return shared / "paddleocr-vl-1.8"
     return ai_workspace_root() / "models" / "paddleocr-vl-1.8"
 
 
@@ -34,6 +42,9 @@ def llm_model_dir() -> Path:
     override = os.environ.get("ATTAINLY_LLM_MODEL_DIR", "").strip()
     if override:
         return Path(override).expanduser()
+    shared = shared_models_root()
+    if shared is not None:
+        return shared / "assistant" / "models"
     return ai_workspace_root() / "assistant" / "models"
 
 

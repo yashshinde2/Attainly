@@ -38,12 +38,19 @@ export function resolveAiPaths(repoRoot = process.cwd()) {
     : IS_WINDOWS
       ? path.join(venvDir, 'Scripts', 'python.exe')
       : path.join(venvDir, 'bin', 'python')
+  const sharedModelsRoot = process.env.ATTAINLY_SHARED_MODELS_DIR
+    ? path.resolve(process.env.ATTAINLY_SHARED_MODELS_DIR)
+    : null
   const ocrModelDir = process.env.ATTAINLY_AI_MODEL_DIR
     ? path.resolve(process.env.ATTAINLY_AI_MODEL_DIR)
-    : path.join(aiRoot, 'models', 'paddleocr-vl-1.8')
+    : sharedModelsRoot
+      ? path.join(sharedModelsRoot, 'paddleocr-vl-1.8')
+      : path.join(aiRoot, 'models', 'paddleocr-vl-1.8')
   const llmModelDir = process.env.ATTAINLY_LLM_MODEL_DIR
     ? path.resolve(process.env.ATTAINLY_LLM_MODEL_DIR)
-    : path.join(aiRoot, 'assistant', 'models')
+    : sharedModelsRoot
+      ? path.join(sharedModelsRoot, 'assistant', 'models')
+      : path.join(aiRoot, 'assistant', 'models')
   const llamaRuntimeDir = process.env.ATTAINLY_LLAMA_RUNTIME_DIR
     ? path.resolve(process.env.ATTAINLY_LLAMA_RUNTIME_DIR)
     : path.join(aiRoot, 'assistant', 'runtime', 'b13837')
