@@ -141,6 +141,35 @@ async function main() {
   process.on('SIGINT', () => shutdown('Received SIGINT', 0))
   process.on('SIGTERM', () => shutdown('Received SIGTERM', 0))
 
+  // Strict allowlist for Python AI process: NEVER pass DATABASE_URL, DIRECT_URL,
+  // NEXTAUTH_SECRET, BLOB_READ_WRITE_TOKEN, or CRON_SECRET to Python or llama-server!
+  const allowlistedEnvKeys = [
+    'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP',
+    'LOCALAPPDATA', 'USERPROFILE', 'HOME', 'COMSPEC', 'NUMBER_OF_PROCESSORS',
+    'PROCESSOR_ARCHITECTURE', 'SYSTEMDRIVE',
+  ]
+  const aiEnv = {}
+  for (const k of allowlistedEnvKeys) {
+    if (process.env[k] !== undefined) aiEnv[k] = process.env[k]
+  }
+  Object.assign(aiEnv, {
+    ATTAINLY_AI_SERVICE_TOKEN: token,
+    ATTAINLY_AI_MODEL_DIR: AI_MODEL_DIR,
+    ATTAINLY_AI_CPU_THREADS: process.env.ATTAINLY_AI_CPU_THREADS || '4',
+    ATTAINLY_ASSISTANT_ENABLED: process.env.ATTAINLY_ASSISTANT_ENABLED || 'true',
+    ATTAINLY_LLM_PROVIDER: process.env.ATTAINLY_LLM_PROVIDER || 'llamacpp',
+    ATTAINLY_LLM_MODEL: process.env.ATTAINLY_LLM_MODEL || 'qwen35-4b',
+    ATTAINLY_LLM_BASE_URL: process.env.ATTAINLY_LLM_BASE_URL || 'http://127.0.0.1:8020',
+    ATTAINLY_LLM_MODEL_DIR: process.env.ATTAINLY_LLM_MODEL_DIR || 'D:\\Attainly-AI\\assistant\\models',
+    ATTAINLY_LLM_THREADS: process.env.ATTAINLY_LLM_THREADS || '6',
+    ATTAINLY_LLM_CONTEXT_SIZE: process.env.ATTAINLY_LLM_CONTEXT_SIZE || '4096',
+    ATTAINLY_LLM_REASONING: process.env.ATTAINLY_LLM_REASONING || 'off',
+    ATTAINLY_LLM_IDLE_TIMEOUT: process.env.ATTAINLY_LLM_IDLE_TIMEOUT || '180',
+    ATTAINLY_LLM_API_KEY: crypto.randomBytes(24).toString('hex'),
+    HF_HUB_OFFLINE: '1',
+    TRANSFORMERS_OFFLINE: '1',
+  })
+
   aiProc = spawn(
     AI_PYTHON,
     ['-m', 'uvicorn', 'app.main:app', '--host', AI_HOST, '--port', String(AI_PORT)],
@@ -148,24 +177,7 @@ async function main() {
       cwd: AI_SERVICE_DIR,
       stdio: 'inherit',
       shell: false,
-      env: {
-        ...process.env,
-        ATTAINLY_AI_SERVICE_TOKEN: token,
-        ATTAINLY_AI_MODEL_DIR: AI_MODEL_DIR,
-        ATTAINLY_AI_CPU_THREADS: process.env.ATTAINLY_AI_CPU_THREADS || '4',
-        ATTAINLY_ASSISTANT_ENABLED: process.env.ATTAINLY_ASSISTANT_ENABLED || 'true',
-        ATTAINLY_LLM_PROVIDER: process.env.ATTAINLY_LLM_PROVIDER || 'llamacpp',
-        ATTAINLY_LLM_MODEL: process.env.ATTAINLY_LLM_MODEL || 'qwen35-4b',
-        ATTAINLY_LLM_BASE_URL: process.env.ATTAINLY_LLM_BASE_URL || 'http://127.0.0.1:8020',
-        ATTAINLY_LLM_MODEL_DIR: process.env.ATTAINLY_LLM_MODEL_DIR || 'D:\\Attainly-AI\\assistant\\models',
-        ATTAINLY_LLM_THREADS: process.env.ATTAINLY_LLM_THREADS || '6',
-        ATTAINLY_LLM_CONTEXT_SIZE: process.env.ATTAINLY_LLM_CONTEXT_SIZE || '4096',
-        ATTAINLY_LLM_REASONING: process.env.ATTAINLY_LLM_REASONING || 'off',
-        ATTAINLY_LLM_IDLE_TIMEOUT: process.env.ATTAINLY_LLM_IDLE_TIMEOUT || '180',
-        ATTAINLY_LLM_API_KEY: crypto.randomBytes(24).toString('hex'),
-        HF_HUB_OFFLINE: '1',
-        TRANSFORMERS_OFFLINE: '1',
-      },
+      env: aiEnv,
     },
   )
 
@@ -193,6 +205,7 @@ async function main() {
         ATTAINLY_AI_BASE_URL: AI_BASE_URL,
         ATTAINLY_AI_SERVICE_TOKEN: token,
         ATTAINLY_ASSISTANT_ENABLED: process.env.ATTAINLY_ASSISTANT_ENABLED || 'true',
+        ATTAINLY_ASSISTANT_DATA_MODE: process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
         NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
         NEXT_PUBLIC_ASSISTANT_ENABLED: process.env.NEXT_PUBLIC_ASSISTANT_ENABLED || 'true',
       },

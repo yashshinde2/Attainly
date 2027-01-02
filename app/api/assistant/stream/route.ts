@@ -4,6 +4,11 @@ import {
   getAssistantServiceConfig,
   resolveTrustedAssistantPrincipal,
 } from '@/lib/server/assistant-gateway'
+import {
+  executeReadOnlyAssistantTool,
+  isRealLocalModeEnabled,
+  REAL_READ_ONLY_TOOLS,
+} from '@/lib/server/assistant/tool-executor'
 
 export const dynamic = 'force-dynamic'
 
@@ -91,14 +96,83 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    const realLocalMode = isRealLocalModeEnabled()
     const stream = new ReadableStream({
       async start(streamController) {
         const reader = upstream.body!.getReader()
+        const decoder = new TextDecoder()
+        const encoder = new TextEncoder()
+        let buffer = ''
+        let pendingToolName: string | null = null
+        let pendingToolArgs: Record<string, unknown> = {}
+        let realOverride: { message: string; components: unknown[] } | null = null
+
+        const emit = (obj: Record<string, unknown>) => {
+          streamController.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`))
+        }
+
         try {
           while (true) {
             const { done, value } = await reader.read()
             if (done) break
-            streamController.enqueue(value)
+
+            if (!realLocalMode) {
+              streamController.enqueue(value)
+              continue
+            }
+
+            buffer += decoder.decode(value, { stream: true })
+            const blocks = buffer.split('\n\n')
+            buffer = blocks.pop() ?? ''
+
+            for (const block of blocks) {
+              const line = block.split('\n').find((l) => l.startsWith('data:'))
+              if (!line) continue
+              let ev: Record<string, unknown>
+              try {
+                ev = JSON.parse(line.slice(5).trim()) as Record<string, unknown>
+              } catch {
+                continue
+              }
+
+              if (ev.type === 'TOOL_CALL_START' && typeof ev.toolCallName === 'string') {
+                pendingToolName = ev.toolCallName
+                pendingToolArgs = {}
+              } else if (ev.type === 'TOOL_CALL_ARGS' && typeof ev.delta === 'string') {
+                try {
+                  pendingToolArgs = JSON.parse(ev.delta) as Record<string, unknown>
+                } catch {
+                  pendingToolArgs = {}
+                }
+              } else if (
+                ev.type === 'TOOL_CALL_END' &&
+                pendingToolName &&
+                REAL_READ_ONLY_TOOLS.has(pendingToolName)
+              ) {
+                const realRes = await executeReadOnlyAssistantTool(
+                  pendingToolName,
+                  principal,
+                  pendingToolArgs,
+                )
+                if (realRes.handled) {
+                  realOverride = { message: realRes.message, components: realRes.components }
+                }
+              } else if (ev.type === 'TOOL_CALL_RESULT' && realOverride) {
+                emit({ ...ev, result: { components: realOverride.components, source: 'local_postgresql' } })
+                continue
+              } else if (ev.type === 'TEXT_MESSAGE_CONTENT' && realOverride) {
+                emit({ ...ev, delta: realOverride.message })
+                continue
+              } else if (ev.type === 'CUSTOM' && ev.name === 'ui_components' && realOverride) {
+                const val = (ev.value as Record<string, unknown>) ?? {}
+                emit({
+                  ...ev,
+                  value: { ...val, components: realOverride.components, source: 'local_postgresql' },
+                })
+                continue
+              }
+              emit(ev)
+            }
           }
         } catch {
           // Client aborted or upstream disconnected
