@@ -208,6 +208,7 @@ async function main() {
         ATTAINLY_ASSISTANT_DATA_MODE: process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
         NEXT_PUBLIC_ADVANCED_SCAN_ENABLED: 'true',
         NEXT_PUBLIC_ASSISTANT_ENABLED: process.env.NEXT_PUBLIC_ASSISTANT_ENABLED || 'true',
+        NEXT_PUBLIC_ASSISTANT_DATA_MODE: process.env.NEXT_PUBLIC_ASSISTANT_DATA_MODE || process.env.ATTAINLY_ASSISTANT_DATA_MODE || 'real_local',
       },
     },
   )

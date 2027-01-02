@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { SendHorizontal, Square } from 'lucide-react'
+import { getAssistantDataModeLabel } from '@/lib/assistant/types'
 
 export function MessageComposer({
   value,
@@ -69,7 +70,7 @@ export function MessageComposer({
         )}
       </div>
       <p className="mt-1.5 text-[10px] text-[var(--subtle)]">
-        Enter to send · Shift+Enter for new line · Demo mode uses sample data
+        Enter to send · Shift+Enter for new line · {getAssistantDataModeLabel()}
       </p>
     </div>
   )

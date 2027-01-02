@@ -477,14 +477,27 @@ class AssistantOrchestrator:
             )
 
         state.add_message("assistant", decision.message)
+        total_ms = round((time.perf_counter() - t_start) * 1000)
+        # Concise predefined refusal when LLM determines OUT_OF_SCOPE (never verbose refusal text)
+        final_message = (
+            "I can help you with Attainly-related tasks such as certificates, achievements, documents and reports."
+            if decision.action == "unsupported_request"
+            else decision.message
+        )
+        metrics.record_request(
+            used_llm=used_llm,
+            total_ms=total_ms,
+            domain_refusal=decision.action == "unsupported_request",
+            auth_denial=decision.action == "permission_denied",
+        )
         return OrchestrateResponse(
             run_id=run_id,
             conversation_id=req.conversation_id,
             action=decision.action,
-            message=decision.message,
-            components=[{"type": "text", "content": decision.message}],
+            message=final_message,
+            components=[],
             state_snapshot=state.snapshot(),
-            timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+            timings_ms={"used_llm": 1 if used_llm else 0, "llm_ms": llm_ms, "total_ms": total_ms},
         )
 
     async def orchestrate_stream(self, req: OrchestrateRequest) -> AsyncIterator[str]:

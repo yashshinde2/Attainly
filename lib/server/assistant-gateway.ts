@@ -44,10 +44,29 @@ function deriveRoleKey(
   return 'STUDENT'
 }
 
+const HONORIFIC_RE = /^(?:dr|prof|professor|mr|mrs|ms|mx|shri|smt|miss|sir|madam)\.?$/i
+
+/**
+ * Extracts a friendly first name from a stored full name while skipping
+ * leading academic/professional honorifics (e.g. "Dr. Aditya Patil" -> "Aditya").
+ * Preserves Unicode / Devanagari names and avoids trailing punctuation.
+ */
+export function extractDisplayFirstName(fullName: string | null | undefined): string {
+  const tokens = (fullName ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  for (const tok of tokens) {
+    if (HONORIFIC_RE.test(tok)) continue
+    return tok.replace(/[,.;:!?]+$/g, '')
+  }
+  return ''
+}
+
 export async function resolveTrustedAssistantPrincipal(): Promise<TrustedAssistantPrincipalPayload> {
   const ctx = await getCurrentPrincipalWithShellContext()
   const authorizedDepartments = await resolveDepartmentScope(ctx.principal).catch(() => null)
-  const firstName = ctx.userName.trim().split(/\s+/)[0] || ''
+  const firstName = extractDisplayFirstName(ctx.userName)
   return {
     user_id: ctx.principal.userId,
     institution_id: ctx.principal.institutionId,

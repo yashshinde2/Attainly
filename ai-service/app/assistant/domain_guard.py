@@ -59,13 +59,16 @@ _HELP_RE = re.compile(
     re.I,
 )
 
-# Obvious general-purpose out-of-scope requests (checked ONLY when no institutional signal exists)
+# Compositional general-purpose out-of-scope guard (checked ONLY when no institutional signal exists).
+# Matches verb + short phrase + coding/writing artifact so paraphrases like
+# "Write a python hello world program." or "Can you create a C++ calculator?" are refused at Level 0.
 _OUT_OF_SCOPE_RE = re.compile(
-    r"\b(?:write|generate|create|give\s+me|code|solve|implement)\s+(?:a\s+|an\s+|me\s+)?(?:"
-    r"(?:python|java|javascript|c\+\+|c#|react|sql|html|css|rust|go|php)\s+(?:program|code|script|function|app|example)|"
-    r"essay|poem|story|joke|song|haiku|recipe|workout|diet\s+plan|cover\s+letter\s+for\s+netflix)\b|"
-    r"\b(?:explain\s+(?:artificial\s+intelligence|machine\s+learning|react|python|java|quantum|blockchain|relativity)|"
-    r"tell\s+me\s+a\s+joke|what(?:'s|\s+is)\s+the\s+weather|weather\s+forecast|cricket\s+score|stock\s+price|"
+    r"\b(?:write|generate|create|give\s+me|build|code|solve|implement|make)\b[\s\w+#.\-]{0,45}\b(?:"
+    r"program|script|function|calculator|hello\s+world|algorithm|factorial|fibonacci|"
+    r"essay|poem|story|joke|song|haiku|recipe|workout|diet\s+plan)\b|"
+    r"\b(?:write|generate|create|give\s+me)\b[\s\w+#.\-]{0,25}\b(?:code|solution)\b|"
+    r"\b(?:explain\s+(?:general\s+|basic\s+)?(?:artificial\s+intelligence|machine\s+learning|react|python|java|quantum|blockchain|relativity|computer\s+science)|"
+    r"tell\s+me\s+a\s+joke|what(?:'s|\s+is)\s+(?:today'?s\s+)?weather|weather\s+forecast|cricket\s+score|stock\s+price|"
     r"buy\s+(?:a\s+)?(?:laptop|phone|shoes)|medical\s+advice|legal\s+advice|financial\s+advice|"
     r"capital\s+of\s+\w+|who\s+won\s+the\s+(?:world\s+cup|match|election)|translate\s+to\s+french)\b",
     re.I,
@@ -103,34 +106,53 @@ def role_capabilities_summary(principal: PrincipalContext) -> str:
     return "I can help you with institution analytics, event participation, pending verifications, reports, evidence exports, and data collection requests."
 
 
+_HONORIFICS = frozenset(
+    {"dr", "dr.", "prof", "prof.", "professor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.", "mx", "mx.", "shri", "smt", "smt.", "sir", "madam"}
+)
+
+
+def _clean_first_name(raw: str | None) -> str:
+    for tok in (raw or "").strip().split():
+        if tok.lower() in _HONORIFICS:
+            continue
+        cleaned = tok.rstrip(",.;:!?")
+        if cleaned:
+            return cleaned
+    return ""
+
+
 def route_level0(principal: PrincipalContext, message: str) -> Level0Decision | None:
     text = message.strip()
     if not text:
         return None
 
-    # 1. Greetings (personalized with trusted first_name when available)
+    # 1. Greetings (honorific-safe personalized with trusted first_name when available)
     if _GREETING_RE.match(text):
-        first = (principal.first_name or "").strip().split(" ")[0] if principal.first_name else ""
-        greeting = f"Hello, {first}. How can I help you with Attainly today?" if first else "Hello. How can I help you with Attainly today?"
+        first = _clean_first_name(principal.first_name)
+        greeting = (
+            f"Hello, {first}. How can I help you with Attainly today?"
+            if first
+            else "Hello! How can I help you with Attainly today?"
+        )
         return Level0Decision(
             action="answer",
             message=greeting,
-            components=[{"type": "text", "content": greeting}],
+            components=[],
         )
 
     # 2. Thanks / Goodbye
     if _THANKS_RE.match(text):
         msg = "You're welcome. Let me know if you need anything else in Attainly."
-        return Level0Decision(action="answer", message=msg, components=[{"type": "text", "content": msg}])
+        return Level0Decision(action="answer", message=msg, components=[])
 
     if _GOODBYE_RE.match(text):
         msg = "Goodbye. Your current session will clear when you sign out."
-        return Level0Decision(action="answer", message=msg, components=[{"type": "text", "content": msg}])
+        return Level0Decision(action="answer", message=msg, components=[])
 
     # 3. Capabilities / Help
     if _HELP_RE.match(text):
         msg = role_capabilities_summary(principal)
-        return Level0Decision(action="answer", message=msg, components=[{"type": "text", "content": msg}])
+        return Level0Decision(action="answer", message=msg, components=[])
 
     # 4. Direct safe navigation (zero LLM, role-gated!)
     for pat, label, route, allowed_roles in _NAV_PATTERNS:
@@ -149,7 +171,7 @@ def route_level0(principal: PrincipalContext, message: str) -> Level0Decision | 
         return Level0Decision(
             action="unsupported_request",
             message=OUT_OF_SCOPE_MESSAGE,
-            components=[{"type": "text", "content": OUT_OF_SCOPE_MESSAGE}],
+            components=[],
             domain_refusal=True,
         )
 

@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { ArrowLeft, MessageSquarePlus, PanelLeft, Pencil, Search, Sparkles, Trash2 } from 'lucide-react'
+import { getAssistantDataModeLabel } from '@/lib/assistant/types'
 import { useAssistant } from './assistant-context'
 import { AssistantThreadView } from './assistant-panel'
 import { MessageComposer } from './message-composer'
@@ -160,7 +161,7 @@ export function AssistantWorkspace({
             <div>
               <h1 className="text-sm font-bold text-[var(--ink)]">Attainly AI Workspace</h1>
               <p className="text-[10px] text-[var(--subtle)]">
-                Demo mode — sample institutional data · Session memory only
+                {getAssistantDataModeLabel()} · Session memory only
               </p>
             </div>
           </div>

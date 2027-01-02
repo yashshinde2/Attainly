@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Loader2, Maximize2, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import { getAssistantDataModeLabel } from '@/lib/assistant/types'
 import { useAssistant } from './assistant-context'
 import { MessageComposer } from './message-composer'
 import { AssistantComponentRenderer } from './response-components'
@@ -121,7 +122,7 @@ export function AssistantThreadView({
               {!isUser && msg.components && msg.components.length > 0 && (
                 <div className="space-y-2 pt-1">
                   {msg.components.map((comp, ci) =>
-                    comp.type === 'text' && comp.content === msg.content ? null : (
+                    comp.type === 'text' && msg.content.trim().length > 0 ? null : (
                       <AssistantComponentRenderer
                         key={`${msg.id}_${ci}`}
                         component={comp}
@@ -206,7 +207,7 @@ export function AssistantPanel({ roleLabel }: { roleLabel: string }) {
               Attainly AI
             </h2>
             <p className="truncate text-[10px] font-medium text-[var(--subtle)]">
-              Demo mode — sample institutional data
+              {getAssistantDataModeLabel()}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1">

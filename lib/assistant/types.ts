@@ -34,6 +34,22 @@ export function isAssistantEnabled(): boolean {
   return process.env.NEXT_PUBLIC_ASSISTANT_ENABLED === 'true'
 }
 
+export type AssistantDataMode = 'DISABLED' | 'SYNTHETIC' | 'REAL_LOCAL'
+
+export function getAssistantDataMode(): AssistantDataMode {
+  if (!isAssistantEnabled()) return 'DISABLED'
+  const raw = (process.env.NEXT_PUBLIC_ASSISTANT_DATA_MODE ?? 'synthetic').trim().toLowerCase()
+  if (raw === 'real_local') return 'REAL_LOCAL'
+  return 'SYNTHETIC'
+}
+
+export function getAssistantDataModeLabel(): string {
+  const mode = getAssistantDataMode()
+  if (mode === 'REAL_LOCAL') return 'Local workspace · Test database'
+  if (mode === 'SYNTHETIC') return 'Demo mode · Sample data'
+  return 'Assistant unavailable'
+}
+
 export interface KpiItem {
   label: string
   value: string | number
