@@ -22,13 +22,9 @@ import psutil
 
 from .base import GenerateRequest, GenerateResponse, LLMAdapter, ModelCapabilities, ModelProfile
 from .model_registry import resolve_model_path
+from ..platform_paths import llama_server_bin
 
-DEFAULT_LLAMA_SERVER_BIN = Path(
-    os.environ.get(
-        "ATTAINLY_LLAMA_SERVER_BIN",
-        r"D:\Attainly-AI\assistant\runtime\b13837\llama-server.exe",
-    )
-)
+DEFAULT_LLAMA_SERVER_BIN = llama_server_bin()
 DEFAULT_LLM_HOST = os.environ.get("ATTAINLY_LLM_HOST", "127.0.0.1")
 DEFAULT_LLM_PORT = int(os.environ.get("ATTAINLY_LLM_PORT", "8020"))
 DEFAULT_LLM_BASE_URL = os.environ.get(

@@ -10,10 +10,9 @@ import os
 from pathlib import Path
 
 from .base import ModelCapabilities, ModelProfile
+from ..platform_paths import llm_model_dir
 
-DEFAULT_MODEL_DIR = Path(
-    os.environ.get("ATTAINLY_LLM_MODEL_DIR", r"D:\Attainly-AI\assistant\models")
-)
+DEFAULT_MODEL_DIR = llm_model_dir()
 
 MODEL_PROFILES: dict[str, ModelProfile] = {
     "qwen35-4b": ModelProfile(

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "description": "Tracked non-secret manifest of approved local AI models for Attainly. Weights are never committed to Git.",
+  "models": [
+    {
+      "id": "qwen35-4b",
+      "kind": "assistant_llm",
+      "displayName": "Qwen3.5 4B (Q4_K_M)",
+      "repository": "unsloth/Qwen3.5-4B-GGUF",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+      "relativeDir": "assistant/models",
+      "sizeBytes": 2740937888,
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "license": "Apache-2.0",
+      "runtime": "llama.cpp b13837",
+      "required": false,
+      "defaultActive": true,
+      "requiredFiles": ["Qwen3.5-4B-Q4_K_M.gguf"]
+    },
+    {
+      "id": "paddleocr-vl-1.8",
+      "kind": "advanced_ocr",
+      "displayName": "PaddleOCR-VL-1.8 0.9B",
+      "repository": "PaddlePaddle/PaddleOCR-VL-1.8",
+      "revision": "7ce6ff8e4aac449e61f6086641912161b09216ae",
+      "filename": null,
+      "relativeDir": "models/paddleocr-vl-1.8",
+      "sizeBytes": null,
+      "sha256": null,
+      "license": "Apache-2.0",
+      "runtime": "transformers + torch (CPU)",
+      "required": false,
+      "defaultActive": false,
+      "requiredFiles": ["config.json", "tokenizer.json", "tokenizer_config.json"]
+    }
+  ]
+}

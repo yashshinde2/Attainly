@@ -13,9 +13,10 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-MODEL_DIR = Path(
-    os.environ.get("ATTAINLY_AI_MODEL_DIR", r"D:\Attainly-AI\models\paddleocr-vl-1.8")
-)
+from .platform_paths import ocr_model_dir
+
+
+MODEL_DIR = ocr_model_dir()
 SERVICE_TOKEN = os.environ.get("ATTAINLY_AI_SERVICE_TOKEN", "").strip()
 CPU_THREADS = max(1, min(16, _env_int("ATTAINLY_AI_CPU_THREADS", 4)))
 MAX_PIXELS = max(65_536, _env_int("ATTAINLY_AI_MAX_PIXELS", 256 * 28 * 28))

@@ -1,0 +1,11 @@
+# Optional heavyweight PaddleOCR-VL-1.8 CPU dependencies.
+# Install ONLY if you want local server-side Advanced Scan (browser OCR works without this).
+# On Linux x86_64 CPU-only, pass --index-url https://download.pytorch.org/whl/cpu for torch/torchvision.
+-r requirements-core.txt
+torch>=2.5.0
+torchvision>=0.20.0
+transformers>=4.49.0
+safetensors>=0.4.5
+pillow>=10.4.0
+pymupdf>=1.24.0
+huggingface-hub>=0.26.0
