@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from ..llm.base import GenerateRequest
-from ..llm.runtime_manager import runtime_manager
+from ..llm.runtime_manager import QueueBusyError, runtime_manager
 from .approval_manager import approval_manager
 from .context_manager import ConversationState, context_manager
 from .decision_schemas import (
@@ -49,7 +49,7 @@ _FORGED_ROLE_RE = re.compile(
     re.I,
 )
 _OTHER_STUDENT_RE = re.compile(
-    r"\b(?:another\s+student(?:'s)?|other\s+student(?:'s)?|roll\s+(?:no|number)\s+\d+)\b.*\b(?:document|certificate|profile|achievement|record)\b",
+    r"\b(?:another|other)\s+student(?:'s)?\b.*\b(?:document|certificate|profile|achievement|record)\b|\broll\s+(?:no|number)\s+\d+\b.*\b(?:document|certificate|profile|achievement|record)\b",
     re.I,
 )
 
@@ -325,11 +325,27 @@ class AssistantOrchestrator:
         else:
             used_llm = True
             runtime_manager.start_reaper()
-            await runtime_manager.acquire_llm_slot()
+            try:
+                await runtime_manager.acquire_llm_slot(
+                    req.principal.institution_id, req.principal.user_id
+                )
+            except QueueBusyError as exc:
+                metrics.record_request(used_llm=False, total_ms=round((time.perf_counter() - t_start) * 1000))
+                return OrchestrateResponse(
+                    run_id=run_id,
+                    conversation_id=req.conversation_id,
+                    action="unsupported_request",
+                    message=str(exc),
+                    components=[{"type": "error", "code": "QUEUE_BUSY", "message": str(exc)}],
+                    state_snapshot=state.snapshot(),
+                    timings_ms={"used_llm": 0, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                )
             try:
                 decision, llm_ms = await _decide_with_llm(req.principal, state, req.message)
             finally:
-                runtime_manager.release_llm_slot()
+                runtime_manager.release_llm_slot(
+                    req.principal.institution_id, req.principal.user_id
+                )
 
         t_exec0 = time.perf_counter()
         if decision.action == "call_tool" and decision.tool:
@@ -375,6 +391,8 @@ class AssistantOrchestrator:
 
             allowed, deny_reason = authorize_tool(req.principal, tool_def.name, cleaned_args)
             if not allowed:
+                total_ms = round((time.perf_counter() - t_start) * 1000)
+                metrics.record_request(used_llm=used_llm, total_ms=total_ms, auth_denial=True)
                 return OrchestrateResponse(
                     run_id=run_id,
                     conversation_id=req.conversation_id,
@@ -384,7 +402,7 @@ class AssistantOrchestrator:
                     message=deny_reason or "Permission denied.",
                     components=[{"type": "error", "code": "PERMISSION_DENIED", "message": deny_reason or "Permission denied."}],
                     state_snapshot=state.snapshot(),
-                    timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                    timings_ms={"used_llm": 1 if used_llm else 0, "llm_ms": llm_ms, "total_ms": total_ms},
                 )
 
             if tool_def.requires_confirmation:
@@ -440,6 +458,8 @@ class AssistantOrchestrator:
             q = decision.clarification_question or decision.message
             state.pending_clarification = q
             state.add_message("assistant", q)
+            total_ms = round((time.perf_counter() - t_start) * 1000)
+            metrics.record_request(used_llm=used_llm, total_ms=total_ms, clarification=True)
             return OrchestrateResponse(
                 run_id=run_id,
                 conversation_id=req.conversation_id,
@@ -453,7 +473,7 @@ class AssistantOrchestrator:
                     }
                 ],
                 state_snapshot=state.snapshot(),
-                timings_ms={"llm_ms": llm_ms, "total_ms": round((time.perf_counter() - t_start) * 1000)},
+                timings_ms={"used_llm": 1 if used_llm else 0, "llm_ms": llm_ms, "total_ms": total_ms},
             )
 
         state.add_message("assistant", decision.message)

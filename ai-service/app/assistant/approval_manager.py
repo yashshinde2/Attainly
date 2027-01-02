@@ -34,6 +34,7 @@ ApprovalStatus = Literal[
 ]
 
 APPROVAL_TTL_SECONDS = 10 * 60  # 10 minutes
+MAX_PENDING_APPROVALS_PER_USER = 10
 
 
 def canonical_args_digest(tool: str, arguments: dict[str, Any]) -> str:
@@ -113,6 +114,19 @@ class ApprovalManager:
             expires_at_iso=expires_iso,
         )
         with self._lock:
+            # Evict expired records first, then enforce per-user pending cap
+            for k, v in list(self._records.items()):
+                if v.status == "AWAITING_CONFIRMATION" and v.is_expired():
+                    v.status = "EXPIRED"
+            pending = sum(
+                1
+                for v in self._records.values()
+                if v.user_id == user_id
+                and v.institution_id == institution_id
+                and v.status == "AWAITING_CONFIRMATION"
+            )
+            if pending >= MAX_PENDING_APPROVALS_PER_USER:
+                raise RuntimeError("Too many pending approval requests. Confirm or cancel existing ones first.")
             self._records[action_id] = record
         return record
 
